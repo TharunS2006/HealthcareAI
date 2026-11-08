@@ -23,7 +23,7 @@ The district record service holds identified patient records, so it runs only on
 ## Stack
 
 - **Next.js 15** (App Router, static export) + React 19 + TypeScript
-- **TensorFlow.js** — in-browser edge AI triage, trained on-device from a seeded synthetic dataset (`lib/triage/model.ts`), backed by a deterministic IPHS clinical rule engine that always has the final say on danger signs
+- **Triage** — the IPHS danger-sign rules decide RED / YELLOW / GREEN (`lib/triage/model.ts`), from the vitals, danger signs ticked on the form, and danger signs reported in the complaint in English, Hindi or Marathi, with plain negations ("no bleeding", "रक्तस्त्राव नाही") ignored (`lib/triage/dangerSigns.ts`). Children are judged against limits for their age (IMNCI fast breathing, age pulse and blood-pressure ranges). A small **TensorFlow.js** network, trained on-device from rule-labelled synthetic data, gives an adult patient a second opinion that is shown beside the verdict and never changes it: measured against the rules it only ever over-triaged, so it can only ask the Medical Officer for a second look. No confidence percentage is shown — a rule is not a probability.
 - **IndexedDB** (`idb`) — offline-first patient/queue/referral/inventory storage (`lib/db.ts`)
 - **Zustand** — app state (`stores/`)
 - **Socket.io** — optional real-time mesh relay between facilities (`server/mesh-server.ts`, `lib/socket.ts`); signs staff in and holds the staff directory; the app runs fully standalone without it
@@ -339,6 +339,7 @@ production mode, so run it after the other two.
 npm run build          # production static export (output: 'export', writes to out/)
 npm run lint            # eslint
 npm run verify:triage   # scripts/verify-triage.mts — sanity-checks the triage model's decisions
+npm run verify:danger-signs # danger signs found when ticked or reported in English, Hindi or Marathi; plain negations ignored
 npm run verify:metrics  # facility scorecards and travel burden avoided, against hand-computed values
 npm run verify:services # patient entitlements and service information
 npm run verify:chat-thresholds # the assistant quotes the same danger-sign thresholds triage uses
@@ -388,7 +389,7 @@ npm run cap:open        # open the Android project in Android Studio
 
 | Route | Module |
 |---|---|
-| `/opd` | OPD registration & edge AI triage (voice vitals, TensorFlow.js classification, OPD token) |
+| `/opd` | OPD registration & triage (voice intake in English/Hindi/Marathi, danger-sign checklist, rule-based acuity with an on-device model's second opinion, OPD token) |
 | `/dashboard` | District Health Command — facility census, KPIs, high-risk patient list |
 | `/referrals` | Cross-facility referral Kanban + 108/102 ambulance tracking |
 | `/queue` | Live OPD token queue, TV waiting-room display mode |

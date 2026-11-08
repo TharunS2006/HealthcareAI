@@ -12,6 +12,7 @@
  */
 
 import type { Vitals } from '@/types/patient';
+import { dangerSignsFor, type DangerSignId } from '@/lib/triage/dangerSigns';
 
 export type Avpu = NonNullable<Vitals['consciousness']>;
 
@@ -30,12 +31,14 @@ export interface IntakeDraft {
     child: boolean;
     childAgeMonths: string;
     complaint: string;
+    /** Danger signs ticked on the form; only those that apply to the patient's cohort are kept. */
+    dangerSigns: DangerSignId[];
 }
 
 export const EMPTY_INTAKE: IntakeDraft = {
     spo2: '', pulse: '', systolic: '', diastolic: '', respiratoryRate: '',
     temperature: '', glucose: '', avpu: '',
-    pregnant: false, gestationalWeeks: '', child: false, childAgeMonths: '', complaint: '',
+    pregnant: false, gestationalWeeks: '', child: false, childAgeMonths: '', complaint: '', dangerSigns: [],
 };
 
 /** What a field needs to be — the key names the field for the form. */
@@ -100,6 +103,9 @@ export function readIntake(draft: IntakeDraft): { vitals: Vitals | null; problem
         return { vitals: null, problems };
     }
 
+    const applicable = new Set(dangerSignsFor({ pregnant: draft.pregnant, child: draft.child }).map(d => d.id));
+    const ticked = (draft.dangerSigns ?? []).filter(id => applicable.has(id));
+
     const vitals: Vitals = {
         spo2,
         heartRate,
@@ -111,6 +117,7 @@ export function readIntake(draft: IntakeDraft): { vitals: Vitals | null; problem
         ...(bloodGlucose !== undefined ? { bloodGlucose } : {}),
         ...(draft.pregnant ? { isPregnant: true, ...(gestationalWeeks !== undefined ? { gestationalWeeks } : {}) } : {}),
         ...(childAgeMonths !== undefined ? { childAgeMonths } : {}),
+        ...(ticked.length ? { dangerSigns: ticked } : {}),
     };
     return { vitals, problems };
 }

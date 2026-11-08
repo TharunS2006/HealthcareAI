@@ -12,6 +12,7 @@ import "@fontsource/noto-sans-devanagari/600.css";
 import "@fontsource/noto-sans-devanagari/700.css";
 import "@fontsource/noto-sans-devanagari/800.css";
 import "./globals.css";
+import { PRODUCTION } from "@/lib/config/mode";
 import GovPortalHeader from "@/components/gov/GovPortalHeader";
 import GovPortalFooter from "@/components/gov/GovPortalFooter";
 import OfflineBanner from "@/components/gov/OfflineBanner";
@@ -36,8 +37,13 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-    title: "NalamMesh — National Rural Public Healthcare Platform | Government of Maharashtra",
-    description: "National Rural Public Healthcare Access, Continuity & Quality Platform. Department of Public Health, Government of Maharashtra & National Health Mission (NHM).",
+    // Only a build the department deploys may carry its name in the title.
+    title: PRODUCTION
+        ? "NalamMesh — National Rural Public Healthcare Platform | Government of Maharashtra"
+        : "NalamMesh — Rural Public Healthcare Platform (prototype, SIH 2026)",
+    description: PRODUCTION
+        ? "National Rural Public Healthcare Access, Continuity & Quality Platform. Department of Public Health, Government of Maharashtra & National Health Mission (NHM)."
+        : "Prototype rural public healthcare platform built for Smart India Hackathon 2026 (PS 26133). Not an official Government of Maharashtra website.",
     manifest: "/manifest.json",
     // Declared, so browsers use it instead of asking for a /favicon.ico that does not exist.
     icons: { icon: "/icon-192.png", apple: "/icon-192.png" },

@@ -8,6 +8,7 @@
 
 import Link from 'next/link';
 import StateEmblem from '@/components/gov/StateEmblem';
+import { PRODUCTION } from '@/lib/config/mode';
 import { useLanguageStore } from '@/stores/languageStore';
 import { dep } from '@/lib/config/deployment';
 
@@ -54,11 +55,18 @@ export default function GovPortalFooter() {
         trans2: isEn ? 'Right to Information (RTI 2005)' : isHi ? 'सूचना का अधिकार (RTI 2005)' : 'माहितीचा अधिकार (RTI 2005)',
         trans3: isEn ? 'Grievance Redressal' : isHi ? 'शिकायत निवारण' : 'तक्रार निवारण (Grievance Redressal)',
         nodal: `${isEn ? 'Nodal Officer' : 'नोडल अधिकारी'}: ${dep('nodalOfficer', language)}`,
-        rights: isEn
-            ? `© ${currentYear} NalamMesh • Department of Public Health, Government of Maharashtra. All rights reserved.`
-            : isHi
-            ? `© ${currentYear} नलममेश • सार्वजनिक स्वास्थ्य विभाग, महाराष्ट्र सरकार। सर्वाधिकार सुरक्षित।`
-            : `© ${currentYear} नलममेश • सार्वजनिक आरोग्य विभाग, महाराष्ट्र शासन. सर्व हक्क राखीव.`,
+        // Only a build the department itself deploys may speak in its name.
+        rights: PRODUCTION
+            ? (isEn
+                ? `© ${currentYear} NalamMesh • Department of Public Health, Government of Maharashtra. All rights reserved.`
+                : isHi
+                ? `© ${currentYear} नलममेश • सार्वजनिक स्वास्थ्य विभाग, महाराष्ट्र सरकार। सर्वाधिकार सुरक्षित।`
+                : `© ${currentYear} नलममेश • सार्वजनिक आरोग्य विभाग, महाराष्ट्र शासन. सर्व हक्क राखीव.`)
+            : (isEn
+                ? `© ${currentYear} NalamMesh team (SIH 2026, Team TechDevs_6). A prototype — not an official Government of Maharashtra website.`
+                : isHi
+                ? `© ${currentYear} नलममेश टीम (SIH 2026, टीम TechDevs_6)। एक प्रोटोटाइप — महाराष्ट्र सरकार की आधिकारिक वेबसाइट नहीं।`
+                : `© ${currentYear} नलममेश टीम (SIH 2026, टीम TechDevs_6). एक प्रोटोटाइप — महाराष्ट्र शासनाचे अधिकृत संकेतस्थळ नाही.`),
         // Say who built it and what it aims for — not an NIC credit or a
         // compliance certificate nobody has issued.
         designedBy: isEn

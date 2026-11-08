@@ -38,6 +38,8 @@ export interface Vitals {
     isPregnant?: boolean;
     gestationalWeeks?: number;
     childAgeMonths?: number;
+    /** Danger signs the worker ticked (lib/triage/dangerSigns.ts). */
+    dangerSigns?: import('@/lib/triage/dangerSigns').DangerSignId[];
 }
 
 export interface GPSLocation {

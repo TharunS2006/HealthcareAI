@@ -15,10 +15,10 @@ export default function EvaluationBanner() {
     const language = useLanguageStore(s => s.language);
     if (PRODUCTION) return null;
     const text = language === 'hi'
-        ? `मूल्यांकन संस्करण — दिखाए गए मरीज़, रेफरल और कर्मचारी काल्पनिक हैं; डेमो खातों का सार्वजनिक PIN ${DEMO_PIN} है। वास्तविक मरीज़ की जानकारी दर्ज न करें।`
+        ? `मूल्यांकन संस्करण — दिखाए गए मरीज़, रेफरल और कर्मचारी काल्पनिक हैं; डेमो खातों का सार्वजनिक PIN ${DEMO_PIN} है। वास्तविक मरीज़ की जानकारी दर्ज न करें। यह महाराष्ट्र सरकार की आधिकारिक वेबसाइट नहीं है।`
         : language === 'mr'
-        ? `मूल्यांकन आवृत्ती — दाखवलेले रुग्ण, संदर्भ व कर्मचारी काल्पनिक आहेत; डेमो खात्यांचा सार्वजनिक PIN ${DEMO_PIN} आहे. खऱ्या रुग्णाची माहिती भरू नका.`
-        : `Evaluation build — the patients, referrals and staff shown are fictional, and the demo accounts use the public PIN ${DEMO_PIN}. Do not enter real patient data.`;
+        ? `मूल्यांकन आवृत्ती — दाखवलेले रुग्ण, संदर्भ व कर्मचारी काल्पनिक आहेत; डेमो खात्यांचा सार्वजनिक PIN ${DEMO_PIN} आहे. खऱ्या रुग्णाची माहिती भरू नका. हे महाराष्ट्र शासनाचे अधिकृत संकेतस्थळ नाही.`
+        : `Evaluation build — the patients, referrals and staff shown are fictional, and the demo accounts use the public PIN ${DEMO_PIN}. Do not enter real patient data. This is a student prototype, not an official Government of Maharashtra website.`;
     return (
         <div role="note" className="bg-[#FFF4D6] border-b border-[#E3B341] text-[#5C4200] text-[11.5px] font-semibold px-4 py-1.5 text-center">
             {text}

@@ -18,6 +18,7 @@
     "check:production": "node scripts/check-production-flow.mjs",
     "server": "tsx server/mesh-server.ts",
     "verify:triage": "tsx scripts/verify-triage.mts",
+    "verify:danger-signs": "tsx scripts/verify-danger-signs.mts",
     "verify:metrics": "tsx scripts/verify-metrics.mts",
     "verify:services": "tsx scripts/verify-services.mts",
     "verify:chat-thresholds": "tsx scripts/verify-chat-thresholds.mts",

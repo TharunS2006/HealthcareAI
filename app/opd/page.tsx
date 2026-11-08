@@ -14,6 +14,7 @@ import QRWristband from '@/components/shared/QRWristband';
 import Icon from '@/components/gov/Icon';
 import { Patient } from '@/types/patient';
 import { EMPTY_INTAKE, readIntake, type Avpu, type IntakeDraft } from '@/lib/triage/intake';
+import { dangerSignsFor } from '@/lib/triage/dangerSigns';
 import { DEPLOYMENT } from '@/lib/config/deployment';
 import { PRODUCTION } from '@/lib/config/mode';
 import { QueueEntry } from '@/types/facility';
@@ -201,10 +202,12 @@ export default function OPDPage() {
         roomSC: isEn ? 'Sub-Centre consultation (ANM / CHO)' : isHi ? 'उप-केंद्र परामर्श (ANM / CHO)' : 'उपकेंद्र सल्ला (ANM / CHO)',
         actionLabel: isEn ? 'Recommended Clinical Action:' : isHi ? 'अनुशंसित चिकित्सकीय कार्रवाई:' : 'वैद्यकीय कृती शिफारस:',
         basisLabel: isEn ? 'Clinical Basis' : isHi ? 'चिकित्सकीय आधार' : 'वैद्यकीय आधार',
-        srcNeural: isEn ? 'On-device neural network' : isHi ? 'ऑन-डिवाइस न्यूरल नेटवर्क' : 'ऑन-डिव्हाइस न्यूरल नेटवर्क',
-        srcOverride: isEn ? 'IPHS danger-sign protocol (overrode model)' : isHi ? 'IPHS खतरे के लक्षण प्रोटोकॉल (मॉडल अधिभावी)' : 'IPHS धोकादायक लक्षण प्रोटोकॉल (मॉडेलवर प्राधान्य)',
-        srcRules: isEn ? 'IPHS clinical rule engine' : isHi ? 'IPHS चिकित्सकीय नियम इंजन' : 'IPHS वैद्यकीय नियम इंजिन',
-        confLabel: isEn ? 'Confidence' : isHi ? 'विश्वसनीयता' : 'विश्वासार्हता',
+        srcRules: isEn ? 'Decided by the IPHS danger-sign rules' : isHi ? 'IPHS खतरे के लक्षण नियमों द्वारा तय' : 'IPHS धोकादायक लक्षण नियमांनुसार ठरवले',
+        modelAgrees: isEn ? 'On-device model: agrees' : isHi ? 'ऑन-डिवाइस मॉडल: सहमत' : 'ऑन-डिव्हाइस मॉडेल: सहमत',
+        modelHigher: isEn ? 'On-device model rates this patient more urgent — Medical Officer to take a second look. The colour above is unchanged.' : isHi ? 'ऑन-डिवाइस मॉडल इस मरीज़ को अधिक गंभीर मानता है — चिकित्सा अधिकारी दोबारा देखें। ऊपर का रंग नहीं बदला।' : 'ऑन-डिव्हाइस मॉडेल हा रुग्ण अधिक गंभीर मानते — वैद्यकीय अधिकाऱ्यांनी पुन्हा पाहावे. वरचा रंग बदललेला नाही.',
+        modelLower: isEn ? 'On-device model rates this patient less urgent; the rules decide.' : isHi ? 'ऑन-डिवाइस मॉडल कम गंभीर मानता है; निर्णय नियमों का है।' : 'ऑन-डिव्हाइस मॉडेल कमी गंभीर मानते; निर्णय नियमांचा आहे.',
+        modelChildren: isEn ? 'On-device model is not used for children under five; rules only.' : isHi ? 'पांच साल से कम बच्चों के लिए मॉडल उपयोग नहीं होता; केवल नियम।' : 'पाच वर्षांखालील मुलांसाठी मॉडेल वापरले जात नाही; फक्त नियम.',
+        modelOff: isEn ? 'On-device model not available on this device; rules only.' : isHi ? 'इस डिवाइस पर मॉडल उपलब्ध नहीं; केवल नियम।' : 'या डिव्हाइसवर मॉडेल उपलब्ध नाही; फक्त नियम.',
         // Shown where the decision is made, not only in the Terms: triage ranks urgency,
         // it does not diagnose, and the person treating the patient decides.
         advisory: isEn
@@ -653,6 +656,28 @@ export default function OPDPage() {
                                         )}
                                     </div>
 
+                                    {/* Danger signs — ticked, so triage never depends on how a complaint is worded. */}
+                                    <fieldset className="pt-2 border-t border-slate-200 text-xs">
+                                        <legend className="font-bold text-red-900 mb-1">
+                                            {isEn ? 'Danger signs (tick any present)' : isHi ? 'खतरे के लक्षण (जो मौजूद हों, चुनें)' : 'धोक्याची लक्षणे (असतील ती निवडा)'}
+                                        </legend>
+                                        <div className="flex flex-wrap gap-2">
+                                            {dangerSignsFor({ pregnant: draft.pregnant, child: draft.child }).map(sign => (
+                                                <label key={sign.id} className="flex items-center gap-1.5 cursor-pointer bg-white px-2 py-1 rounded border border-red-200 text-red-900">
+                                                    <input
+                                                        type="checkbox"
+                                                        className="w-4 h-4 accent-red-700"
+                                                        checked={draft.dangerSigns.includes(sign.id)}
+                                                        onChange={(e) => setField('dangerSigns', e.target.checked
+                                                            ? [...draft.dangerSigns, sign.id]
+                                                            : draft.dangerSigns.filter(id => id !== sign.id))}
+                                                    />
+                                                    <span>{isEn ? sign.label.en : isHi ? sign.label.hi : sign.label.mr}</span>
+                                                </label>
+                                            ))}
+                                        </div>
+                                    </fieldset>
+
                                     <div className="pt-2 border-t border-slate-200">
                                         {consentOnFile
                                             ? <ConsentOnRecord consent={consentOnFile} lang={noticeLang} />
@@ -880,16 +905,16 @@ export default function OPDPage() {
                                                     {L.basisLabel}
                                                 </strong>
                                                 <span className="font-mono text-[10px] text-slate-600">
-                                                    {L.confLabel} {Math.round(triageResult.confidence * 100)}% • {triageResult.processingTime} ms
+                                                    {triageResult.processingTime} ms
                                                 </span>
                                             </div>
                                             <p className="text-slate-700">{triageResult.reasoning}</p>
-                                            <p className="text-[10px] text-slate-600">
-                                                {triageResult.decisionSource === 'CLINICAL_OVERRIDE'
-                                                    ? L.srcOverride
-                                                    : triageResult.decisionSource === 'RULE_ENGINE'
-                                                    ? L.srcRules
-                                                    : L.srcNeural}
+                                            <p className="text-[10px] text-slate-600">{L.srcRules}</p>
+                                            <p className={`text-[10px] ${triageResult.modelCheck.ran && triageResult.modelCheck.agreement === 'HIGHER' ? 'font-semibold text-amber-900' : 'text-slate-600'}`}>
+                                                {!triageResult.modelCheck.ran ? (triageResult.modelCheck.reason === 'NOT_FOR_CHILDREN' ? L.modelChildren : L.modelOff)
+                                                    : triageResult.modelCheck.agreement === 'AGREES' ? L.modelAgrees
+                                                    : triageResult.modelCheck.agreement === 'HIGHER' ? L.modelHigher
+                                                    : L.modelLower}
                                             </p>
                                             <p className="text-[10px] font-semibold text-slate-700 border-t border-slate-200 pt-1">{L.advisory}</p>
                                         </div>

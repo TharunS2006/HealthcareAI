@@ -13,7 +13,10 @@
  *                    separate processes and diff the output: the network is trained at
  *                    runtime, so reproducibility depends on the seeded dataset and
  *                    initialisers holding.
- *   4. HONEST CONF.  `confidence` must describe the class actually returned, never the
+ *   4. RULES DECIDE  the colour is always the danger-sign rules' colour; the network's
+ *                    opinion is reported beside it (modelCheck) and never changes it,
+ *                    because measured against the rules it only ever over-triaged. (Earlier:
+ *                    `confidence` must describe the class actually returned, never the
  *                    bare argmax of a softmax that a rule then overruled.
  *   5. FALLBACK      with the model unavailable — still training, timed out, or failed on
  *                    a low-end phone — the IPHS rules alone give every case the same
@@ -46,7 +49,13 @@ const cases: Array<{ name: string; expect: 'RED' | 'YELLOW' | 'GREEN'; vitals: V
     { name: 'RESP_RATE_LOW rr 7',        expect: 'RED',    vitals: { ...healthy, respiratoryRate: 7 } },
     { name: 'CONSCIOUSNESS AVPU=PAIN',   expect: 'RED',    vitals: { ...healthy, consciousness: 'PAIN' } },
     { name: 'HIGH_RISK_MATERNAL 158/98 +hdc', expect: 'RED',    vitals: { ...healthy, isPregnant: true, bloodPressure: { systolic: 158, diastolic: 98 }, injuryType: 'severe headache' } },
-    { name: 'HIGH_RISK_PEDIATRIC 18mo rr 46', expect: 'RED',    vitals: { ...healthy, childAgeMonths: 18, respiratoryRate: 46 } },
+    // Children are judged against limits for their age (IMNCI fast breathing, age pulse and BP ranges).
+    { name: 'child 18mo fast breathing rr 46', expect: 'YELLOW', vitals: { ...healthy, childAgeMonths: 18, respiratoryRate: 46 } },
+    { name: 'child 18mo very fast rr 72',     expect: 'RED',    vitals: { ...healthy, childAgeMonths: 18, respiratoryRate: 72 } },
+    { name: 'young infant 1mo rr 64',         expect: 'RED',    vitals: { ...healthy, childAgeMonths: 1, respiratoryRate: 64, heartRate: 150, bloodPressure: { systolic: 75, diastolic: 45 } } },
+    { name: 'infant 6mo age-normal vitals',   expect: 'GREEN',  vitals: { ...healthy, childAgeMonths: 6, heartRate: 135, respiratoryRate: 36, bloodPressure: { systolic: 90, diastolic: 55 } } },
+    { name: 'child 30mo age-normal vitals',   expect: 'GREEN',  vitals: { ...healthy, childAgeMonths: 30, heartRate: 120, respiratoryRate: 28, bloodPressure: { systolic: 95, diastolic: 60 } } },
+    { name: 'child 3y low BP 68/40',          expect: 'RED',    vitals: { ...healthy, childAgeMonths: 36, heartRate: 120, respiratoryRate: 28, bloodPressure: { systolic: 68, diastolic: 40 } } },
     { name: 'HIGH_RISK_PEDIATRIC newborn 0mo spo2 91', expect: 'RED', vitals: { ...healthy, childAgeMonths: 0, spo2: 91 } },
     { name: 'SPO2_LOW spo2 93',     expect: 'YELLOW', vitals: { ...healthy, spo2: 93 } },
     { name: 'TACHYCARDIA hr 118',      expect: 'YELLOW', vitals: { ...healthy, heartRate: 118 } },
@@ -67,10 +76,13 @@ for (const c of cases) {
 
     const problems: string[] = [];
     if (r.status !== c.expect) problems.push(`expected ${c.expect}, got ${r.status}`);
-    if (r.status !== again.status || r.confidence !== again.confidence) problems.push('non-deterministic');
-    if (r.decisionSource === 'NEURAL_NETWORK' && r.confidence !== r.probabilities[r.status]) {
-        problems.push(`confidence ${r.confidence} != P(${r.status})=${r.probabilities[r.status]}`);
-    }
+    if (r.status !== again.status || JSON.stringify(r.modelCheck) !== JSON.stringify(again.modelCheck)) problems.push('non-deterministic');
+    // The rules decide; the network's opinion may differ but never changes the colour.
+    const rules = classifyByRules(c.vitals);
+    if (r.status !== rules.status) problems.push(`status ${r.status} differs from the rules' ${rules.status}`);
+    if (r.decisionSource !== 'RULE_ENGINE') problems.push(`decision source ${r.decisionSource}`);
+    const child = c.vitals.childAgeMonths !== undefined;
+    if (child ? r.modelCheck.ran : !r.modelCheck.ran) problems.push(child ? 'model check ran for a child' : 'model check did not run');
     if (r.status === 'RED' && r.priority !== 'EMERGENCY') problems.push(`RED but priority ${r.priority}`);
 
     sources.add(r.decisionSource);
@@ -80,8 +92,7 @@ for (const c of cases) {
 
     console.log(
         `${ok ? 'PASS' : 'FAIL'} ${c.name.padEnd(28)} -> ${String(r.status).padEnd(6)} ` +
-        `conf ${String(r.confidence).padEnd(4)} ${r.decisionSource.padEnd(17)} ` +
-        `softmax R/Y/G ${r.probabilities.RED}/${r.probabilities.YELLOW}/${r.probabilities.GREEN} ` +
+        `${r.decisionSource.padEnd(12)} model ${r.modelCheck.ran ? `${r.modelCheck.status} (${r.modelCheck.agreement})` : 'off'} ` +
         `${r.recommendedFacilityTier.padEnd(3)} ${r.flagsDetected.join(',') || '-'}`
     );
 }
@@ -94,7 +105,7 @@ for (const c of cases) {
     if (r.status !== c.expect) problems.push(`expected ${c.expect}, got ${r.status}`);
     if (r.decisionSource !== 'RULE_ENGINE') problems.push(`decision source ${r.decisionSource}`);
     if (r.status === 'RED' && r.priority !== 'EMERGENCY') problems.push(`RED but priority ${r.priority}`);
-    if (r.confidence !== r.probabilities[r.status]) problems.push(`confidence ${r.confidence} != P(${r.status})`);
+    if (r.modelCheck.ran) problems.push('rules-only result claims a model check');
     sources.add(r.decisionSource);
     if (problems.length === 0) fallbackPass++;
     else failures.push(`rules only — ${c.name}: ${problems.join('; ')}`);
