@@ -35,6 +35,7 @@ export default function NotificationBell({ session, onOpenReferral, align = 'rig
 
     const mine = useMemo(() => all.filter(n => n.recipient_user_id === session.userId), [all, session.userId]);
     const unread = mine.filter(n => !n.is_read);
+    const shown = unread.length > 99 ? '99+' : String(unread.length);
 
     useEffect(() => setSound(alertSoundEnabled()), []);
 
@@ -66,18 +67,23 @@ export default function NotificationBell({ session, onOpenReferral, align = 'rig
                 type="button"
                 onClick={() => setOpen(o => !o)}
                 className={`relative flex items-center justify-center border border-slate-300 bg-white hover:bg-slate-50 rounded text-[#1F3A6E] ${compact ? 'w-8 h-8' : 'w-9 h-9'}`}
-                aria-label={`Notifications — ${unread.length} unread`}
                 aria-expanded={open}
                 aria-haspopup="true"
             >
                 <svg className="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
                 </svg>
+                {/* The button is named by its own text — "Notifications, 21 unread" — so
+                    what a screen reader announces always contains the count on screen,
+                    "99+" included, even while a new notification is arriving
+                    (WCAG 2.1 SC 2.5.3, Label in Name). */}
+                <span className="sr-only">{unread.length > 0 ? 'Notifications, ' : 'Notifications, none unread'}</span>
                 {unread.length > 0 && (
                     <span className={`absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black flex items-center justify-center text-white ${unread.some(n => n.priority === 'EMERGENCY') ? 'bg-red-600' : 'bg-[#1F3A6E]'}`}>
-                        {unread.length > 99 ? '99+' : unread.length}
+                        {shown}
                     </span>
                 )}
+                {unread.length > 0 && <span className="sr-only"> unread</span>}
             </button>
 
             {open && (

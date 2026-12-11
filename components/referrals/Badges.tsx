@@ -3,9 +3,12 @@
  * never the only signal (GIGW / WCAG).
  */
 
+'use client';
+
 import type { ReferralStatus } from '@/types/referral';
 import type { TriagePriority } from '@/types/patient';
 import { STATUS_LABELS } from '@/lib/referrals/workflow';
+import { useStaffText } from '@/components/shared/useStaffText';
 
 const STATUS_TONE: Record<ReferralStatus, string> = {
     CREATED: 'bg-amber-50 text-amber-900 border-amber-400',
@@ -20,9 +23,10 @@ const STATUS_TONE: Record<ReferralStatus, string> = {
 };
 
 export function StatusBadge({ status }: { status: ReferralStatus }) {
+    const tx = useStaffText();
     return (
         <span className={`inline-flex items-center text-[10px] font-bold px-1.5 py-0.5 border rounded whitespace-nowrap ${STATUS_TONE[status]}`}>
-            {STATUS_LABELS[status]}
+            {tx.label('refStatus', status, STATUS_LABELS[status])}
         </span>
     );
 }
@@ -34,6 +38,7 @@ const PRIORITY_TONE: Record<TriagePriority, string> = {
     ROUTINE: 'bg-green-50 text-green-800 border-green-300',
 };
 
+/** Triage categories stay in English on every language: clinicians act on them (see lib/i18n.staff.ts). */
 const PRIORITY_LABEL: Record<TriagePriority, string> = {
     EMERGENCY: 'Emergency',
     URGENT: 'Urgent',
@@ -51,12 +56,13 @@ export function PriorityBadge({ priority }: { priority: TriagePriority }) {
 
 /** OK / SHORT / UNKNOWN as a mark and a word. */
 export function CheckMark({ state }: { state: 'OK' | 'SHORT' | 'UNKNOWN' }) {
+    const tx = useStaffText();
     const style =
         state === 'OK'
             ? 'bg-emerald-50 text-emerald-800 border-emerald-400'
             : state === 'SHORT'
             ? 'bg-red-50 text-red-800 border-red-400'
             : 'bg-slate-100 text-slate-700 border-slate-300';
-    const text = state === 'OK' ? '✓ Available' : state === 'SHORT' ? '✗ Short' : '? Not reported';
+    const text = state === 'OK' ? tx('cap.markOk') : state === 'SHORT' ? tx('cap.markShort') : tx('cap.markUnknown');
     return <span className={`inline-flex items-center text-[10px] font-bold px-1.5 py-0.5 border rounded whitespace-nowrap ${style}`}>{text}</span>;
 }

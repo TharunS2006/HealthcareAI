@@ -19,19 +19,20 @@ import MobileMenu from '@/components/shared/MobileMenu';
 import Icon from '@/components/gov/Icon';
 import { usePatientStore } from '@/stores/patientStore';
 import { useReferralStore } from '@/stores/referralStore';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { referralChoices, useFacilities } from '@/lib/facilities/directory';
 import { useSession } from '@/lib/auth/session';
 import { can } from '@/lib/auth/permissions';
 import { STATUS_LABELS } from '@/lib/referrals/workflow';
 import { requirementsFor } from '@/lib/capacity/requirements';
-import { defaultReferralTarget, referralTargets } from '@/lib/capacity/availability';
 import { useAvailability } from '@/lib/capacity/useAvailability';
 import { travelMinutes } from '@/lib/analytics/facilityMetrics';
 import { flushOutbox, uploadStatusOf, type UploadStatus } from '@/lib/sync/outbox';
 import { Patient, ReferralRecord, Vitals } from '@/types/patient';
-import { v4 as uuidv4 } from 'uuid';
+import { newPatientId } from '@/lib/ids';
 import { emergencyConsent } from '@/lib/consent/dataConsent';
 import toast from 'react-hot-toast';
+import { DEPLOYMENT } from '@/lib/config/deployment';
+import { useStaffText } from '@/components/shared/useStaffText';
 
 type EmergencyKind = '108_TRAUMA' | '102_MATERNAL' | 'PEDIATRIC_EMERGENCY';
 
@@ -70,7 +71,10 @@ export default function EmergencyPage() {
     const { patients, addPatient, loadPatients } = usePatientStore();
     const createReferral = useReferralStore(s => s.create);
     const session = useSession();
+    const tx = useStaffText();
     const availabilityOf = useAvailability();
+    // The device's facility list — the one OPD and the referral form route against too.
+    const facilities = useFacilities();
     // The live copy, so the panel follows the referral from Created to Sent and on.
     const liveReferral = useReferralStore(s => (raised ? s.referrals.find(r => r.id === raised.id) : undefined));
 
@@ -79,7 +83,7 @@ export default function EmergencyPage() {
     }, [loadPatients]);
 
     const origin = session && can(session.role, 'referral:create') && session.facilityId
-        ? FACILITY_NETWORK.find(f => f.id === session.facilityId)
+        ? facilities.find(f => f.id === session.facilityId)
         : undefined;
     const call = KIND[kind].call;
 
@@ -102,13 +106,11 @@ export default function EmergencyPage() {
     const vitals: Vitals | undefined = chosen?.vitals ?? (selectedPatientId === UNIDENTIFIED ? unknownVitals : undefined);
     const age = chosen?.age ?? reading(unknownAge);
 
-    // Where the patient can be treated: the same rule as every other referral.
-    const options = useMemo(() => {
-        if (!origin) return [];
-        const requirements = requirementsFor({ reason: KIND[kind].reason, priority: 'EMERGENCY', vitals, patientAge: age });
-        return referralTargets(requirements, origin, FACILITY_NETWORK, availabilityOf);
-    }, [origin, kind, vitals, age, availabilityOf]);
-    const suggested = origin ? defaultReferralTarget(options, origin) : undefined;
+    // Where the patient can be treated: the same rule and list as every other referral.
+    const { options, suggested } = useMemo(
+        () => referralChoices(requirementsFor({ reason: KIND[kind].reason, priority: 'EMERGENCY', vitals, patientAge: age }), origin, availabilityOf, facilities),
+        [origin, kind, vitals, age, availabilityOf, facilities]
+    );
     const target = options.find(o => o.facility.id === targetId) ?? suggested;
 
     const raise = async () => {
@@ -131,7 +133,7 @@ export default function EmergencyPage() {
             const patient: Patient = chosen
                 ? { ...chosen, transportStatus: 'IN_TRANSIT', isSynced: false, timestamp: new Date().toISOString(), registeredAtFacilityId: chosen.registeredAtFacilityId ?? origin.id }
                 : {
-                      id: `PAT-EMG-${uuidv4().slice(0, 8).toUpperCase()}`,
+                      id: newPatientId('EMERGENCY'),
                       name: 'Unidentified emergency patient',
                       age: Number(unknownAge),
                       gender: unknownGender as 'M' | 'F' | 'O',
@@ -208,13 +210,13 @@ export default function EmergencyPage() {
     const callButtons = (
         <div className="flex items-center justify-center gap-3 flex-wrap">
             <a href="tel:108" className="gov-btn gov-btn-danger text-sm">
-                <Icon name="phone" className="w-3.5 h-3.5" /> Call 108 (Ambulance)
+                <Icon name="phone" className="w-3.5 h-3.5" /> {tx('emg.call108')}
             </a>
             <a href="tel:102" className="gov-btn gov-btn-danger text-sm">
-                <Icon name="phone" className="w-3.5 h-3.5" /> Call 102 (Mother &amp; child)
+                <Icon name="phone" className="w-3.5 h-3.5" /> {tx('emg.call102')}
             </a>
             <a href="tel:104" className="gov-btn gov-btn-secondary text-sm">
-                <Icon name="phone" className="w-3.5 h-3.5" /> Call 104 (Health advice)
+                <Icon name="phone" className="w-3.5 h-3.5" /> {tx('emg.call104')}
             </a>
         </div>
     );
@@ -245,26 +247,26 @@ export default function EmergencyPage() {
                         <div>
                             <div className="inline-flex items-center gap-2 px-3 py-1 bg-red-100 rounded-full text-xs font-bold text-red-800 mb-2">
                                 <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
-                                <span>Government of Maharashtra • Emergency Escalation</span>
+                                <span>{DEPLOYMENT.government[tx.lang]} • {tx('emg.badge')}</span>
                             </div>
                             <h1 className="text-2xl md:text-3xl font-extrabold text-emerald-deep tracking-tight">
-                                Emergency: 108 / 102 and emergency referral
+                                {tx('emg.title')}
                             </h1>
                         </div>
                         <Link href="/" className="gov-btn gov-btn-secondary text-xs">
-                            ← Back to Home
+                            {tx('emg.back')}
                         </Link>
                     </div>
 
                     {!origin ? (
                         <div className="surface-card p-6 text-center space-y-4">
-                            <p className="text-sm font-bold text-emerald-deep">In an emergency, call now — the call is free.</p>
+                            <p className="text-sm font-bold text-emerald-deep">{tx('emg.callNow')}</p>
                             {callButtons}
                             <p className="text-xs text-txt-secondary">
-                                108 sends an ambulance for any emergency; 102 carries pregnant women, mothers and sick infants to and from government facilities.
+                                {tx('emg.which')}
                             </p>
                             <p className="text-xs text-txt-secondary border-t border-border-subtle pt-3">
-                                Health staff: <Link href="/staff/login" className="underline font-bold">sign in</Link> to raise an emergency referral, so the receiving facility has the patient&apos;s record before the ambulance arrives.
+                                {tx('emg.staffBefore')} <Link href="/staff/login" className="underline font-bold">{tx('emg.staffSignIn')}</Link> {tx('emg.staffAfter')}
                             </p>
                         </div>
                     ) : raised ? (
@@ -276,8 +278,11 @@ export default function EmergencyPage() {
                                 </div>
                                 <span className="text-xs font-mono bg-status-green text-white px-2 py-1 rounded">{raised.id}</span>
                             </div>
+                            {/* DISPATCH is possible only once the receiver has accepted
+                                (lib/referrals/workflow.ts), so until then the vehicle number
+                                goes in a comment. */}
                             <div className="border border-red-300 bg-red-50 p-3 text-sm text-red-900">
-                                <strong>Call {call} now</strong> for the ambulance — this app does not dispatch one. When the control room gives a vehicle number, record it on the referral (Referrals → this case → Dispatched).
+                                <strong>{tx('emg.callNowStrong', { call })}</strong> {tx('emg.vehicleNote', { facility: raised.toFacilityName })}
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-white p-4 rounded-xl border border-green-200">
                                 <div>
@@ -430,6 +435,7 @@ function UploadState({
     facilityName: string;
     onRetry: () => void;
 }) {
+    const tx = useStaffText();
     if (status === 'UPLOADED') {
         return (
             <div className="border border-gov-green-border bg-gov-green-bg p-3">
@@ -476,17 +482,16 @@ function UploadState({
         <div className="border border-gov-amber bg-gov-amber-bg p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-extrabold text-gov-amber">
-                    Saved on this device — waiting to upload
+                    {tx('emg.queuedTitle')}
                 </p>
                 <button onClick={onRetry} className="gov-btn gov-btn-ghost text-[11px]">
-                    Try now
+                    {tx('emg.tryNow')}
                 </button>
             </div>
+            {/* Nothing here calls 108 / 102: saving the record is all this did. */}
             <p className="text-xs text-txt-primary mt-1">
-                The ambulance has been requested and the record is safe locally. It uploads to the
-                district cloud automatically as soon as there is a connection; until then{' '}
-                {facilityName} cannot see it, so{' '}
-                <span className="font-bold">radio or phone the details through.</span>
+                {tx('emg.queuedText', { facility: facilityName })}{' '}
+                <span className="font-bold">{tx('emg.queuedAction')}</span>
             </p>
         </div>
     );

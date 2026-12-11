@@ -12,12 +12,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import Sidebar from '@/components/shared/Sidebar';
 import MobileMenu from '@/components/shared/MobileMenu';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { firstFacilityId, useFacilities } from '@/lib/facilities/directory';
 import { useSession } from '@/lib/auth/session';
 import { isDistrictWide } from '@/lib/auth/permissions';
 import { usePatientStore } from '@/stores/patientStore';
 import { useAppointmentStore } from '@/stores/appointmentStore';
 import { useLanguageStore } from '@/stores/languageStore';
+import { governmentLine } from '@/lib/config/deployment';
 import { Appointment, APPOINTMENT_SLOTS, APPOINTMENT_DEPARTMENTS, AppointmentSource } from '@/types/appointment';
 import { v4 as uuidv4 } from 'uuid';
 import toast from 'react-hot-toast';
@@ -39,7 +40,9 @@ export default function AppointmentsPage() {
     // Bookings are made against the officer's own facility.
     const session = useSession();
     const pinned = session?.facilityId && !isDistrictWide(session.role) ? session.facilityId : null;
-    const [facilityId, setFacilityId] = useState(pinned ?? 'phc-bhamragad');
+    const facilities = useFacilities();
+    // District-wide staff start on the first PHC, where bookings are usually made.
+    const [facilityId, setFacilityId] = useState(() => pinned ?? firstFacilityId('PHC', facilities));
     useEffect(() => {
         if (pinned) setFacilityId(pinned);
     }, [pinned]);
@@ -55,7 +58,7 @@ export default function AppointmentsPage() {
         loadAppointments();
     }, [loadPatients, loadAppointments]);
 
-    const facility = FACILITY_NETWORK.find(f => f.id === facilityId) ?? FACILITY_NETWORK[0];
+    const facility = facilities.find(f => f.id === facilityId) ?? facilities[0];
     // Per-slot capacity derived from staffing (min 2), so a busy PHC books more than a Sub-Centre.
     const slotCapacity = Math.max(2, facility.staff.doctors * 2);
 
@@ -78,9 +81,9 @@ export default function AppointmentsPage() {
     const patientById = (id: string) => patients.find(p => p.id === id);
 
     const t = {
-        deptTag: isEn ? 'Government of Maharashtra • Public Health — OPD Scheduling'
-            : isHi ? 'महाराष्ट्र सरकार • सार्वजनिक स्वास्थ्य — ओपीडी अनुसूची'
-            : 'महाराष्ट्र शासन • सार्वजनिक आरोग्य — ओपीडी नियोजन',
+        deptTag: governmentLine(language, isEn ? 'Public Health — OPD Scheduling'
+            : isHi ? 'सार्वजनिक स्वास्थ्य — ओपीडी अनुसूची'
+            : 'सार्वजनिक आरोग्य — ओपीडी नियोजन'),
         title: isEn ? 'Appointment Scheduling' : isHi ? 'अपॉइंटमेंट अनुसूची' : 'भेटीचे नियोजन',
         subtitle: isEn ? 'Book a future OPD slot; walk-ins still use the live token queue'
             : isHi ? 'भविष्य का ओपीडी स्लॉट बुक करें; वॉक-इन के लिए लाइव टोकन कतार'
@@ -173,7 +176,7 @@ export default function AppointmentsPage() {
                                 <span className="text-[11px] font-bold text-txt-muted uppercase">{t.facility}</span>
                                 <select value={facilityId} onChange={e => setFacilityId(e.target.value)} disabled={Boolean(pinned)}
                                     className="w-full mt-1 p-2 bg-gray-50 border border-border-subtle rounded-xl disabled:opacity-80">
-                                    {FACILITY_NETWORK.map(f => <option key={f.id} value={f.id}>{f.type} — {f.name}</option>)}
+                                    {facilities.map(f => <option key={f.id} value={f.id}>{f.type} — {f.name}</option>)}
                                 </select>
                             </label>
 

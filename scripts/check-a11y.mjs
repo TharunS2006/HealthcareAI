@@ -73,7 +73,9 @@ try {
         }
         for (const path of paths) {
             await page.goto(`${BASE}${path}`);
-            await page.waitForLoadState('networkidle').catch(() => {});
+            // The relay and district service are not running here and the app keeps
+            // retrying them, so 'networkidle' never comes; uncapped it cost 30 s a page.
+            await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
             await page.waitForTimeout(800);
             await page.addScriptTag({ content: AXE });
             const violations = await page.evaluate(async () => {

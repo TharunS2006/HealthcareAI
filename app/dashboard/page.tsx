@@ -3,7 +3,8 @@
  * Administrative View for District Health Officer (DHO) & Medical Superintendents
  * Full Trilingual Localization: English, Marathi (मराठी), and Hindi (हिन्दी)
  *
- * Every figure is computed from the records on this device. The facility tree
+ * The "District totals" panel is counted by the district service from what every
+ * facility uploaded; every other figure is computed from the records on this device. The facility tree
  * and the high-risk list were partly drawn by hand — fixed bed counts, and a
  * clinical description chosen by the patient's first name — and are now built
  * from the facility and patient records (components/dashboard/FacilityTree.tsx,
@@ -22,6 +23,7 @@ import { usePatientStore } from '@/stores/patientStore';
 import { useReferralStore } from '@/stores/referralStore';
 import { useQueueStore } from '@/stores/queueStore';
 import { useFacilityStore } from '@/stores/facilityStore';
+import { useFacilities } from '@/lib/facilities/directory';
 import { useLanguageStore } from '@/stores/languageStore';
 import { useMeshStatus } from '@/lib/hooks/useMeshStatus';
 import {
@@ -31,9 +33,10 @@ import {
 } from '@/lib/analytics/facilityMetrics';
 import Link from 'next/link';
 import ReferralCommand from '@/components/dashboard/ReferralCommand';
+import DistrictRecordsSummary from '@/components/dashboard/DistrictRecordsSummary';
 import FacilityTree from '@/components/dashboard/FacilityTree';
 import { clinicalSummary } from '@/lib/analytics/patientSummary';
-import { districtSuffix } from '@/lib/config/deployment';
+import { districtSuffix, governmentLine } from '@/lib/config/deployment';
 import { PRODUCTION } from '@/lib/config/mode';
 import OfficialHealthContext from '@/components/dashboard/OfficialHealthContext';
 import { isOpenReferral } from '@/lib/referrals/workflow';
@@ -48,7 +51,9 @@ export default function DashboardPage() {
     const { patients, loadPatients } = usePatientStore();
     const { referrals, loadReferrals } = useReferralStore();
     const { queue, loadQueue } = useQueueStore();
-    const { facilities, medicines, loadAll } = useFacilityStore();
+    const { medicines, loadAll } = useFacilityStore();
+    // The bundled list until the device's own has loaded, never an empty one.
+    const facilities = useFacilities();
     const { language } = useLanguageStore();
     const meshStatus = useMeshStatus();
 
@@ -128,7 +133,7 @@ export default function DashboardPage() {
 
     // Localization Dictionary for Dashboard
     const txt = {
-        deptTag: isEn ? 'Government of Maharashtra • Public Health Dept' : isHi ? 'महाराष्ट्र सरकार • लोक स्वास्थ्य विभाग' : 'महाराष्ट्र शासन • सार्वजनिक आरोग्य विभाग',
+        deptTag: governmentLine(language, isEn ? 'Public Health Dept' : isHi ? 'लोक स्वास्थ्य विभाग' : 'सार्वजनिक आरोग्य विभाग'),
         title: isEn ? `District Health Command${districtSuffix(language)}` : isHi ? `जिला स्वास्थ्य कमांड केंद्र${districtSuffix(language)}` : `जिल्हा आरोग्य कमांड केंद्र${districtSuffix(language)}`,
         subTitle: isEn
             ? 'Sub-Centres, PHCs, CHCs and the District Hospital — from the records on this device and the referral network'
@@ -226,8 +231,8 @@ export default function DashboardPage() {
             ? 'आज अभी तक कोई परामर्श पूर्ण नहीं'
             : 'आज अद्याप कोणतीही तपासणी पूर्ण नाही',
 
-        // Emergency Dispatch Banner
-        dispatchTitle: isEn ? '108 / 102 Emergency Dispatch' : isHi ? '१०८ / १०२ आपातकालीन एम्बुलेंस नियंत्रण' : '१०८ / १०२ आपत्कालीन रुग्णवाहिका नियंत्रण',
+        // Patients in transit. The app records the dispatch the sender made by phone; it controls no vehicle.
+        dispatchTitle: isEn ? 'Patients in transit (recorded by the sending facility)' : isHi ? 'रास्ते में मरीज़ (भेजने वाले केंद्र द्वारा दर्ज)' : 'मार्गावरील रुग्ण (पाठवणाऱ्या केंद्राने नोंदवलेले)',
         // Counted from dispatched referrals — nothing in this build tracks vehicles.
         dispatchSub: isEn
             ? `${inTransitCount} ${inTransitCount === 1 ? 'patient' : 'patients'} dispatched and on the way to a receiving facility`
@@ -300,6 +305,9 @@ export default function DashboardPage() {
                             </div>
                         </div>
                     </header>
+
+                    {/* Counted by the district service from every facility's uploads — district roles only. */}
+                    {districtWide && <DistrictRecordsSummary />}
 
                     {/* Referral Command — live facilities, referrals, beds, emergencies and escalations. */}
                     <section aria-label="Referral command" className="space-y-2">
@@ -425,7 +433,7 @@ export default function DashboardPage() {
 
                                             <div className="flex items-center justify-between pt-1 border-t border-gray-100 text-[10px]">
                                                 <span className="text-txt-muted">
-                                                    BP: {p.vitals.bloodPressure?.systolic || 'N/A'}/{p.vitals.bloodPressure?.diastolic || 'N/A'} • SpO2: {p.vitals.spo2}%
+                                                    BP: {p.vitals.bloodPressure?.systolic || 'N/A'}/{p.vitals.bloodPressure?.diastolic || 'N/A'} • SpO2: {p.vitals.spo2 > 0 ? `${p.vitals.spo2}%` : 'not measured'}
                                                 </span>
                                                 <Link
                                                     href={`/record?id=${encodeURIComponent(p.id)}`}

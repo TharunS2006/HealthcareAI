@@ -1,5 +1,5 @@
 /**
- * Legacy compatibility adapter redirecting to Maharashtra Rural Healthcare Facilities
+ * Legacy compatibility adapter redirecting to the district's rural healthcare facilities
  * @module lib/data/hospitals
  */
 

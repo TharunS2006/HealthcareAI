@@ -1,0 +1,408 @@
+{
+  "deployment": {
+    "authority": {
+      "en": "Public Health Department",
+      "hi": "लोक स्वास्थ्य विभाग",
+      "mr": "सार्वजनिक आरोग्य विभाग"
+    },
+    "government": {
+      "en": "Government of Maharashtra",
+      "hi": "महाराष्ट्र सरकार",
+      "mr": "महाराष्ट्र शासन"
+    },
+    "state": {
+      "en": "Maharashtra",
+      "hi": "महाराष्ट्र",
+      "mr": "महाराष्ट्र"
+    },
+    "programme": {
+      "en": "National Health Mission",
+      "hi": "राष्ट्रीय स्वास्थ्य मिशन",
+      "mr": "राष्ट्रीय आरोग्य अभियान"
+    },
+    "programmeShort": "NHM Maharashtra",
+    "district": {
+      "en": "Ahilyanagar",
+      "hi": "अहिल्यानगर",
+      "mr": "अहिल्यानगर"
+    },
+    "subDivision": {
+      "en": "Sangamner",
+      "hi": "संगमनेर",
+      "mr": "संगमनेर"
+    },
+    "stationCode": "MH-SGM-04",
+    "statisticsState": "Maharashtra",
+    "nodalOfficer": {
+      "en": "Chief Medical Officer, District Health Office, Ahilyanagar",
+      "hi": "मुख्य चिकित्सा अधिकारी, जिला स्वास्थ्य कार्यालय, अहिल्यानगर",
+      "mr": "मुख्य वैद्यकीय अधिकारी, जिल्हा आरोग्य कार्यालय, अहिल्यानगर"
+    },
+    "authorityAddress": {
+      "en": "Mantralaya, Mumbai 400 032",
+      "hi": "मंत्रालय, मुंबई ४०० ०३२",
+      "mr": "मंत्रालय, मुंबई ४०० ०३२"
+    }
+  },
+  "facilities": [
+    {
+      "id": "dh-district",
+      "name": "District Hospital, Ahilyanagar",
+      "nameMarathi": "जिल्हा रुग्णालय, अहिल्यानगर",
+      "type": "DH",
+      "district": "Ahilyanagar",
+      "tehsil": "Ahilyanagar",
+      "location": {
+        "lat": 19.0952,
+        "lng": 74.7496,
+        "address": "Civil Hospital Campus, Ahilyanagar"
+      },
+      "contact": "+91-7132-222108",
+      "medicalOfficerInCharge": "Dr. Pramod Shinde (Civil Surgeon)",
+      "staff": {
+        "doctors": 24,
+        "nurses": 65,
+        "ashaWorkers": 0,
+        "anmWorkers": 8,
+        "pharmacists": 6,
+        "labTechnicians": 8
+      },
+      "beds": {
+        "total": 300,
+        "occupied": 235,
+        "icu": {
+          "total": 20,
+          "occupied": 16
+        },
+        "maternity": {
+          "total": 60,
+          "occupied": 52
+        },
+        "emergency": {
+          "total": 25,
+          "occupied": 18
+        }
+      },
+      "services": [
+        "General Medicine",
+        "General Surgery",
+        "Obstetrics & Gynaecology",
+        "Pediatrics & SNCU",
+        "Orthopedics",
+        "Blood Bank",
+        "CT Scan",
+        "Dialysis",
+        "24x7 Emergency"
+      ],
+      "equipment": [
+        "Ventilators (12)",
+        "CT Scanner",
+        "Digital X-Ray",
+        "Ultrasound Color Doppler",
+        "Automated Cell Counter",
+        "ECG Machines",
+        "Central Oxygen Plant"
+      ],
+      "operatingHours": "24 Hours Open",
+      "ambulanceAvailable": 6,
+      "isOnline": true
+    },
+    {
+      "id": "sdh-aheri",
+      "name": "Sub-District Hospital, Sangamner",
+      "nameMarathi": "उपजिल्हा रुग्णालय, संगमनेर",
+      "type": "SDH",
+      "parentFacilityId": "dh-district",
+      "district": "Ahilyanagar",
+      "tehsil": "Sangamner",
+      "location": {
+        "lat": 19.5771,
+        "lng": 74.208,
+        "address": "Nashik–Pune Highway, Sangamner, Ahilyanagar"
+      },
+      "contact": "+91-7133-272022",
+      "medicalOfficerInCharge": "Dr. Nitin Jadhav (Medical Superintendent)",
+      "staff": {
+        "doctors": 12,
+        "nurses": 30,
+        "ashaWorkers": 0,
+        "anmWorkers": 4,
+        "pharmacists": 3,
+        "labTechnicians": 4
+      },
+      "beds": {
+        "total": 100,
+        "occupied": 74,
+        "icu": {
+          "total": 6,
+          "occupied": 4
+        },
+        "maternity": {
+          "total": 30,
+          "occupied": 24
+        },
+        "emergency": {
+          "total": 10,
+          "occupied": 7
+        }
+      },
+      "services": [
+        "First Referral Unit (FRU)",
+        "Emergency Obstetric Care (CEmONC)",
+        "Blood Storage Unit",
+        "General Surgery",
+        "Newborn Stabilization Unit (NBSU)"
+      ],
+      "equipment": [
+        "Semi-automated Biochemistry Analyzer",
+        "Mobile X-Ray",
+        "Ultrasound",
+        "Phototherapy Units",
+        "Oxygen Concentrators"
+      ],
+      "operatingHours": "24 Hours Open",
+      "ambulanceAvailable": 3,
+      "isOnline": true
+    },
+    {
+      "id": "chc-etapalli",
+      "name": "Community Health Centre, Sakur",
+      "nameMarathi": "ग्रामीण रुग्णालय (CHC), साकूर",
+      "type": "CHC",
+      "parentFacilityId": "sdh-aheri",
+      "district": "Ahilyanagar",
+      "tehsil": "Sangamner",
+      "location": {
+        "lat": 19.333,
+        "lng": 74.295,
+        "address": "Main Road, Sakur, Tal. Sangamner, Ahilyanagar"
+      },
+      "contact": "+91-7133-264100",
+      "medicalOfficerInCharge": "Dr. Sachin Wakchaure (Medical Officer)",
+      "staff": {
+        "doctors": 4,
+        "nurses": 14,
+        "ashaWorkers": 0,
+        "anmWorkers": 4,
+        "pharmacists": 2,
+        "labTechnicians": 2
+      },
+      "beds": {
+        "total": 30,
+        "occupied": 21,
+        "maternity": {
+          "total": 12,
+          "occupied": 9
+        },
+        "emergency": {
+          "total": 4,
+          "occupied": 2
+        }
+      },
+      "services": [
+        "24x7 Delivery Care (BEmONC)",
+        "Basic Emergency Care",
+        "Routine Diagnostics",
+        "Immunization",
+        "Inpatient Care",
+        "Teleconsultation Link"
+      ],
+      "equipment": [
+        "Radiant Warmers",
+        "Semi-Auto Lab Analyzer",
+        "Suction Machine",
+        "Defibrillator",
+        "Nebulizers",
+        "Oxygen Cylinders"
+      ],
+      "operatingHours": "24 Hours Open",
+      "ambulanceAvailable": 2,
+      "isOnline": true
+    },
+    {
+      "id": "phc-bhamragad",
+      "name": "Primary Health Centre, Dhandarphal",
+      "nameMarathi": "प्राथमिक आरोग्य केंद्र, धांदरफळ",
+      "type": "PHC",
+      "parentFacilityId": "chc-etapalli",
+      "district": "Ahilyanagar",
+      "tehsil": "Sangamner",
+      "location": {
+        "lat": 19.56,
+        "lng": 74.15,
+        "address": "Near Gram Panchayat, Dhandarphal, Tal. Sangamner, Ahilyanagar"
+      },
+      "contact": "+91-7134-220033",
+      "medicalOfficerInCharge": "Dr. Suresh Thorat (Medical Officer)",
+      "staff": {
+        "doctors": 2,
+        "nurses": 5,
+        "ashaWorkers": 28,
+        "anmWorkers": 6,
+        "pharmacists": 1,
+        "labTechnicians": 1
+      },
+      "beds": {
+        "total": 10,
+        "occupied": 6,
+        "maternity": {
+          "total": 4,
+          "occupied": 3
+        }
+      },
+      "services": [
+        "OPD Registration",
+        "Normal Deliveries",
+        "Antenatal & Postnatal Care",
+        "Sickle Cell Screening",
+        "Malaria & TB Diagnostics",
+        "Assisted Teleconsultation"
+      ],
+      "equipment": [
+        "Hemoglobinometer",
+        "Rapid Diagnostic Kits (Malaria/Sickle)",
+        "Microscope",
+        "Delivery Table",
+        "Fetal Doppler",
+        "Solar Power Backup"
+      ],
+      "operatingHours": "OPD: 8 AM - 2 PM, Emergency 24x7",
+      "ambulanceAvailable": 1,
+      "isOnline": true
+    },
+    {
+      "id": "phc-perimili",
+      "name": "Primary Health Centre, Jawale Baleshwar",
+      "nameMarathi": "प्राथमिक आरोग्य केंद्र, जवळे बाळेश्वर",
+      "type": "PHC",
+      "parentFacilityId": "chc-etapalli",
+      "district": "Ahilyanagar",
+      "tehsil": "Sangamner",
+      "location": {
+        "lat": 19.43,
+        "lng": 74.18,
+        "address": "Jawale Baleshwar, Tal. Sangamner, Ahilyanagar"
+      },
+      "contact": "+91-7133-289122",
+      "medicalOfficerInCharge": "Dr. Anjali Kanawade",
+      "staff": {
+        "doctors": 1,
+        "nurses": 4,
+        "ashaWorkers": 22,
+        "anmWorkers": 4,
+        "pharmacists": 1,
+        "labTechnicians": 1
+      },
+      "beds": {
+        "total": 6,
+        "occupied": 3,
+        "maternity": {
+          "total": 2,
+          "occupied": 1
+        }
+      },
+      "services": [
+        "OPD",
+        "Maternal Health",
+        "Vector Borne Disease Control",
+        "Childhood Immunization"
+      ],
+      "equipment": [
+        "Microscope",
+        "BP Apparatus",
+        "Glucometers",
+        "Cold Chain Refrigerator"
+      ],
+      "operatingHours": "OPD: 9 AM - 4 PM",
+      "ambulanceAvailable": 1,
+      "isOnline": true
+    },
+    {
+      "id": "sc-kothi",
+      "name": "Sub-Centre / Ayushman Arogya Mandir, Pemgiri",
+      "nameMarathi": "आरोग्य उपकेंद्र, पेमगिरी",
+      "type": "SC",
+      "parentFacilityId": "phc-bhamragad",
+      "district": "Ahilyanagar",
+      "tehsil": "Sangamner",
+      "location": {
+        "lat": 19.51,
+        "lng": 74.27,
+        "address": "Pemgiri Gram Panchayat, Tal. Sangamner"
+      },
+      "contact": "+91-9423-889911",
+      "medicalOfficerInCharge": "Sunita Gunjal (CHO / Community Health Officer)",
+      "staff": {
+        "doctors": 0,
+        "nurses": 0,
+        "ashaWorkers": 6,
+        "anmWorkers": 1,
+        "pharmacists": 0,
+        "labTechnicians": 0
+      },
+      "beds": {
+        "total": 0,
+        "occupied": 0
+      },
+      "services": [
+        "First Contact Care",
+        "NCD Screening (BP/Sugar)",
+        "ANC Check-up",
+        "Immunization Day",
+        "ASHA Field Kit"
+      ],
+      "equipment": [
+        "Digital BP Monitor",
+        "Pulse Oximeter",
+        "Weighing Scale",
+        "RDT Malaria Kits",
+        "NalamMesh Offline PWA Device"
+      ],
+      "operatingHours": "9:00 AM - 1:00 PM (Field Visits 2-5 PM)",
+      "ambulanceAvailable": 0,
+      "isOnline": false
+    },
+    {
+      "id": "sc-govindpur",
+      "name": "Sub-Centre, Sawargaon Ghule",
+      "nameMarathi": "आरोग्य उपकेंद्र, सावरगाव घुले",
+      "type": "SC",
+      "parentFacilityId": "phc-bhamragad",
+      "district": "Ahilyanagar",
+      "tehsil": "Sangamner",
+      "location": {
+        "lat": 19.48,
+        "lng": 74.23,
+        "address": "Sawargaon Ghule, Tal. Sangamner"
+      },
+      "contact": "+91-9423-889922",
+      "medicalOfficerInCharge": "Ramesh Bhalerao (MPW) / Kavita Wakchaure (ANM)",
+      "staff": {
+        "doctors": 0,
+        "nurses": 0,
+        "ashaWorkers": 5,
+        "anmWorkers": 1,
+        "pharmacists": 0,
+        "labTechnicians": 0
+      },
+      "beds": {
+        "total": 0,
+        "occupied": 0
+      },
+      "services": [
+        "Basic Triage",
+        "Maternal Follow-up",
+        "Child Malnutrition Screening"
+      ],
+      "equipment": [
+        "Pulse Oximeter",
+        "Infantometer",
+        "MUAC Tape",
+        "Oral Rehydration Point"
+      ],
+      "operatingHours": "9:00 AM - 1:00 PM",
+      "ambulanceAvailable": 0,
+      "isOnline": true
+    }
+  ]
+}

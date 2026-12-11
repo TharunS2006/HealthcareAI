@@ -13,10 +13,12 @@ import "@fontsource/noto-sans-devanagari/700.css";
 import "@fontsource/noto-sans-devanagari/800.css";
 import "./globals.css";
 import { PRODUCTION } from "@/lib/config/mode";
+import { DEPLOYMENT } from "@/lib/config/deployment";
 import GovPortalHeader from "@/components/gov/GovPortalHeader";
 import GovPortalFooter from "@/components/gov/GovPortalFooter";
 import OfflineBanner from "@/components/gov/OfflineBanner";
 import SocketInit from "@/components/shared/SocketInit";
+import DocumentLanguage from "@/components/shared/DocumentLanguage";
 import PWAInstall from "@/components/shared/PWAInstall";
 import ChatAssistant from "@/components/shared/ChatAssistant";
 import RouteGuard from "@/components/auth/RouteGuard";
@@ -39,19 +41,19 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
     // Only a build the department deploys may carry its name in the title.
     title: PRODUCTION
-        ? "NalamMesh — National Rural Public Healthcare Platform | Government of Maharashtra"
+        ? `NalamMesh — National Rural Public Healthcare Platform | ${DEPLOYMENT.government.en}`
         : "NalamMesh — Rural Public Healthcare Platform (prototype, SIH 2026)",
     description: PRODUCTION
-        ? "National Rural Public Healthcare Access, Continuity & Quality Platform. Department of Public Health, Government of Maharashtra & National Health Mission (NHM)."
-        : "Prototype rural public healthcare platform built for Smart India Hackathon 2026 (PS 26133). Not an official Government of Maharashtra website.",
+        ? `National Rural Public Healthcare Access, Continuity & Quality Platform. ${DEPLOYMENT.authority.en}, ${DEPLOYMENT.government.en} & ${DEPLOYMENT.programme.en}.`
+        : `Prototype rural public healthcare platform built for Smart India Hackathon 2026 (PS 26133). Not an official ${DEPLOYMENT.government.en} website.`,
     manifest: "/manifest.json",
     // Declared, so browsers use it instead of asking for a /favicon.ico that does not exist.
     icons: { icon: "/icon-192.png", apple: "/icon-192.png" },
     keywords: [
-        "NalamMesh", "National Health Mission", "Government of Maharashtra",
-        "सार्वजनिक आरोग्य विभाग", "ABDM", "FHIR R4", "OPD Triage",
-        "Ahilyanagar", "eSanjeevani", "108 Ambulance", "Public Healthcare",
-    ],
+        "NalamMesh", DEPLOYMENT.programme.en, DEPLOYMENT.government.en,
+        DEPLOYMENT.authority.mr, "ABDM", "FHIR R4", "OPD Triage",
+        DEPLOYMENT.district.en, "eSanjeevani", "108 Ambulance", "Public Healthcare",
+    ].filter(Boolean),
 };
 
 export default function RootLayout({
@@ -70,8 +72,11 @@ export default function RootLayout({
             <body className="font-sans antialiased bg-[#F4F6FA] text-[#0F172A] min-h-screen flex flex-col">
                 {/* Skip to Content — Mandatory Accessibility Requirement */}
                 <a href="#main-content" className="skip-to-content">
-                    मुख्य मजकुराकडे जा (Skip to main content)
+                    <span lang="mr">मुख्य मजकुराकडे जा</span> <span lang="en">(Skip to main content)</span>
                 </a>
+
+                {/* <html lang> follows the chosen language (screen-reader voice). */}
+                <DocumentLanguage />
 
                 {/* Portal header, laid out to GIGW 3.0 */}
                 <NativeDeepLink />

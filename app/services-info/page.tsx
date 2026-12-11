@@ -19,7 +19,7 @@ import { motion } from 'framer-motion';
 import Sidebar from '@/components/shared/Sidebar';
 import MobileMenu from '@/components/shared/MobileMenu';
 import Icon from '@/components/gov/Icon';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { facilitiesInUse, firstFacilityId, useFacilities } from '@/lib/facilities/directory';
 import {
     TIER_SERVICE_SCHEDULE,
     nextOccurrence,
@@ -28,6 +28,7 @@ import {
     type Localized,
 } from '@/lib/data/patientServices';
 import { useLanguageStore } from '@/stores/languageStore';
+import { governmentLine } from '@/lib/config/deployment';
 import { useFacilityStore } from '@/stores/facilityStore';
 import Link from 'next/link';
 
@@ -37,8 +38,10 @@ export default function ServicesInfoPage() {
     const isHi = language === 'hi';
     const pick = (l: Localized) => (isEn ? l.en : isHi ? l.hi : l.mr);
 
-    const [facilityId, setFacilityId] = useState(FACILITY_NETWORK.find(f => f.type === 'PHC')?.id ?? FACILITY_NETWORK[0]?.id ?? '');
-    const facility = FACILITY_NETWORK.find(f => f.id === facilityId) ?? FACILITY_NETWORK[0];
+    // A retired facility provides no services to look up.
+    const facilities = facilitiesInUse(useFacilities());
+    const [facilityId, setFacilityId] = useState(() => firstFacilityId('PHC', facilities));
+    const facility = facilities.find(f => f.id === facilityId) ?? facilities[0];
     const { medicines, loadAll } = useFacilityStore();
     useEffect(() => {
         void loadAll();
@@ -77,9 +80,9 @@ export default function ServicesInfoPage() {
     };
 
     const txt = {
-        deptTag: isEn ? 'Government of Maharashtra • Public Health — Citizen Services'
-            : isHi ? 'महाराष्ट्र सरकार • सार्वजनिक स्वास्थ्य — नागरिक सेवाएं'
-            : 'महाराष्ट्र शासन • सार्वजनिक आरोग्य — नागरिक सेवा',
+        deptTag: governmentLine(language, isEn ? 'Public Health — Citizen Services'
+            : isHi ? 'सार्वजनिक स्वास्थ्य — नागरिक सेवाएं'
+            : 'सार्वजनिक आरोग्य — नागरिक सेवा'),
         title: isEn ? 'Health Services & Your Entitlements'
             : isHi ? 'स्वास्थ्य सेवाएं एवं आपके अधिकार'
             : 'आरोग्य सेवा व आपले हक्क',
@@ -144,7 +147,7 @@ export default function ServicesInfoPage() {
                                 onChange={(e) => setFacilityId(e.target.value)}
                                 className="px-3.5 py-2 bg-gray-50 border border-border-subtle rounded-xl text-sm w-full sm:w-96 focus:outline-none focus:ring-2 focus:ring-emerald-deep"
                             >
-                                {FACILITY_NETWORK.map(f => (
+                                {facilities.map(f => (
                                     <option key={f.id} value={f.id}>
                                         {f.type} — {f.name}
                                     </option>

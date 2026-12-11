@@ -18,6 +18,7 @@
  */
 
 import { create } from 'zustand';
+import { newReferralId } from '@/lib/ids';
 import { v4 as uuidv4 } from 'uuid';
 import toast from 'react-hot-toast';
 import * as wf from '@/lib/referrals/workflow';
@@ -26,6 +27,7 @@ import { REFERRAL_TIMING } from '@/lib/referrals/config';
 import {
     getAllReferrals,
     getNotifications,
+    getReferral,
     markNotificationsRead,
     saveNotifications,
     saveReferral,
@@ -69,11 +71,7 @@ const deferred = new Map<string, { actor: WireActor | null; attempts: number; ti
 
 const byNewest = (a: NotificationRecord, b: NotificationRecord) => Date.parse(b.created_at) - Date.parse(a.created_at);
 
-function referralId(): string {
-    const d = new Date();
-    const ymd = `${d.getFullYear() % 100}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-    return `REF-${ymd}-${uuidv4().slice(0, 5).toUpperCase()}`;
-}
+const referralId = () => newReferralId();
 
 interface ReferralStore {
     referrals: ReferralRecord[];
@@ -83,11 +81,8 @@ interface ReferralStore {
     loaded: boolean;
 
     loadReferrals: () => Promise<void>;
-    /**
-     * Raise a referral. With no session — the public 108 / 102 SOS screen — it is
-     * raised by the automatic dispatch actor instead of a named user.
-     */
-    create: (input: Omit<NewReferralInput, 'id' | 'eventId' | 'at'>, session: StaffSession | null) => Promise<StoreResult>;
+    /** Raise a referral, always as the signed-in user: nothing raises one automatically. */
+    create: (input: Omit<NewReferralInput, 'id' | 'eventId' | 'at'>, session: StaffSession) => Promise<StoreResult>;
     act: (
         referralId: string,
         input: Omit<ActionInput, 'actor' | 'at' | 'eventId'> & { eventId?: string },
@@ -107,7 +102,12 @@ interface ReferralStore {
     /** `actor`: who publishes the "sent" step — the creator whose publish was acknowledged; the tab's user by default. */
     confirmDelivery: (referralId: string, via: 'RELAY' | 'LOCAL_PEER', receivedBy?: string, actor?: WireActor | null) => Promise<void>;
     markRead: (ids: string[]) => Promise<void>;
-    ingest: (referral: ReferralRecord, notifications: NotificationRecord[]) => Promise<void>;
+    /**
+     * A referral from another tab, device or the relay. False when it, or its
+     * notifications, could not be stored here: the catch-up cursor then stays
+     * put and the relay sends it again (lib/referrals/transport.ts applyBatch).
+     */
+    ingest: (referral: ReferralRecord, notifications: NotificationRecord[]) => Promise<boolean>;
     /** Run the escalation / reservation clock. Returns how many referrals it changed. */
     sweep: (
         now?: number,
@@ -198,10 +198,9 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
         },
 
         create: async (input, session) => {
-            const actor = session ? actorOf(session) : { ...wf.SYSTEM_ACTOR, name: '108 / 102 Emergency Dispatch' };
             const result = wf.createReferral(
                 { ...input, id: referralId(), eventId: uuidv4(), at: new Date().toISOString() },
-                actor
+                actorOf(session)
             );
             if (!result.ok) return { ok: false, message: result.message };
             try {
@@ -347,7 +346,9 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
         },
 
         ingest: async (referral, notifications) => {
-            const local = get().referrals.find(r => r.id === referral.id);
+            // Against the stored copy too: the screen may not have loaded it yet,
+            // and merging with nothing would overwrite a newer stored referral.
+            const local = get().referrals.find(r => r.id === referral.id) ?? (await getReferral(referral.id).catch(() => undefined));
             if (wf.isNewer(local, referral)) {
                 const merged = wf.mergeReferral(local, referral);
                 try {
@@ -356,7 +357,7 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                 } catch (error) {
                     console.error('Failed to store a referral from the mesh:', error);
                     toast.error(`A referral update for ${referral.patientName} could not be saved on this device`);
-                    return;
+                    return false;
                 }
             }
             if (notifications.length) {
@@ -369,8 +370,10 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                     set({ notifications: await getNotifications() });
                 } catch (error) {
                     console.error('Failed to store notifications from the mesh:', error);
+                    return false;
                 }
             }
+            return true;
         },
 
         sweep: async (now = Date.now(), options) => {

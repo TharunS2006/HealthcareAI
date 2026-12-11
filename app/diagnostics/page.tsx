@@ -20,8 +20,9 @@ import Icon from '@/components/gov/Icon';
 import { useFacilityStore } from '@/stores/facilityStore';
 import { usePatientStore } from '@/stores/patientStore';
 import { useLanguageStore } from '@/stores/languageStore';
+import { governmentLine } from '@/lib/config/deployment';
 import { DiagnosticOrder } from '@/types/facility';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { facilityName, useFacilities } from '@/lib/facilities/directory';
 import toast from 'react-hot-toast';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -34,6 +35,7 @@ export default function DiagnosticsPage() {
     // another lab (the order records the lab, not the sender, so the sender is
     // matched by name).
     const session = useSession();
+    const facilities = useFacilities();
     const diagnostics = [
         ...scopeToFacility(allDiagnostics, session, d => [d.facilityId]),
         ...allDiagnostics.filter(d => session && d.facilityId !== session.facilityId && d.orderedBy.startsWith(session.name)),
@@ -53,7 +55,7 @@ export default function DiagnosticsPage() {
     // New Order Form State
     const [orderPatientId, setOrderPatientId] = useState('');
     const [orderTestType, setOrderTestType] = useState('CBC');
-    const [orderFacilityId, setOrderFacilityId] = useState(session?.facilityId ?? FACILITY_NETWORK[0]?.id ?? '');
+    const [orderFacilityId, setOrderFacilityId] = useState(() => session?.facilityId ?? facilities[0]?.id ?? '');
     const [orderNotes, setOrderNotes] = useState('');
 
     // Result Entry State
@@ -78,14 +80,14 @@ export default function DiagnosticsPage() {
         nearestHi: string;
         time: string;
     }> = [
-        { code: 'CBC', name: 'Complete Blood Count (CBC) with Automated Cell Counter', nameMr: 'रक्त तपासणी (CBC) ऑटोमेटेड सेल काउंटर', nameHi: 'कम्प्लीट ब्लड काउंट (CBC) सेल काउंटर', category: 'Hematology', tier: 'CHC / DH', localAvail: false, nearest: 'CHC Sakur (28 km)', nearestMr: 'ग्रामीण रुग्णालय एटापल्ली (२८ किमी)', nearestHi: 'सामुदायिक स्वास्थ्य केंद्र एटापल्ली (२८ किमी)', time: '3 hrs' },
+        { code: 'CBC', name: 'Complete Blood Count (CBC) with Automated Cell Counter', nameMr: 'रक्त तपासणी (CBC) ऑटोमेटेड सेल काउंटर', nameHi: 'कम्प्लीट ब्लड काउंट (CBC) सेल काउंटर', category: 'Hematology', tier: 'CHC / DH', localAvail: false, nearest: 'CHC Sakur (28 km)', nearestMr: 'ग्रामीण रुग्णालय साकूर (२८ किमी)', nearestHi: 'सामुदायिक स्वास्थ्य केंद्र साकूर (२८ किमी)', time: '3 hrs' },
         { code: 'MALARIA_RDT', name: 'Rapid Diagnostic Test (RDT) Malaria Pf / Pv', nameMr: 'मलेरिया जलद निदान चाचणी (RDT Malaria Pf/Pv)', nameHi: 'मलेरिया रैपिड टेस्ट (RDT Malaria Pf/Pv)', category: 'Rapid Test', tier: 'Sub-Centre / PHC', localAvail: true, nearest: 'On-site at Sub-Centre / PHC', nearestMr: 'उपकेंद्र / प्रा. आ. केंद्रात उपलब्ध', nearestHi: 'उप-केंद्र / पीएचसी में ऑन-साइट', time: '15 mins' },
-        { code: 'SICKLE_CELL', name: 'Sickle Cell Solubility & Electrophoresis', nameMr: 'सिकलसेल चाचणी व इलेक्ट्रोफोरेसीस', nameHi: 'सिकल सेल घुलनशीलता व इलेक्ट्रोफोरेसिस', category: 'Hematology', tier: 'PHC / CHC', localAvail: true, nearest: 'PHC Dhandarphal (On-site)', nearestMr: 'प्रा. आ. केंद्र भामरागड (थेट उपलब्ध)', nearestHi: 'प्रा. स्वा. केंद्र भामरागढ़ (ऑन-साइट)', time: '45 mins' },
-        { code: 'HBA1C', name: 'Glycated Hemoglobin (HbA1c) & Fasting Blood Sugar', nameMr: 'मधुमेह चाचणी (HbA1c व रक्तातील साखर)', nameHi: 'ग्लाइकेटेड हीमोग्लोबिन (HbA1c) व शुगर', category: 'Biochemistry', tier: 'PHC / CHC', localAvail: true, nearest: 'PHC Dhandarphal (On-site)', nearestMr: 'प्रा. आ. केंद्र भामरागड (थेट उपलब्ध)', nearestHi: 'प्रा. स्वा. केंद्र भामरागढ़ (ऑन-साइट)', time: '1 hr' },
-        { code: 'SPUTUM_AFB', name: 'Sputum Smear for AFB / CBNAAT GeneXpert (TB)', nameMr: 'क्षयरोग थुंकी चाचणी / CBNAAT GeneXpert (TB)', nameHi: 'टीबी बलगम जांच / CBNAAT GeneXpert (TB)', category: 'Microbiology/Sputum', tier: 'PHC / DH', localAvail: true, nearest: 'Sample at PHC -> DH Ahilyanagar', nearestMr: 'नमुना भामरागड -> जिल्हा रुग्णालय अहिल्यानगर', nearestHi: 'सैंपल पीएचसी -> जिला अस्पताल अहिल्यानगर', time: '24 hrs' },
-        { code: 'USG_OBSTETRIC', name: 'Obstetric Ultrasound (USG Antenatal Scan)', nameMr: 'सोनोग्राफी (USG गरोदर माता तपासणी)', nameHi: 'सोनोग्राफी (USG प्रसूति पूर्व जांच)', category: 'Radiology', tier: 'SDH Sangamner / DH Ahilyanagar', localAvail: false, nearest: 'SDH Sangamner (CEmONC, 38 km)', nearestMr: 'उपजिल्हा रुग्णालय अहेरी (३८ किमी)', nearestHi: 'उप-जिला अस्पताल अहेरी (३८ किमी)', time: 'Same Day' },
-        { code: 'ECG_DIGITAL', name: '12-Lead Digital ECG with Tele-Cardiology', nameMr: '१२-लीड डिजिटल ECG (टेली-कार्डिओलॉजी)', nameHi: '१२-लीड डिजिटल ईसीजी (टेली-कार्डियोलॉजी)', category: 'Biochemistry', tier: 'PHC / CHC / DH', localAvail: true, nearest: 'PHC Dhandarphal (On-site)', nearestMr: 'प्रा. आ. केंद्र भामरागड (थेट उपलब्ध)', nearestHi: 'प्रा. स्वा. केंद्र भामरागढ़ (ऑन-साइट)', time: '10 mins' },
-        { code: 'URINE_ALBUMIN', name: 'Urine Albumin (Proteinuria Dipstick)', nameMr: 'लघवीतील प्रथिने तपासणी (Albumin Dipstick)', nameHi: 'मूत्र एल्बुमिन जांच (Proteinuria Dipstick)', category: 'Urine', tier: 'Sub-Centre / PHC', localAvail: true, nearest: 'On-site at Sub-Centre Pemgiri', nearestMr: 'आरोग्य वर्धिनी उपकेंद्र कोठी येथे उपलब्ध', nearestHi: 'आरोग्य मंदिर उप-केंद्र कोठी में उपलब्ध', time: '5 mins' },
+        { code: 'SICKLE_CELL', name: 'Sickle Cell Solubility & Electrophoresis', nameMr: 'सिकलसेल चाचणी व इलेक्ट्रोफोरेसीस', nameHi: 'सिकल सेल घुलनशीलता व इलेक्ट्रोफोरेसिस', category: 'Hematology', tier: 'PHC / CHC', localAvail: true, nearest: 'PHC Dhandarphal (On-site)', nearestMr: 'प्रा. आ. केंद्र धांदरफळ (थेट उपलब्ध)', nearestHi: 'प्रा. स्वा. केंद्र धांदरफळ (ऑन-साइट)', time: '45 mins' },
+        { code: 'HBA1C', name: 'Glycated Hemoglobin (HbA1c) & Fasting Blood Sugar', nameMr: 'मधुमेह चाचणी (HbA1c व रक्तातील साखर)', nameHi: 'ग्लाइकेटेड हीमोग्लोबिन (HbA1c) व शुगर', category: 'Biochemistry', tier: 'PHC / CHC', localAvail: true, nearest: 'PHC Dhandarphal (On-site)', nearestMr: 'प्रा. आ. केंद्र धांदरफळ (थेट उपलब्ध)', nearestHi: 'प्रा. स्वा. केंद्र धांदरफळ (ऑन-साइट)', time: '1 hr' },
+        { code: 'SPUTUM_AFB', name: 'Sputum Smear for AFB / CBNAAT GeneXpert (TB)', nameMr: 'क्षयरोग थुंकी चाचणी / CBNAAT GeneXpert (TB)', nameHi: 'टीबी बलगम जांच / CBNAAT GeneXpert (TB)', category: 'Microbiology/Sputum', tier: 'PHC / DH', localAvail: true, nearest: 'Sample at PHC -> DH Ahilyanagar', nearestMr: 'नमुना धांदरफळ -> जिल्हा रुग्णालय अहिल्यानगर', nearestHi: 'सैंपल पीएचसी -> जिला अस्पताल अहिल्यानगर', time: '24 hrs' },
+        { code: 'USG_OBSTETRIC', name: 'Obstetric Ultrasound (USG Antenatal Scan)', nameMr: 'सोनोग्राफी (USG गरोदर माता तपासणी)', nameHi: 'सोनोग्राफी (USG प्रसूति पूर्व जांच)', category: 'Radiology', tier: 'SDH / DH', localAvail: false, nearest: 'SDH Sangamner (CEmONC, 38 km)', nearestMr: 'उपजिल्हा रुग्णालय संगमनेर (३८ किमी)', nearestHi: 'उप-जिला अस्पताल संगमनेर (३८ किमी)', time: 'Same Day' },
+        { code: 'ECG_DIGITAL', name: '12-Lead Digital ECG with Tele-Cardiology', nameMr: '१२-लीड डिजिटल ECG (टेली-कार्डिओलॉजी)', nameHi: '१२-लीड डिजिटल ईसीजी (टेली-कार्डियोलॉजी)', category: 'Biochemistry', tier: 'PHC / CHC / DH', localAvail: true, nearest: 'PHC Dhandarphal (On-site)', nearestMr: 'प्रा. आ. केंद्र धांदरफळ (थेट उपलब्ध)', nearestHi: 'प्रा. स्वा. केंद्र धांदरफळ (ऑन-साइट)', time: '10 mins' },
+        { code: 'URINE_ALBUMIN', name: 'Urine Albumin (Proteinuria Dipstick)', nameMr: 'लघवीतील प्रथिने तपासणी (Albumin Dipstick)', nameHi: 'मूत्र एल्बुमिन जांच (Proteinuria Dipstick)', category: 'Urine', tier: 'Sub-Centre / PHC', localAvail: true, nearest: 'On-site at Sub-Centre Pemgiri', nearestMr: 'आरोग्य वर्धिनी उपकेंद्र पेमगिरी येथे उपलब्ध', nearestHi: 'आरोग्य मंदिर उप-केंद्र पेमगिरी में उपलब्ध', time: '5 mins' },
     ];
 
     const filteredDiagnostics = diagnostics.filter(d => {
@@ -112,7 +114,7 @@ export default function DiagnosticsPage() {
             patientName: p.name,
             patientAge: p.age,
             facilityId: orderFacilityId,
-            facilityName: FACILITY_NETWORK.find(f => f.id === orderFacilityId)?.name ?? orderFacilityId,
+            facilityName: facilityName(orderFacilityId, facilities),
             testName: isEn ? selectedCat.name : isHi ? selectedCat.nameHi : selectedCat.nameMr,
             category: selectedCat.category,
             orderedBy: session ? `${session.name} (${session.role})` : 'Unattributed',
@@ -159,7 +161,7 @@ export default function DiagnosticsPage() {
     };
 
     const txt = {
-        deptTag: isEn ? 'Government of Maharashtra • Cross-Tier Diagnostic Lab Network' : isHi ? 'महाराष्ट्र सरकार • बहु-स्तरीय स्वास्थ्य जांच नेटवर्क' : 'महाराष्ट्र शासन • बहु-स्तरीय लॅब व निदान नेटवर्क',
+        deptTag: governmentLine(language, isEn ? 'Cross-Tier Diagnostic Lab Network' : isHi ? 'बहु-स्तरीय स्वास्थ्य जांच नेटवर्क' : 'बहु-स्तरीय लॅब व निदान नेटवर्क'),
         title: isEn ? 'Diagnostic Coordination & Lab Tracking' : isHi ? 'निदान समन्वय एवं लैब ट्रैकिंग' : 'निदान व प्रयोगशाळा समन्वय',
         subTitle: isEn
             ? 'Lab orders from sample collection to result, where each test is done, and results in the patient record'
@@ -519,7 +521,7 @@ export default function DiagnosticsPage() {
                                             onChange={(e) => setOrderFacilityId(e.target.value)}
                                             className="w-full p-2.5 border rounded-xl"
                                         >
-                                            {FACILITY_NETWORK.map((f) => (
+                                            {facilities.map((f) => (
                                                 <option key={f.id} value={f.id}>
                                                     {f.name} ({f.type})
                                                 </option>

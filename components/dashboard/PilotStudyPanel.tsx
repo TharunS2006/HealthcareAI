@@ -13,24 +13,27 @@ import { usePatientStore } from '@/stores/patientStore';
 import { useReferralStore } from '@/stores/referralStore';
 import { mergeRecords, pilotCsv, pilotSummary } from '@/lib/pilot/metrics';
 import { fetchAllStoreRecords } from '@/lib/sync/cloudRecords';
+import { useFacilities } from '@/lib/facilities/directory';
 import type { Patient, ReferralRecord } from '@/types/patient';
+import { useStaffText } from '@/components/shared/useStaffText';
+import type { StaffTextKey, StaffTranslator } from '@/lib/i18n.staff';
 
 type Source =
     | { kind: 'loading' }
     | { kind: 'district'; patients: Patient[]; referrals: ReferralRecord[] }
     | { kind: 'device'; reason: string };
 
-const REASON: Record<string, string> = {
-    offline: 'this device is offline',
-    unreachable: 'the district service could not be reached',
-    timeout: 'the district service did not answer in time',
-    forbidden: 'this account may not read the district store',
-    'no-session': 'sign in again to read the district store',
-    error: 'the district service sent an answer this screen could not read',
+const REASON: Record<string, StaffTextKey> = {
+    offline: 'pilot.reason.offline',
+    unreachable: 'pilot.reason.unreachable',
+    timeout: 'pilot.reason.timeout',
+    forbidden: 'pilot.reason.forbidden',
+    'no-session': 'pilot.reason.no-session',
+    error: 'pilot.reason.error',
 };
 
-const pct = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : 'not recorded');
-const minutes = (m: number | null) => (m === null ? 'not recorded' : `${m} min`);
+const pct = (part: number, whole: number, tx: StaffTranslator) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : tx('pilot.notRecorded'));
+const minutes = (m: number | null, tx: StaffTranslator) => (m === null ? tx('pilot.notRecorded') : tx('common.durMin', { m }));
 
 export default function PilotStudyPanel() {
     const patients = usePatientStore(s => s.patients);
@@ -38,6 +41,8 @@ export default function PilotStudyPanel() {
     const referrals = useReferralStore(s => s.referrals);
     const referralsLoaded = useReferralStore(s => s.loaded);
     const loadReferrals = useReferralStore(s => s.loadReferrals);
+    const facilities = useFacilities();
+    const tx = useStaffText();
 
     useEffect(() => {
         if (patients.length === 0) void loadPatients();
@@ -53,8 +58,9 @@ export default function PilotStudyPanel() {
             fetchAllStoreRecords<Patient>('patient_records'),
             fetchAllStoreRecords<ReferralRecord>('care_referrals'),
         ]);
-        if (!p.ok) return setSource({ kind: 'device', reason: REASON[p.reason] ?? p.reason });
-        if (!r.ok) return setSource({ kind: 'device', reason: REASON[r.reason] ?? r.reason });
+        // The reason is kept as its code and worded at render, in the language then selected.
+        if (!p.ok) return setSource({ kind: 'device', reason: p.reason });
+        if (!r.ok) return setSource({ kind: 'device', reason: r.reason });
         setSource({ kind: 'district', patients: p.records, referrals: r.records });
     }, []);
     useEffect(() => {
@@ -68,7 +74,7 @@ export default function PilotStudyPanel() {
     const s = useMemo(() => pilotSummary(data.patients, data.referrals), [data]);
 
     const download = () => {
-        const blob = new Blob([pilotCsv(data.patients, data.referrals)], { type: 'text/csv;charset=utf-8' });
+        const blob = new Blob([pilotCsv(data.patients, data.referrals, {}, facilities)], { type: 'text/csv;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -77,29 +83,30 @@ export default function PilotStudyPanel() {
         URL.revokeObjectURL(url);
     };
 
+    // The four triage-agreement measures stay in English on every language: they are
+    // clinical study measures a clinician interprets (see lib/i18n.staff.ts).
     const tiles = [
         { label: 'Clinician reviews', value: `${s.reviews}`, note: 'triage results a clinician rated' },
-        { label: 'Under-triage', value: pct(s.under, s.reviews), note: `${s.under} rated less urgent by the tool than by the clinician` },
-        { label: 'Over-triage', value: pct(s.over, s.reviews), note: `${s.over} rated more urgent by the tool` },
-        { label: 'RED caught', value: pct(s.toolRedOfClinicianRed, s.clinicianRed), note: `${s.toolRedOfClinicianRed} of ${s.clinicianRed} the clinician rated RED` },
-        { label: 'Referral → acknowledged', value: minutes(s.medianMinutesToAcknowledge), note: `median of ${s.acknowledged} of ${s.referrals} referrals` },
-        { label: 'Referral → arrival', value: minutes(s.medianMinutesToArrival), note: `median of ${s.arrived} of ${s.referrals} referrals${s.clockErrors ? `; ${s.clockErrors} time${s.clockErrors === 1 ? '' : 's'} left out (recorded before the referral)` : ''}` },
+        { label: 'Under-triage', value: pct(s.under, s.reviews, tx), note: `${s.under} rated less urgent by the tool than by the clinician` },
+        { label: 'Over-triage', value: pct(s.over, s.reviews, tx), note: `${s.over} rated more urgent by the tool` },
+        { label: 'RED caught', value: pct(s.toolRedOfClinicianRed, s.clinicianRed, tx), note: `${s.toolRedOfClinicianRed} of ${s.clinicianRed} the clinician rated RED` },
+        { label: tx('pilot.ackLabel'), value: minutes(s.medianMinutesToAcknowledge, tx), note: tx('pilot.ackNote', { n: s.acknowledged, total: s.referrals }) },
+        { label: tx('pilot.arrivalLabel'), value: minutes(s.medianMinutesToArrival, tx), note: `${tx('pilot.ackNote', { n: s.arrived, total: s.referrals })}${s.clockErrors ? tx('pilot.clockErrors', { n: s.clockErrors }) : ''}` },
     ];
 
     return (
         <section aria-labelledby="pilot-heading" className="border border-border-subtle bg-white">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-border-subtle px-4 py-3">
                 <div>
-                    <p className="text-[0.625rem] font-bold uppercase tracking-wider text-gov-navy">Supervised pilot</p>
-                    <h2 id="pilot-heading" className="text-sm font-extrabold text-emerald-deep">Triage agreement and referral times</h2>
+                    <p className="text-[0.625rem] font-bold uppercase tracking-wider text-gov-navy">{tx('pilot.kicker')}</p>
+                    <h2 id="pilot-heading" className="text-sm font-extrabold text-emerald-deep">{tx('pilot.title')}</h2>
                     <p className="text-[0.6875rem] text-txt-secondary mt-0.5 max-w-3xl">
-                        The measures in docs/pilot/VALIDATION_PROTOCOL.md: the clinician&apos;s own triage is the reference;
-                        under-triage is the safety measure.
+                        {tx('pilot.intro')}
                     </p>
                     <p role="status" className="text-[0.6875rem] font-bold text-gov-navy mt-1">
-                        {source.kind === 'loading' && 'Reading the district service…'}
-                        {source.kind === 'district' && `From the district service (${source.patients.length} patient records, ${source.referrals.length} referrals) and this device.`}
-                        {source.kind === 'device' && `From this device only — ${source.reason}. Records this device has not received are missing; refresh before exporting.`}
+                        {source.kind === 'loading' && tx('pilot.reading')}
+                        {source.kind === 'district' && tx('pilot.fromDistrict', { p: source.patients.length, r: source.referrals.length })}
+                        {source.kind === 'device' && tx('pilot.fromDevice', { reason: REASON[source.reason] ? tx(REASON[source.reason]) : source.reason })}
                     </p>
                 </div>
                 <div className="flex gap-2">
@@ -109,7 +116,7 @@ export default function PilotStudyPanel() {
                         disabled={source.kind === 'loading'}
                         className="border border-gov-navy bg-white px-3 py-2 text-xs font-bold text-gov-navy disabled:opacity-60"
                     >
-                        Refresh
+                        {tx('common.refresh')}
                     </button>
                     <button
                         type="button"
@@ -117,7 +124,7 @@ export default function PilotStudyPanel() {
                         disabled={s.reviews === 0 || source.kind === 'loading'}
                         className="border border-gov-navy bg-gov-navy px-3 py-2 text-xs font-bold text-white hover:bg-gov-navy-hover disabled:opacity-60"
                     >
-                        Download de-identified CSV
+                        {tx('pilot.download')}
                     </button>
                 </div>
             </div>
@@ -131,8 +138,7 @@ export default function PilotStudyPanel() {
                 ))}
             </div>
             <p className="border-t border-border-subtle px-4 py-3 text-[0.6875rem] leading-relaxed text-txt-secondary">
-                The export has no name, ID, phone, ABHA number, village or exact age, but rows from a small facility can
-                still identify a patient: share it only with the study team named in the ethics approval.
+                {tx('pilot.privacy')}
             </p>
         </section>
     );

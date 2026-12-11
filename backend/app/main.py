@@ -28,25 +28,28 @@ that reads from here says it could not be reached rather than showing nothing.
 
 import json
 import os
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from sqlmodel import Session, SQLModel, create_engine, func, select
+from fastapi.responses import JSONResponse
+from sqlmodel import Session, create_engine, delete, func, select
 from starlette.concurrency import run_in_threadpool
 
 # Imported for its side effect — see app/env.py. Must precede the first
 # os.environ.get below, which is DATABASE_URL.
 from . import env  # noqa: F401
-from .access import identity_from_request, require
+from . import deployment, migrate, vault
+from .access import DISTRICT_WIDE, Identity, identity_from_request, require
 from .chat_engine import _chat_completion, _resolve_provider, chat_hosting
 from .chat_guard import ChatCaller, chat_access, client_address, redact_identifiers
 from .hardening import BodySizeLimit, api_docs_enabled, security_headers
-from .models import (AccessLog, CareReferral, Encounter, Facility, FacilityTier,
+from .models import (AccessLog, CareReferral, Encounter, Facility, FacilityRecord, FacilityTier,
                      PatientRecord, Referral, ReferralStatus, TriagePriority)
-from .schemas import (AccessLogEntry, AccessLogPage, CareReferralIn, ChatIn,
+from .schemas import (AccessLogEntry, AccessLogPage, CareReferralIn, ChatIn, FacilityLoad, FacilityRecordIn, FacilityRecordKind, FacilityRecords, RecordsSummary,
                       ChatOut, DistrictSummary, EncounterIn, FacilityIn,
                       FacilityPatients, FacilityScorecard, IncomingCase, IncomingList,
                       IngestReceipt, PatientRecordIn, ReferralIn, StoreDump, StoreRecordsPage,
@@ -77,6 +80,28 @@ def _aware(value: Optional[datetime]) -> Optional[datetime]:
     return value.replace(tzinfo=timezone.utc)
 
 
+# A device whose clock is set ahead used to win every later comparison: its
+# "updated_at" was in the future, so each correct edit that followed looked stale
+# and was discarded, for as long as the clock was wrong by. A timestamp further
+# ahead of this server than the tolerance is not believed; the upload is stamped
+# with the time it arrived instead. Ten minutes covers ordinary drift.
+def _clock_tolerance() -> timedelta:
+    try:
+        seconds = float(os.environ.get("NALAMMESH_CLOCK_TOLERANCE_SECONDS", "").strip() or 600)
+    except ValueError:
+        seconds = 600.0
+    return timedelta(seconds=max(0.0, seconds))
+
+
+def _believable(stamp: Optional[datetime]) -> Optional[datetime]:
+    """`stamp` as UTC-aware, or the present moment when it claims to be from the future."""
+    stamp = _aware(stamp)
+    now = datetime.now(timezone.utc)
+    if stamp is not None and stamp > now + _clock_tolerance():
+        return now
+    return stamp
+
+
 def _record_columns(payload) -> dict:
     """
     Column projection for a patient upload.
@@ -84,15 +109,19 @@ def _record_columns(payload) -> dict:
     The payload is stored verbatim; these columns only exist so the service can
     filter and sort without parsing every JSON blob. Where the two disagree the
     payload is the record — nothing clinical is ever read back out of a column.
+
+    The name and the payload identify a person, so they are sealed at rest when
+    NALAMMESH_RECORD_KEY is set (app/vault.py). Age, sex, triage colour and
+    facility stay readable: they are what the service filters and counts on.
     """
     return {
         "facility_id": payload.facility_id,
-        "name": payload.name,
+        "name": vault.seal(payload.name),
         "age": payload.age,
         "gender": payload.gender,
         "triage_priority": payload.triage_priority,
-        "updated_at": _aware(payload.updated_at),
-        "payload": json.dumps(payload.payload),
+        "updated_at": _believable(payload.updated_at),
+        "payload": vault.seal(json.dumps(payload.payload)),
     }
 
 
@@ -104,14 +133,26 @@ def _referral_columns(payload) -> dict:
         "to_facility_id": payload.to_facility_id,
         "status": payload.status,
         "priority": payload.priority,
-        "reason": payload.reason,
-        "clinical_summary": payload.clinical_summary,
+        "reason": vault.seal(payload.reason),
+        "clinical_summary": vault.seal(payload.clinical_summary),
         "transport_mode": payload.transport_mode,
         "eta_minutes": payload.eta_minutes,
         "raised_at": _aware(payload.raised_at),
-        "updated_at": _aware(payload.updated_at),
-        "payload": json.dumps(payload.payload),
+        "updated_at": _believable(payload.updated_at),
+        "payload": vault.seal(json.dumps(payload.payload)),
     }
+
+
+def _columns_or_422(project, payload) -> dict:
+    try:
+        return project(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _stored_json(sealed: str) -> dict:
+    """A stored payload column back as the record it holds."""
+    return json.loads(vault.unseal(sealed))
 
 
 def _normalise(payload_dict: dict) -> dict:
@@ -126,7 +167,23 @@ def get_session():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    SQLModel.metadata.create_all(engine)
+    # A deployment that declares itself production does not start half-configured:
+    # each line names one setting and what it protects (app/deployment.py).
+    problems = deployment.production_problems()
+    if problems:
+        raise RuntimeError(
+            "NALAMMESH_DEPLOYMENT_MODE=production, but this deployment is not ready:\n  - "
+            + "\n  - ".join(problems)
+        )
+    # Migrations, not create_all: an existing database is brought forward to the
+    # newest revision, and one made before migrations is adopted (app/migrate.py).
+    migrate.upgrade(engine)
+    try:
+        removed = prune_access_log()
+        if removed:
+            print(f"access log: removed {removed} row(s) older than {access_log_retention_days()} days", flush=True)
+    except Exception as exc:  # housekeeping must not stop the service starting
+        print(f"WARNING: access log pruning failed: {exc}", flush=True)
     yield
 
 
@@ -162,17 +219,62 @@ app.add_middleware(BodySizeLimit)
 app.middleware("http")(security_headers)
 
 
+@app.exception_handler(vault.RecordKeyError)
+async def record_key_problem(request: Request, exc: vault.RecordKeyError):
+    # Sealed records and no key that opens them: a configuration fault, not a
+    # bug and not the caller's doing. Say which, without echoing any data.
+    print(f"ERROR: {exc}", flush=True)
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": "Stored records cannot be read: the record encryption key is missing or is not the one they were sealed with."},
+    )
+
+
 # ─────────────────────────── access log ───────────────────────────
 #
 # The assistant and the health probe carry no records; everything else under
 # /api/v1 is logged, refused requests included (models.AccessLog).
 _UNLOGGED = {"/api/v1/chat"}
 
+# The log names who read whose record, so it is personal data too, and it grew
+# without limit. Rows older than ACCESS_LOG_RETENTION_DAYS (default 365) are
+# removed at startup and at most hourly. CERT-In's 2022 directions ask for 180
+# days of logs, so a shorter setting is raised to 180; 0 keeps everything.
+_MIN_RETENTION_DAYS = 180
+_PRUNE_EVERY_SECONDS = 3600.0
+_last_prune = 0.0
+
+
+def access_log_retention_days() -> int:
+    try:
+        days = int(os.environ.get("ACCESS_LOG_RETENTION_DAYS", "").strip() or 365)
+    except ValueError:
+        return 365
+    if days <= 0:
+        return 0
+    return max(days, _MIN_RETENTION_DAYS)
+
+
+def prune_access_log(now: Optional[datetime] = None) -> int:
+    """Delete access-log rows older than the retention period. Returns how many went."""
+    global _last_prune
+    _last_prune = time.monotonic()
+    days = access_log_retention_days()
+    if days == 0:
+        return 0
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+    with Session(engine) as session:
+        result = session.exec(delete(AccessLog).where(AccessLog.at < cutoff))
+        session.commit()
+        return int(result.rowcount or 0)
+
 
 def _write_access(entry: AccessLog) -> None:
     with Session(engine) as session:
         session.add(entry)
         session.commit()
+    if time.monotonic() - _last_prune > _PRUNE_EVERY_SECONDS:
+        prune_access_log()
 
 
 @app.middleware("http")
@@ -245,6 +347,12 @@ def health(session: Session = Depends(get_session)):
         # "self-hosted" or "external": whether a question leaves the department's
         # own infrastructure — the first thing a data-protection review asks.
         "chat_hosting": chat_hosting(chat[0] if chat else None),
+        # What a monitor and a reviewer check first: is this the production
+        # configuration, are identified columns sealed, is the schema current.
+        "deployment_mode": "production" if deployment.is_production() else "development",
+        "records_encrypted": vault.configured(),
+        "schema_revision": migrate.current(engine),
+        "database": engine.dialect.name,
         "note": "Pre-arrival hand-off and district oversight. Clinical care does not depend on this service: devices keep working and their uploads wait.",
     }
 
@@ -343,26 +451,86 @@ def ingest_referral(payload: ReferralIn, session: Session = Depends(get_session)
 # section above. They exist so a receiving facility can see who is coming and
 # ready the right equipment before the ambulance arrives.
 
+# Who may write a record. Any signed-in member of staff used to be able to
+# overwrite any patient or referral in the district by sending its id. A record
+# is now written only by a facility with a stake in it:
+#
+#   - a patient record: the facility it is filed under, or a facility named on a
+#     stored referral for that patient (the hospital it was sent to edits it too);
+#   - a referral: the two facilities it names; a new one is raised by the
+#     referring facility, for a patient that facility may write.
+#
+# The district-wide roles may write any. A refusal is 403, which the app keeps
+# queued and retries: the usual cause is order — the receiving hospital's edit
+# reaching here before the referral that entitles it — and it clears by itself
+# when the referring facility's upload lands.
+def _caller(who) -> Optional[Identity]:
+    """The signed-in caller, or None when a script calls the route function directly."""
+    return who if isinstance(who, Identity) else None
+
+
+def _on_a_referral(session: Session, patient_id: str, facility_id: str) -> bool:
+    return session.exec(
+        select(CareReferral.id)
+        .where(CareReferral.patient_id == patient_id)
+        .where((CareReferral.from_facility_id == facility_id) | (CareReferral.to_facility_id == facility_id))
+        .limit(1)
+    ).first() is not None
+
+
+def _refuse(request: Optional[Request], reason: str) -> None:
+    _note(request, f"REFUSED: {reason}"[:500])
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=reason)
+
+
+def _may_write_patient(session: Session, who: Identity, patient_id: str,
+                       stored_facility: Optional[str], claimed_facility: Optional[str]) -> bool:
+    """`stored_facility` is the existing record's; `claimed_facility` the upload's, for a new one."""
+    if who.role in DISTRICT_WIDE:
+        return True
+    if not who.facility_id:
+        return False
+    owner = stored_facility if stored_facility is not None else claimed_facility
+    if owner is None or owner == who.facility_id:
+        return True
+    return _on_a_referral(session, patient_id, who.facility_id)
+
+
 @app.post(
     "/api/v1/records/patients",
-    dependencies=[Depends(require("staff:workspace"))],
     response_model=IngestReceipt,
     status_code=status.HTTP_202_ACCEPTED,
     tags=["records"],
     summary="Upload a full patient record",
 )
 def upload_patient_record(payload: PatientRecordIn, session: Session = Depends(get_session),
-                          request: Request = None):  # type: ignore[assignment]  # injected by FastAPI
+                          request: Request = None,  # type: ignore[assignment]  # injected by FastAPI
+                          who: Identity = Depends(require("staff:workspace"))):
     _note(request, f"patient {payload.id}")
-    incoming = _aware(payload.updated_at)
+    caller = _caller(who)
+    incoming = _believable(payload.updated_at)
     existing = session.get(PatientRecord, payload.id)
+    if caller and not _may_write_patient(session, caller, payload.id,
+                                         existing.facility_id if existing else None, payload.facility_id):
+        _refuse(request, f"patient {payload.id} is filed under another facility, and yours is not on a referral for it")
+    columns = _columns_or_422(_record_columns, payload)
+    if existing:
+        # Which facility a record is filed under is not something an edit moves:
+        # only the district-wide roles re-file one. An unfiled record takes the
+        # facility of whoever writes it next.
+        if existing.facility_id and not (caller is None or caller.role in DISTRICT_WIDE):
+            columns["facility_id"] = existing.facility_id
+        elif not columns["facility_id"]:
+            columns["facility_id"] = existing.facility_id or (caller.facility_id if caller else None)
+    elif not columns["facility_id"] and caller:
+        columns["facility_id"] = caller.facility_id
     if existing:
         stored = _aware(existing.updated_at)
         # A device that was offline for a day can reconnect and replay an old
         # copy. Accept the upload, but do not let it overwrite a newer one.
         if stored and incoming and incoming < stored:
             return IngestReceipt(accepted=True, id=payload.id, kind="patient", duplicate=True)
-        for field, value in _record_columns(payload).items():
+        for field, value in columns.items():
             setattr(existing, field, value)
         # This copy was accepted, so it arrived now. Only an applied update
         # moves this: a stale replay returned above without touching it, so
@@ -372,29 +540,49 @@ def upload_patient_record(payload: PatientRecordIn, session: Session = Depends(g
         session.add(existing)
         session.commit()
         return IngestReceipt(accepted=True, id=payload.id, kind="patient", updated=True)
-    session.add(PatientRecord(id=payload.id, **_record_columns(payload)))
+    session.add(PatientRecord(id=payload.id, **columns))
     session.commit()
     return IngestReceipt(accepted=True, id=payload.id, kind="patient")
 
 
 @app.post(
     "/api/v1/records/referrals",
-    dependencies=[Depends(require("staff:workspace"))],
     response_model=IngestReceipt,
     status_code=status.HTTP_202_ACCEPTED,
     tags=["records"],
     summary="Upload a referral with its clinical payload",
 )
 def upload_care_referral(payload: CareReferralIn, session: Session = Depends(get_session),
-                         request: Request = None):  # type: ignore[assignment]  # injected by FastAPI
+                         request: Request = None,  # type: ignore[assignment]  # injected by FastAPI
+                         who: Identity = Depends(require("staff:workspace"))):
     _note(request, f"referral {payload.id} for patient {payload.patient_id}")
-    incoming = _aware(payload.updated_at)
+    caller = _caller(who)
+    incoming = _believable(payload.updated_at)
     existing = session.get(CareReferral, payload.id)
+    columns = _columns_or_422(_referral_columns, payload)
+    if caller and caller.role not in DISTRICT_WIDE:
+        mine = caller.facility_id
+        if existing:
+            if not mine or mine not in (existing.from_facility_id, existing.to_facility_id):
+                _refuse(request, f"referral {payload.id} is between two other facilities")
+        else:
+            # A new referral is raised by the facility sending the patient, for
+            # a patient that facility may write. Without the second half, naming
+            # yourself on a made-up referral would open any patient's record.
+            if not mine or mine != payload.from_facility_id:
+                _refuse(request, f"referral {payload.id} is not on record yet, and only the referring facility can raise it")
+            record = session.get(PatientRecord, payload.patient_id)
+            if record and not _may_write_patient(session, caller, payload.patient_id, record.facility_id, None):
+                _refuse(request, f"referral {payload.id} is for a patient filed under another facility")
     if existing:
+        # Who a referral is from, to and about does not change after it is raised.
+        if caller and caller.role not in DISTRICT_WIDE:
+            for fixed in ("patient_id", "from_facility_id", "to_facility_id"):
+                columns[fixed] = getattr(existing, fixed)
         stored = _aware(existing.updated_at)
         if stored and incoming and incoming < stored:
             return IngestReceipt(accepted=True, id=payload.id, kind="referral", duplicate=True)
-        for field, value in _referral_columns(payload).items():
+        for field, value in columns.items():
             setattr(existing, field, value)
         # This copy was accepted, so it arrived now. Only an applied update
         # moves this: a stale replay returned above without touching it, so
@@ -404,7 +592,7 @@ def upload_care_referral(payload: CareReferralIn, session: Session = Depends(get
         session.add(existing)
         session.commit()
         return IngestReceipt(accepted=True, id=payload.id, kind="referral", updated=True)
-    session.add(CareReferral(id=payload.id, **_referral_columns(payload)))
+    session.add(CareReferral(id=payload.id, **columns))
     session.commit()
     return IngestReceipt(accepted=True, id=payload.id, kind="referral")
 
@@ -443,8 +631,8 @@ def incoming_cases(
         record = session.get(PatientRecord, ref.patient_id)
         cases.append(
             IncomingCase(
-                referral=json.loads(ref.payload),
-                patient=json.loads(record.payload) if record else None,
+                referral=_stored_json(ref.payload),
+                patient=_stored_json(record.payload) if record else None,
                 eta_minutes=ref.eta_minutes,
                 raised_at=ref.raised_at,
                 priority=ref.priority,
@@ -490,8 +678,86 @@ def facility_patients(
         offset=offset,
         count=len(rows),
         ids=[r.id for r in rows],
-        patients=[] if ids_only else [json.loads(r.payload) for r in rows],
+        patients=[] if ids_only else [_stored_json(r.payload) for r in rows],
     )
+
+
+# ───────────────────── a facility's working records ─────────────────────
+#
+# Queue tokens, appointments, medicine stock lines, diagnostic orders,
+# maintenance tickets and each facility's bed and equipment report. They were
+# kept on the device that made them and nowhere else; they are held here so a
+# replacement device gets them back. A facility writes and reads its own, the district-wide
+# roles any. Stale replays lose, as for patients.
+
+@app.post(
+    "/api/v1/records/facility",
+    response_model=IngestReceipt,
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["records"],
+    summary="Upload a facility working record (queue, appointment, stock, diagnostic, ticket, bed report)",
+)
+def upload_facility_record(payload: FacilityRecordIn, session: Session = Depends(get_session),
+                           request: Request = None,  # type: ignore[assignment]  # injected by FastAPI
+                           who: Identity = Depends(require("staff:workspace"))):
+    _note(request, f"{payload.kind} {payload.id} of {payload.facility_id}")
+    caller = _caller(who)
+    key = f"{payload.kind}:{payload.id}"
+    existing = session.get(FacilityRecord, key)
+    owner = existing.facility_id if existing else payload.facility_id
+    if caller and caller.role not in DISTRICT_WIDE and caller.facility_id != owner:
+        _refuse(request, f"{payload.kind} {payload.id} belongs to another facility")
+    # The facility a record belongs to is not something an edit moves — neither
+    # the envelope's facility_id nor the facilityId inside the record itself.
+    named = payload.payload.get("facilityId") if isinstance(payload.payload, dict) else None
+    if payload.facility_id != owner or (named is not None and named != owner):
+        _refuse(request, f"{payload.kind} {payload.id} is filed under {owner}; an upload cannot move it")
+    incoming = _believable(payload.updated_at)
+    sealed = vault.seal(json.dumps(payload.payload))
+    if existing:
+        stored = _aware(existing.updated_at)
+        if stored and incoming and incoming < stored:
+            return IngestReceipt(accepted=True, id=payload.id, kind=payload.kind, duplicate=True)
+        # The facility a record belongs to is not something an edit moves.
+        existing.updated_at = incoming
+        existing.payload = sealed
+        existing.received_at = datetime.now(timezone.utc)
+        session.add(existing)
+        session.commit()
+        return IngestReceipt(accepted=True, id=payload.id, kind=payload.kind, updated=True)
+    session.add(FacilityRecord(id=key, kind=payload.kind, facility_id=payload.facility_id,
+                               updated_at=incoming, payload=sealed))
+    session.commit()
+    return IngestReceipt(accepted=True, id=payload.id, kind=payload.kind)
+
+
+@app.get(
+    "/api/v1/records/facility",
+    dependencies=[Depends(require("staff:workspace", facility_query="facility_id"))],
+    response_model=FacilityRecords,
+    tags=["records"],
+    summary="A facility's working records of one kind, to restore a device",
+)
+def facility_records(
+    facility_id: str = Query(..., description="The facility whose records to return"),
+    kind: FacilityRecordKind = Query(...),
+    since_days: int = Query(30, ge=1, le=3650, description="Only records changed in this many days"),
+    limit: int = Query(2000, ge=1, le=5000),
+    session: Session = Depends(get_session),
+    request: Request = None,  # type: ignore[assignment]  # injected by FastAPI
+):
+    since = datetime.now(timezone.utc) - timedelta(days=since_days)
+    rows = session.exec(
+        select(FacilityRecord)
+        .where(FacilityRecord.facility_id == facility_id)
+        .where(FacilityRecord.kind == kind)
+        .where(FacilityRecord.updated_at >= since)
+        .order_by(FacilityRecord.updated_at.desc())
+        .limit(limit)
+    ).all()
+    _note(request, f"{len(rows)} {kind} record(s) of {facility_id}")
+    return FacilityRecords(facility_id=facility_id, kind=kind, count=len(rows),
+                           records=[_stored_json(r.payload) for r in rows])
 
 
 @app.get(
@@ -527,7 +793,7 @@ def store_records(
         total=total,
         offset=offset,
         count=len(rows),
-        records=[json.loads(r.payload) for r in rows],
+        records=[_stored_json(r.payload) for r in rows],
     )
 
 
@@ -581,14 +847,14 @@ def store_dump(
         patient_records=[
             StoredPatient(
                 id=r.id,
-                name=r.name,
+                name=vault.unseal(r.name),
                 age=r.age,
                 gender=r.gender,
                 facility_id=r.facility_id,
                 triage_priority=r.triage_priority,
                 updated_at=r.updated_at,
                 received_at=r.received_at,
-                payload=json.loads(r.payload),
+                payload=_stored_json(r.payload),
             )
             for r in patients
         ],
@@ -600,12 +866,12 @@ def store_dump(
                 to_facility_id=r.to_facility_id,
                 status=r.status,
                 priority=r.priority,
-                reason=r.reason,
+                reason=vault.unseal(r.reason),
                 eta_minutes=r.eta_minutes,
                 raised_at=r.raised_at,
                 updated_at=r.updated_at,
                 received_at=r.received_at,
-                payload=json.loads(r.payload),
+                payload=_stored_json(r.payload),
             )
             for r in referrals
         ],
@@ -684,6 +950,94 @@ def district_summary(
             )
             for t in FacilityTier
         ],
+    )
+
+
+@app.get(
+    "/api/v1/district/records-summary",
+    dependencies=[Depends(require("analytics:view"))],
+    response_model=RecordsSummary,
+    tags=["reporting"],
+    summary="District totals counted from the records facilities have uploaded",
+)
+def records_summary(
+    days: int = Query(30, ge=1, le=3650, description="Rolling window in days, by when a record last changed"),
+    session: Session = Depends(get_session),
+):
+    """
+    Counts only — no names, no payloads are opened.
+
+    `/district/summary` above counts the de-identified reporting tables, which
+    nothing in the app fills. This one counts what devices really upload, so the
+    District Health Officer's totals no longer depend on which records happened
+    to reach their own device.
+    """
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    load: dict[str, dict] = {}
+
+    def row(facility_id: Optional[str]) -> dict:
+        return load.setdefault(facility_id or "unfiled", {
+            "patients": 0, "red": 0, "yellow": 0, "green": 0, "referrals_out": 0, "referrals_in": 0,
+            "queue_tokens": 0, "appointments": 0, "stock_lines": 0, "last_received_at": None,
+        })
+
+    def seen(entry: dict, received: Optional[datetime]) -> None:
+        received = _aware(received)
+        if received and (entry["last_received_at"] is None or received > entry["last_received_at"]):
+            entry["last_received_at"] = received
+
+    untriaged = 0
+    patients = session.exec(
+        select(PatientRecord.facility_id, PatientRecord.triage_priority, PatientRecord.received_at)
+        .where(PatientRecord.updated_at >= since)
+    ).all()
+    for facility_id, priority, received in patients:
+        entry = row(facility_id)
+        entry["patients"] += 1
+        if priority is None:
+            untriaged += 1
+        else:
+            entry[TriagePriority(priority).value.lower()] += 1
+        seen(entry, received)
+
+    referrals = session.exec(
+        select(CareReferral.from_facility_id, CareReferral.to_facility_id, CareReferral.status, CareReferral.received_at)
+        .where(CareReferral.raised_at >= since)
+    ).all()
+    open_states = {ReferralStatus.INITIATED, ReferralStatus.ACCEPTED, ReferralStatus.IN_TRANSIT}
+    for from_id, to_id, _status, received in referrals:
+        row(from_id)["referrals_out"] += 1
+        row(to_id)["referrals_in"] += 1
+        seen(row(from_id), received)
+
+    working = session.exec(
+        select(FacilityRecord.facility_id, FacilityRecord.kind, FacilityRecord.received_at)
+        .where(FacilityRecord.updated_at >= since)
+    ).all()
+    column = {"queue": "queue_tokens", "appointment": "appointments", "stock": "stock_lines"}
+    for facility_id, kind, received in working:
+        entry = row(facility_id)
+        if kind in column:
+            entry[column[kind]] += 1
+        seen(entry, received)
+
+    statuses = [ReferralStatus(s) for _, _, s, _ in referrals]
+    return RecordsSummary(
+        window_days=days,
+        generated_at=datetime.now(timezone.utc),
+        facilities_reporting=sum(1 for k in load if k != "unfiled"),
+        patients=len(patients),
+        triage=TriageBreakdown(
+            red=sum(e["red"] for e in load.values()),
+            yellow=sum(e["yellow"] for e in load.values()),
+            green=sum(e["green"] for e in load.values()),
+        ),
+        untriaged=untriaged,
+        referrals_raised=len(referrals),
+        referrals_open=sum(1 for s in statuses if s in open_states),
+        referrals_completed=sum(1 for s in statuses if s == ReferralStatus.COMPLETED),
+        referrals_cancelled=sum(1 for s in statuses if s == ReferralStatus.CANCELLED),
+        facilities=[FacilityLoad(facility_id=k, **v) for k, v in sorted(load.items())],
     )
 
 

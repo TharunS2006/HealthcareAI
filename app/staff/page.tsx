@@ -68,7 +68,8 @@ export default function StaffHome() {
     const modules = MODULES.filter(m => canAccessRoute(session.role, m.href));
 
     return (
-        <div className="space-y-5">
+        // Not translated yet: marked English for screen readers (WCAG 2.1 SC 3.1.2).
+        <div lang="en" className="space-y-5">
             <div>
                 <p className="text-xs font-bold text-slate-600 uppercase tracking-wider">{ROLE_LABELS[session.role]} · {session.facilityName}</p>
                 <h1 className="text-2xl md:text-3xl font-extrabold text-[#1F3A6E] tracking-tight">Welcome, {session.name}</h1>

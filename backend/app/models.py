@@ -172,6 +172,35 @@ class CareReferral(SQLModel, table=True):
     received_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+class FacilityRecord(SQLModel, table=True):
+    """
+    A facility's working data that used to live on one device only.
+
+    Queue tokens, appointments, medicine stock lines, diagnostic orders,
+    maintenance tickets and the facility's bed and equipment report were kept in
+    the browser's storage and nowhere else, so a lost or reset phone took the
+    day's queue, the stock register, the lab orders and the bed report with it.
+    Each is uploaded here like a patient record, and a replacement device
+    restores them (GET /api/v1/records/facility).
+
+    One table for every kind: the service does nothing with their contents
+    except hand them back to the facility they belong to, so the payload is the
+    record and the columns are only what is filtered on. Queue tokens,
+    appointments and diagnostic orders name a patient, so the payload is sealed
+    like a patient's.
+    """
+
+    __tablename__ = "facility_records"
+
+    # "<kind>:<device id>" — device ids are only unique within a kind.
+    id: str = Field(primary_key=True)
+    kind: str = Field(index=True, description="queue | appointment | stock | diagnostic | ticket | resource")
+    facility_id: str = Field(index=True)
+    updated_at: datetime = Field(index=True)
+    payload: str = Field(description="The record as JSON, exactly as the device holds it")
+    received_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
 # ───────────────────────────── accountability ─────────────────────────────
 
 

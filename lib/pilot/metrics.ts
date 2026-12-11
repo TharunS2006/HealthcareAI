@@ -17,6 +17,7 @@
  */
 
 import type { Patient, ReferralRecord, TriageStatus } from '@/types/patient';
+import type { Facility } from '@/types/facility';
 import { agreement, type TriageReview } from '@/lib/pilot/triageReview';
 import { patientVersion } from '@/lib/sync/patientVersion';
 
@@ -174,7 +175,7 @@ function linkedReferral(row: ReviewRow, referrals: ReferralRecord[]): ReferralRe
 }
 
 export const PILOT_CSV_COLUMNS = [
-    'case_no', 'review_date', 'facility_id', 'age_band', 'sex', 'pregnant',
+    'case_no', 'review_date', 'facility_id', 'facility_name', 'age_band', 'sex', 'pregnant',
     'tool_status', 'tool_decision_source', 'clinician_status', 'agreement', 'reviewer_role',
     'referred', 'referral_priority', 'minutes_to_acknowledge', 'minutes_to_arrival', 'admitted', 'escalated',
 ] as const;
@@ -195,9 +196,17 @@ export function istDate(at: string): string {
     return new Date(at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 }
 
-/** One de-identified row per clinician review, with the outcome of the referral raised for it, if any. */
-export function pilotCsv(patients: Patient[], referrals: ReferralRecord[], scope: PilotScope = {}): string {
+/**
+ * One de-identified row per clinician review, with the outcome of the referral
+ * raised for it, if any. The facility's name rides beside its id: an id is a
+ * record key that never changes and need not read as the name (the
+ * demonstration district's sdh-aheri is SDH Sangamner), and a committee reading
+ * the file should not have to decode it. Blank when the list given has no such
+ * facility.
+ */
+export function pilotCsv(patients: Patient[], referrals: ReferralRecord[], scope: PilotScope = {}, facilities: readonly Pick<Facility, 'id' | 'name'>[] = []): string {
     const rows = reviewsIn(patients, scope).sort((a, b) => a.review.at.localeCompare(b.review.at));
+    const names = new Map(facilities.map(f => [f.id, f.name]));
     const lines = [PILOT_CSV_COLUMNS.join(',')];
     rows.forEach((row, i) => {
         const { patient, review } = row;
@@ -206,6 +215,7 @@ export function pilotCsv(patients: Patient[], referrals: ReferralRecord[], scope
             i + 1,
             istDate(review.at),
             review.facilityId,
+            names.get(review.facilityId) ?? '',
             ageBand(patient.age),
             patient.gender,
             patient.vitals?.isPregnant ? 'Y' : 'N',

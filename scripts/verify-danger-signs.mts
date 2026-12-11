@@ -46,6 +46,24 @@ const textCases: Array<[string, { pregnant: boolean; child: boolean }, string[]]
     ['physically fit, routine check-up', ADULT, []],
     // Pregnancy signs are not read for a man with a headache
     ['severe headache', ADULT, []],
+    // Any patient: the emergencies an adult walks in with
+    ['chest pain radiating to left arm', ADULT, ['CHEST_PAIN']],
+    ['सीने में दर्द है', ADULT, ['CHEST_PAIN']],
+    ['छातीत दुखत आहे', ADULT, ['CHEST_PAIN']],
+    ['no chest pain', ADULT, []],
+    ['sudden slurred speech and weakness of one side', ADULT, ['STROKE_SIGNS']],
+    ['heat stroke, working in the field', ADULT, []],
+    ['vomiting blood twice today', ADULT, ['SEVERE_BLEEDING']],
+    ['snake bite on left foot', ADULT, ['SNAKEBITE_POISONING']],
+    ['साप चावला', ADULT, ['SNAKEBITE_POISONING']],
+    ['food poisoning, loose motions', ADULT, []],
+    ['consumed pesticide, suicide attempt', ADULT, ['SELF_HARM', 'SNAKEBITE_POISONING']],
+    ['fever with neck stiffness', ADULT, ['NECK_STIFFNESS']],
+    ['breathlessness on walking', ADULT, ['BREATHLESSNESS']],
+    ['सांस फूल रही है', ADULT, ['BREATHLESSNESS']],
+    // A pregnant woman's plain "bleeding" stays the pregnancy sign alone
+    ['bleeding since morning', PREG, ['PV_BLEEDING']],
+    ['minor cut, bleeding stopped', ADULT, []],
 ];
 
 let pass = 0;

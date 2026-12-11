@@ -1,6 +1,6 @@
 /**
  * Mobile Navigation Drawer & Bottom Bar — NalamMesh FHW Interface
- * Department of Public Health • Government of Maharashtra
+ * Department of Public Health • deploying government (config/district.json)
  */
 
 'use client';
@@ -9,8 +9,10 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import LanguageSelector from '@/components/shared/LanguageSelector';
+import DraftTranslationNotice from '@/components/shared/DraftTranslationNotice';
 import { useLanguageStore } from '@/stores/languageStore';
 import { t } from '@/lib/i18n';
+import { dep } from '@/lib/config/deployment';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuthStore } from '@/stores/authStore';
 import { canAccessRoute, ROLE_LABELS } from '@/lib/auth/permissions';
@@ -212,11 +214,7 @@ export default function MobileMenu() {
                         <span className="text-[9px] text-slate-600 font-bold block">
                             {session
                                 ? `${ROLE_LABELS[session.role]} · ${session.facilityName}`
-                                : language === 'en'
-                                ? 'Govt. of Maharashtra • Public Health'
-                                : language === 'hi'
-                                ? 'महाराष्ट्र सरकार • सार्वजनिक स्वास्थ्य'
-                                : 'महाराष्ट्र शासन • सार्वजनिक आरोग्य'}
+                                : `${dep('government', language)} • ${dep('authority', language)}`}
                         </span>
                     </div>
                 </div>
@@ -272,6 +270,11 @@ export default function MobileMenu() {
                     </motion.div>
                 )}
             </AnimatePresence>
+
+            {/* Every staff screen renders this menu at the top of its main
+                column, so the draft-translation notice is mounted here once —
+                outside the md:hidden bar, so it shows at every width. */}
+            <DraftTranslationNotice className="mb-4" />
         </>
     );
 }

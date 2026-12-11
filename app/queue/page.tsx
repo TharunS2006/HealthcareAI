@@ -15,7 +15,8 @@ import { useQueueStore } from '@/stores/queueStore';
 import { useAppointmentStore } from '@/stores/appointmentStore';
 import { usePatientStore } from '@/stores/patientStore';
 import { useLanguageStore } from '@/stores/languageStore';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { DEPLOYMENT, dep } from '@/lib/config/deployment';
+import { useFacilities } from '@/lib/facilities/directory';
 import { useSession } from '@/lib/auth/session';
 import { pauseIdleLock } from '@/lib/auth/idleLock';
 import { maskedName, minutesWaiting, queueStats } from '@/lib/queue/stats';
@@ -47,7 +48,8 @@ export default function QueuePage() {
     useEffect(() => {
         if (session?.facilityId && session.facilityId !== selectedFacilityId) setSelectedFacilityId(session.facilityId);
     }, [session?.facilityId, selectedFacilityId, setSelectedFacilityId]);
-    const facilityName = FACILITY_NETWORK.find(f => f.id === selectedFacilityId)?.name ?? session?.facilityName ?? '';
+    const facilities = useFacilities();
+    const facilityName = facilities.find(f => f.id === selectedFacilityId)?.name ?? session?.facilityName ?? '';
     // The doctor a called token is recorded against: the signed-in officer when
     // they are a doctor, otherwise nobody — never a name made up for the record.
     const callingDoctor = session && (session.role === 'MO' || session.role === 'SPECIALIST') ? session.name : undefined;
@@ -171,7 +173,7 @@ export default function QueuePage() {
                                 {txt.tvTitle}
                             </h1>
                             <p className="text-sm text-slate-400">
-                                {isEn ? 'Department of Public Health • Government of Maharashtra' : isHi ? 'लोक स्वास्थ्य विभाग • महाराष्ट्र सरकार' : 'सार्वजनिक आरोग्य विभाग • महाराष्ट्र शासन'}
+                                {`${dep('authority', language)} • ${dep('government', language)}`}
                             </p>
                         </div>
                     </div>
@@ -257,7 +259,7 @@ export default function QueuePage() {
 
                 {/* TV Footer */}
                 <footer className="text-center text-xs text-slate-400 border-t border-slate-800 pt-3">
-                    NalamMesh Digital Public Infrastructure • Government of Maharashtra
+                    NalamMesh Digital Public Infrastructure • {DEPLOYMENT.government.en}
                 </footer>
             </div>
         );

@@ -25,7 +25,8 @@ import { useDirectoryStore } from '@/stores/directoryStore';
 import { useReferralStore } from '@/stores/referralStore';
 import { useResourceStore } from '@/stores/resourceStore';
 import { useAuthStore, type StaffSession } from '@/stores/authStore';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { facilityById, useFacilities } from '@/lib/facilities/directory';
+import type { Facility } from '@/types/facility';
 import { DEMO_PIN } from '@/lib/auth/users';
 import { relaySignIn } from '@/lib/auth/signIn';
 import * as wf from '@/lib/referrals/workflow';
@@ -39,6 +40,7 @@ import { DeliveryReceiver } from '@/components/referrals/ReferralRuntime';
 import ReferralBoard from '@/components/referrals/ReferralBoard';
 import ReferralDetail from '@/components/referrals/ReferralDetail';
 import NewReferralForm, { type ReferralFormPrefill } from '@/components/referrals/NewReferralForm';
+import DraftTranslationNotice from '@/components/shared/DraftTranslationNotice';
 
 type View = { mode: 'board' } | { mode: 'form'; prefill?: ReferralFormPrefill; signal?: number } | { mode: 'detail'; id: string };
 
@@ -59,10 +61,10 @@ const STEPS = [
 
 type PaneToken = { token: string; expiresAt: number };
 
-function sessionFor(userId: string, users: ReturnType<typeof useDirectoryStore.getState>['users'], auth?: PaneToken): StaffSession | null {
+function sessionFor(userId: string, users: ReturnType<typeof useDirectoryStore.getState>['users'], facilities: readonly Facility[], auth?: PaneToken): StaffSession | null {
     const u = users.find(x => x.id === userId);
     if (!u) return null;
-    const f = FACILITY_NETWORK.find(x => x.id === u.facilityId);
+    const f = facilityById(u.facilityId, facilities);
     return {
         userId: u.id,
         name: u.name,
@@ -125,6 +127,7 @@ function Pane({ session, view, setView, tone }: { session: StaffSession; view: V
 
 export default function SimulationPage() {
     const users = useDirectoryStore(s => s.users);
+    const facilities = useFacilities();
     const viewer = useAuthStore(s => s.session);
     // Each pane signs in to the network as its own user, with the public demo
     // PIN, so the relay accepts each pane's actions under that user's token. If
@@ -143,8 +146,8 @@ export default function SimulationPage() {
         });
         return () => { cancelledSignIn = true; };
     }, []);
-    const left = useMemo(() => sessionFor(LEFT_USER, users, paneAuth.left), [users, paneAuth.left]);
-    const right = useMemo(() => sessionFor(RIGHT_USER, users, paneAuth.right), [users, paneAuth.right]);
+    const left = useMemo(() => sessionFor(LEFT_USER, users, facilities, paneAuth.left), [users, facilities, paneAuth.left]);
+    const right = useMemo(() => sessionFor(RIGHT_USER, users, facilities, paneAuth.right), [users, facilities, paneAuth.right]);
 
     const [leftView, setLeftView] = useState<View>({ mode: 'board' });
     const [rightView, setRightView] = useState<View>({ mode: 'board' });
@@ -311,6 +314,10 @@ export default function SimulationPage() {
 
     return (
         <div className="max-w-[1600px] mx-auto px-3 py-4 space-y-3">
+            {/* The panes are staff screens, signed in whoever opened the page: the notice goes by their session. */}
+            <SessionProvider session={left}>
+                <DraftTranslationNotice />
+            </SessionProvider>
             <div className="bg-white border border-slate-300 p-3 space-y-2">
                 <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
                     <div>
@@ -369,7 +376,7 @@ export default function SimulationPage() {
                 )}
             </div>
 
-            <div className="grid lg:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 <Pane session={left} view={leftView} setView={setLeftView} tone="bg-[#0F766E]" />
                 <Pane session={right} view={rightView} setView={setRightView} tone="bg-[#1F3A6E]" />
             </div>

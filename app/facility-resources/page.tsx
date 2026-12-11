@@ -21,8 +21,7 @@ import { useSession } from '@/lib/auth/session';
 import { can, isDistrictWide, ROLE_LABELS } from '@/lib/auth/permissions';
 import { useResourceStore } from '@/stores/resourceStore';
 import { useReferralStore } from '@/stores/referralStore';
-import { useFacilityStore } from '@/stores/facilityStore';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { firstFacilityId, useFacilities } from '@/lib/facilities/directory';
 import { useAvailability, useNow } from '@/lib/capacity/useAvailability';
 import { capacityCheck, holdsBed, occupancyPct } from '@/lib/capacity/availability';
 import { requirementsFor } from '@/lib/capacity/requirements';
@@ -39,14 +38,13 @@ import {
     type WardType,
 } from '@/types/resources';
 import { CheckMark, PriorityBadge, StatusBadge } from '@/components/referrals/Badges';
-import { clockTime, dateTime, duration } from '@/lib/utils/time';
+import { clockTime, dateTime } from '@/lib/utils/time';
+import { useStaffText } from '@/components/shared/useStaffText';
 
 const field = 'px-2 py-1 text-[12px] bg-white border border-slate-300 rounded focus:ring-2 focus:ring-[#1F3A6E] focus:outline-none';
 const btn = 'px-2.5 py-1 text-[11px] font-bold rounded border disabled:opacity-50';
 const primary = `${btn} bg-[#1F3A6E] text-white border-[#1F3A6E] hover:bg-[#16294E]`;
 const secondary = `${btn} bg-white text-[#1F3A6E] border-[#1F3A6E] hover:bg-slate-50`;
-
-const report = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Could not save the change');
 
 export default function FacilityResourcesPage() {
     const session = useSession();
@@ -55,14 +53,19 @@ export default function FacilityResourcesPage() {
     const loaded = useResourceStore(s => s.loaded);
     const store = useResourceStore.getState();
     const referrals = useReferralStore(s => s.referrals);
-    const stored = useFacilityStore(s => s.facilities);
-    const facilities = stored.length ? stored : FACILITY_NETWORK;
+    const facilities = useFacilities();
     const availabilityOf = useAvailability();
     const now = useNow(30_000);
+    const tx = useStaffText();
+    const report = (e: unknown) => toast.error(e instanceof Error ? e.message : tx('fr.saveFailed'));
+    const wardName = (w: WardType) => tx.label('ward', w, WARD_LABELS[w]);
+    const equipName = (k: EquipmentKind) => tx.label('equipment', k, EQUIPMENT_LABELS[k]);
+    const shiftName = (s: string) => tx.label('shift', s, s.toLowerCase());
 
     const selectable = useMemo(() => facilities.filter(f => f.type !== 'SC'), [facilities]);
     const pinned = session?.facilityId && !isDistrictWide(session.role) ? session.facilityId : null;
-    const [facilityId, setFacilityId] = useState<string>(pinned ?? 'dh-district');
+    // District roles start on the district hospital, the facility with the most beds to report.
+    const [facilityId, setFacilityId] = useState<string>(() => pinned ?? firstFacilityId('DH', facilities));
     useEffect(() => {
         if (pinned) setFacilityId(pinned);
     }, [pinned]);
@@ -102,7 +105,7 @@ export default function FacilityResourcesPage() {
                 delete next[ward];
                 return next;
             });
-            toast.success(`${WARD_LABELS[ward]} ward updated`);
+            toast.success(tx('fr.wardUpdated', { ward: wardName(ward) }));
         } catch (e) {
             report(e);
         }
@@ -122,7 +125,7 @@ export default function FacilityResourcesPage() {
                 },
                 session
             );
-            toast.success('Issue logged — capacity updated everywhere');
+            toast.success(tx('fr.issueLogged'));
             setTicketForm(null);
         } catch (e) {
             report(e);
@@ -141,29 +144,28 @@ export default function FacilityResourcesPage() {
                     <div className="bg-white border border-slate-300 p-3 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                         <div>
                             <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                                {ROLE_LABELS[session.role]} · {manageBeds || manageMaintenance ? 'can edit' : 'read only'}
+                                {tx.label('role', session.role, ROLE_LABELS[session.role])} · {manageBeds || manageMaintenance ? tx('fr.canEdit') : tx('fr.readOnly')}
                             </p>
-                            <h1 className="text-xl sm:text-2xl font-black text-[#1F3A6E] tracking-tight">Beds, equipment &amp; staff</h1>
+                            <h1 className="text-xl sm:text-2xl font-black text-[#1F3A6E] tracking-tight">{tx('fr.title')}</h1>
                             <p className="text-[12px] text-slate-600">
-                                Available = total − occupied − under maintenance − reserved for accepted referrals. Referral acceptance is checked against these numbers.
+                                {tx('fr.formula')}
                             </p>
                         </div>
                         {pinned ? (
                             <strong className="text-[13px] text-[#1F3A6E]">{facility?.name}</strong>
                         ) : (
-                            <select value={facilityId} onChange={e => setFacilityId(e.target.value)} className={`${field} text-[13px] font-semibold`} aria-label="Facility">
+                            <select value={facilityId} onChange={e => setFacilityId(e.target.value)} className={`${field} text-[13px] font-semibold`} aria-label={tx('fr.facility')}>
                                 {selectable.map(f => <option key={f.id} value={f.id}>{f.name} ({f.type})</option>)}
                             </select>
                         )}
                     </div>
 
                     {!loaded ? (
-                        <p className="text-[12px] text-slate-600 p-6 text-center">Loading resources…</p>
+                        <p className="text-[12px] text-slate-600 p-6 text-center">{tx('fr.loading')}</p>
                     ) : !res ? (
-                        <GovPanel title="Not reported">
+                        <GovPanel title={tx('fr.notReported')}>
                             <p className="text-[12px] text-slate-700">
-                                {facility?.name ?? 'This facility'} has not reported its resources. Every capacity check against it reads
-                                &ldquo;not reported&rdquo; — never as free beds.
+                                {tx('fr.notReportedText', { facility: facility?.name ?? tx('fr.thisFacility') })}
                             </p>
                         </GovPanel>
                     ) : (
@@ -171,12 +173,12 @@ export default function FacilityResourcesPage() {
                             {/* Summary */}
                             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
                                 {[
-                                    ['Total beds', a.totalBeds],
-                                    ['Occupied', a.occupiedBeds],
-                                    ['Reserved (incoming)', a.reservedBeds],
-                                    ['Under maintenance', Object.values(a.wards).reduce((s, w) => s + (w?.maintenance ?? 0), 0)],
-                                    ['Available now', a.availableBeds],
-                                    ['Occupancy', pct === null ? '—' : `${pct}%`],
+                                    [tx('fr.totalBeds'), a.totalBeds],
+                                    [tx('fr.occupied'), a.occupiedBeds],
+                                    [tx('fr.reservedIncoming'), a.reservedBeds],
+                                    [tx('fr.underMaintenance'), Object.values(a.wards).reduce((s, w) => s + (w?.maintenance ?? 0), 0)],
+                                    [tx('fr.availableNow'), a.availableBeds],
+                                    [tx('fr.occupancy'), pct === null ? '—' : `${pct}%`],
                                 ].map(([label, value]) => (
                                     <div key={String(label)} className="bg-white border border-[#B9C5D6] px-3 py-2">
                                         <span className="block text-[10px] font-bold uppercase text-slate-600">{label}</span>
@@ -185,12 +187,12 @@ export default function FacilityResourcesPage() {
                                 ))}
                             </div>
                             <p className="text-[11px] text-slate-600">
-                                Shift: {res.shift.toLowerCase()} · last updated {dateTime(res.updatedAt)} by {res.updatedBy}
+                                {tx('fr.shiftLine', { shift: shiftName(res.shift), when: dateTime(res.updatedAt), name: res.updatedBy })}
                             </p>
 
                             {/* Referrals awaiting this facility's decision */}
                             {incoming.length > 0 && (
-                                <GovPanel title="Incoming referrals awaiting a decision" meta={`${incoming.length}`} flush>
+                                <GovPanel title={tx('fr.incomingTitle')} meta={`${incoming.length}`} flush>
                                     <ul className="divide-y divide-slate-200">
                                         {incoming.map(r => {
                                             const check = capacityCheck(requirementsFor(wf.requirementInputOf(r)), a);
@@ -200,11 +202,11 @@ export default function FacilityResourcesPage() {
                                                         <PriorityBadge priority={r.priority} />
                                                         <StatusBadge status={r.status} />
                                                         <strong>{r.patientName}</strong>
-                                                        <span className="text-slate-600">from {r.fromFacilityName}</span>
+                                                        <span className="text-slate-600">{tx('fr.from', { facility: r.fromFacilityName })}</span>
                                                     </span>
                                                     <span className="flex items-center gap-2">
                                                         <CheckMark state={check.overall} />
-                                                        <Link href={`/referrals?id=${encodeURIComponent(r.id)}`} className={primary}>Open &amp; decide</Link>
+                                                        <Link href={`/referrals?id=${encodeURIComponent(r.id)}`} className={primary}>{tx('fr.openDecide')}</Link>
                                                     </span>
                                                 </li>
                                             );
@@ -214,17 +216,17 @@ export default function FacilityResourcesPage() {
                             )}
 
                             {/* Beds */}
-                            <GovPanel title="Beds by ward" meta={manageBeds ? 'Edit total and occupied; maintenance and reservations are automatic' : undefined} flush>
+                            <GovPanel title={tx('fr.bedsByWard')} meta={manageBeds ? tx('fr.bedsMeta') : undefined} flush>
                                 <div className="overflow-x-auto">
                                     <table className="gov-table w-full text-[12px]">
                                         <thead>
                                             <tr>
-                                                <th className="text-left">Ward</th>
-                                                <th>Total</th>
-                                                <th>Occupied</th>
-                                                <th>Under maintenance</th>
-                                                <th>Reserved</th>
-                                                <th>Available</th>
+                                                <th className="text-left">{tx('fr.thWard')}</th>
+                                                <th>{tx('fr.thTotal')}</th>
+                                                <th>{tx('fr.occupied')}</th>
+                                                <th>{tx('fr.underMaintenance')}</th>
+                                                <th>{tx('fr.thReserved')}</th>
+                                                <th>{tx('fr.thAvailable')}</th>
                                                 {manageBeds && <th />}
                                             </tr>
                                         </thead>
@@ -234,11 +236,11 @@ export default function FacilityResourcesPage() {
                                                 const draft = wardDraft[w];
                                                 return (
                                                     <tr key={w}>
-                                                        <td className="font-semibold">{WARD_LABELS[w]}</td>
+                                                        <td className="font-semibold">{wardName(w)}</td>
                                                         <td className="text-center">
                                                             {manageBeds ? (
                                                                 <input
-                                                                    aria-label={`${WARD_LABELS[w]} total beds`}
+                                                                    aria-label={tx('fr.ariaTotal', { ward: wardName(w) })}
                                                                     className={`${field} w-16 text-center`}
                                                                     inputMode="numeric"
                                                                     value={draft?.total ?? String(line?.total ?? 0)}
@@ -249,7 +251,7 @@ export default function FacilityResourcesPage() {
                                                         <td className="text-center">
                                                             {manageBeds ? (
                                                                 <input
-                                                                    aria-label={`${WARD_LABELS[w]} occupied beds`}
+                                                                    aria-label={tx('fr.ariaOccupied', { ward: wardName(w) })}
                                                                     className={`${field} w-16 text-center`}
                                                                     inputMode="numeric"
                                                                     value={draft?.occupied ?? String(line?.occupied ?? 0)}
@@ -261,13 +263,13 @@ export default function FacilityResourcesPage() {
                                                         <td className="text-center">{line?.reserved ?? 0}</td>
                                                         <td className={`text-center font-bold ${line && line.available === 0 && line.total > 0 ? 'text-red-700' : 'text-emerald-800'}`}>
                                                             {line ? line.available : '—'}
-                                                            {line && line.overBy > 0 && <span className="block text-[10px] text-red-700">over by {line.overBy}</span>}
+                                                            {line && line.overBy > 0 && <span className="block text-[10px] text-red-700">{tx('fr.overBy', { n: line.overBy })}</span>}
                                                         </td>
                                                         {manageBeds && (
                                                             <td className="text-right whitespace-nowrap">
-                                                                {draft && <button type="button" className={primary} onClick={() => void saveWard(w)}>Save</button>}
+                                                                {draft && <button type="button" className={primary} onClick={() => void saveWard(w)}>{tx('common.save')}</button>}
                                                                 {manageMaintenance && line && line.total > 0 && (
-                                                                    <button type="button" className={`${secondary} ml-1`} onClick={() => newTicket('BEDS', 'VENTILATOR', w)}>Beds out of service…</button>
+                                                                    <button type="button" className={`${secondary} ml-1`} onClick={() => newTicket('BEDS', 'VENTILATOR', w)}>{tx('fr.bedsOutOfService')}</button>
                                                                 )}
                                                             </td>
                                                         )}
@@ -280,19 +282,19 @@ export default function FacilityResourcesPage() {
                             </GovPanel>
 
                             {held.length > 0 && (
-                                <GovPanel title="Beds reserved for incoming patients" meta={`${held.length}`} flush>
+                                <GovPanel title={tx('fr.heldTitle')} meta={`${held.length}`} flush>
                                     <ul className="divide-y divide-slate-200">
                                         {held.map(r => (
                                             <li key={r.id} className="px-3 py-2 text-[12px] flex flex-wrap justify-between gap-2">
                                                 <span>
-                                                    <strong>{r.patientName}</strong> · {WARD_LABELS[r.reservation!.ward]} · from {r.fromFacilityName}
+                                                    <strong>{r.patientName}</strong> · {wardName(r.reservation!.ward)} · {tx('fr.from', { facility: r.fromFacilityName })}
                                                 </span>
                                                 <span className="text-slate-600">
                                                     {r.status === 'PATIENT_ARRIVED'
-                                                        ? 'Arrived — awaiting admission'
-                                                        : `Reserved – awaiting arrival · held until ${clockTime(r.reservation!.expiresAt)} (${duration(Date.parse(r.reservation!.expiresAt) - now)} left)`}
+                                                        ? tx('fr.arrivedAwaiting')
+                                                        : tx('fr.reservedAwaiting', { time: clockTime(r.reservation!.expiresAt), left: tx.duration(Date.parse(r.reservation!.expiresAt) - now) })}
                                                     {' · '}
-                                                    <Link href={`/referrals?id=${encodeURIComponent(r.id)}`} className="underline text-[#1F3A6E]">open</Link>
+                                                    <Link href={`/referrals?id=${encodeURIComponent(r.id)}`} className="underline text-[#1F3A6E]">{tx('fr.open')}</Link>
                                                 </span>
                                             </li>
                                         ))}
@@ -301,18 +303,18 @@ export default function FacilityResourcesPage() {
                             )}
 
                             {/* Equipment */}
-                            <GovPanel title="Critical equipment" flush>
+                            <GovPanel title={tx('fr.equipmentTitle')} flush>
                                 <div className="overflow-x-auto">
                                     <table className="gov-table w-full text-[12px]">
                                         <thead>
                                             <tr>
-                                                <th className="text-left">Equipment</th>
-                                                <th>Units</th>
-                                                <th>Working</th>
-                                                <th>Under maintenance</th>
-                                                <th>Out of order</th>
-                                                <th className="text-left">Status</th>
-                                                <th className="text-left">Expected repair</th>
+                                                <th className="text-left">{tx('fr.thEquipment')}</th>
+                                                <th>{tx('fr.thUnits')}</th>
+                                                <th>{tx('fr.thWorking')}</th>
+                                                <th>{tx('fr.underMaintenance')}</th>
+                                                <th>{tx('fr.outOfOrder')}</th>
+                                                <th className="text-left">{tx('fr.thStatus')}</th>
+                                                <th className="text-left">{tx('fr.thExpectedRepair')}</th>
                                                 {manageMaintenance && <th />}
                                             </tr>
                                         </thead>
@@ -321,7 +323,7 @@ export default function FacilityResourcesPage() {
                                                 const e = a.equipment[kind];
                                                 return (
                                                     <tr key={kind}>
-                                                        <td className="font-semibold">{EQUIPMENT_LABELS[kind]}</td>
+                                                        <td className="font-semibold">{equipName(kind)}</td>
                                                         {e ? (
                                                             <>
                                                                 <td className="text-center">{e.units}</td>
@@ -333,17 +335,17 @@ export default function FacilityResourcesPage() {
                                                                         e.working === 0 ? 'bg-red-50 text-red-800 border-red-300'
                                                                             : e.working < e.units ? 'bg-amber-50 text-amber-900 border-amber-300'
                                                                             : 'bg-emerald-50 text-emerald-800 border-emerald-300'}`}>
-                                                                        {e.working === 0 ? (e.status === 'OUT_OF_ORDER' ? 'Out of order' : 'Under maintenance') : e.working < e.units ? 'Working (partial)' : 'Working'}
+                                                                        {e.working === 0 ? (e.status === 'OUT_OF_ORDER' ? tx('fr.outOfOrder') : tx('fr.underMaintenance')) : e.working < e.units ? tx('fr.workingPartial') : tx('fr.working')}
                                                                     </span>
                                                                 </td>
                                                                 <td>{e.expectedRepairDate ?? '—'}</td>
                                                             </>
                                                         ) : (
-                                                            <td colSpan={6} className="text-slate-600">Not held at this facility</td>
+                                                            <td colSpan={6} className="text-slate-600">{tx('fr.notHeld')}</td>
                                                         )}
                                                         {manageMaintenance && (
                                                             <td className="text-right">
-                                                                {e && <button type="button" className={secondary} onClick={() => newTicket('EQUIPMENT', kind)}>Report issue…</button>}
+                                                                {e && <button type="button" className={secondary} onClick={() => newTicket('EQUIPMENT', kind)}>{tx('fr.reportIssue')}</button>}
                                                             </td>
                                                         )}
                                                     </tr>
@@ -355,19 +357,19 @@ export default function FacilityResourcesPage() {
                             </GovPanel>
 
                             {/* Staff on duty */}
-                            <GovPanel title={`Staff on duty — ${res.shift.toLowerCase()} shift`} flush>
+                            <GovPanel title={tx('fr.staffTitle', { shift: shiftName(res.shift) })} flush>
                                 <div className="grid sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 divide-slate-200">
                                     {SPECIALTIES.map(sp => {
                                         const count = a.staff[sp] ?? 0;
                                         return (
                                             <div key={sp} className="px-3 py-2 flex items-center justify-between gap-2 text-[12px] border-b border-slate-100">
-                                                <span>{SPECIALTY_LABELS[sp]}</span>
+                                                <span>{tx.label('specialty', sp, SPECIALTY_LABELS[sp])}</span>
                                                 {manageBeds ? (
                                                     <span className="flex items-center gap-1">
-                                                        <button type="button" className={secondary} aria-label={`Fewer ${SPECIALTY_LABELS[sp]}`} disabled={count === 0}
+                                                        <button type="button" className={secondary} aria-label={tx('fr.fewer', { specialty: tx.label('specialty', sp, SPECIALTY_LABELS[sp]) })} disabled={count === 0}
                                                             onClick={() => store.setStaffOnDuty(facilityId, sp, count - 1, session).catch(report)}>−</button>
                                                         <strong className="w-6 text-center">{count}</strong>
-                                                        <button type="button" className={secondary} aria-label={`More ${SPECIALTY_LABELS[sp]}`}
+                                                        <button type="button" className={secondary} aria-label={tx('fr.more', { specialty: tx.label('specialty', sp, SPECIALTY_LABELS[sp]) })}
                                                             onClick={() => store.setStaffOnDuty(facilityId, sp, count + 1, session).catch(report)}>+</button>
                                                     </span>
                                                 ) : (
@@ -380,63 +382,63 @@ export default function FacilityResourcesPage() {
                             </GovPanel>
 
                             {/* Maintenance log */}
-                            <GovPanel title="Maintenance log" meta={`${openTickets.length} open`} flush>
+                            <GovPanel title={tx('fr.maintenanceLog')} meta={tx('fr.openCount', { n: openTickets.length })} flush>
                                 {manageMaintenance && !ticketForm && (
                                     <div className="px-3 pt-2">
-                                        <button type="button" className={primary} onClick={() => newTicket('EQUIPMENT')}>+ Report an issue</button>
+                                        <button type="button" className={primary} onClick={() => newTicket('EQUIPMENT')}>{tx('fr.reportAnIssue')}</button>
                                     </div>
                                 )}
                                 {ticketForm && (
                                     <div className="m-3 p-3 border border-[#1F3A6E] bg-[#F8FAFC] grid sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[12px]">
                                         <label>
-                                            <span className="block text-[11px] font-bold text-slate-600">Affects</span>
+                                            <span className="block text-[11px] font-bold text-slate-600">{tx('fr.affects')}</span>
                                             <select className={`${field} w-full`} value={ticketForm.target} onChange={e => setTicketForm({ ...ticketForm, target: e.target.value as 'BEDS' | 'EQUIPMENT' })}>
-                                                <option value="EQUIPMENT">Equipment</option>
-                                                <option value="BEDS">Beds</option>
+                                                <option value="EQUIPMENT">{tx('fr.thEquipment')}</option>
+                                                <option value="BEDS">{tx('fr.beds')}</option>
                                             </select>
                                         </label>
                                         {ticketForm.target === 'EQUIPMENT' ? (
                                             <label>
-                                                <span className="block text-[11px] font-bold text-slate-600">Equipment</span>
+                                                <span className="block text-[11px] font-bold text-slate-600">{tx('fr.thEquipment')}</span>
                                                 <select className={`${field} w-full`} value={ticketForm.equipment} onChange={e => setTicketForm({ ...ticketForm, equipment: e.target.value as EquipmentKind })}>
-                                                    {res.equipment.map(eq => <option key={eq.kind} value={eq.kind}>{EQUIPMENT_LABELS[eq.kind]}</option>)}
+                                                    {res.equipment.map(eq => <option key={eq.kind} value={eq.kind}>{equipName(eq.kind)}</option>)}
                                                 </select>
                                             </label>
                                         ) : (
                                             <label>
-                                                <span className="block text-[11px] font-bold text-slate-600">Ward</span>
+                                                <span className="block text-[11px] font-bold text-slate-600">{tx('fr.thWard')}</span>
                                                 <select className={`${field} w-full`} value={ticketForm.ward} onChange={e => setTicketForm({ ...ticketForm, ward: e.target.value as WardType })}>
-                                                    {res.wards.map(w => <option key={w.ward} value={w.ward}>{WARD_LABELS[w.ward]}</option>)}
+                                                    {res.wards.map(w => <option key={w.ward} value={w.ward}>{wardName(w.ward)}</option>)}
                                                 </select>
                                             </label>
                                         )}
                                         <label>
-                                            <span className="block text-[11px] font-bold text-slate-600">{ticketForm.target === 'BEDS' ? 'Beds out of service' : 'Units affected'}</span>
+                                            <span className="block text-[11px] font-bold text-slate-600">{ticketForm.target === 'BEDS' ? tx('fr.bedsOutLabel') : tx('fr.unitsAffected')}</span>
                                             <input className={`${field} w-full`} inputMode="numeric" value={ticketForm.units} onChange={e => setTicketForm({ ...ticketForm, units: e.target.value })} />
                                         </label>
                                         <label>
-                                            <span className="block text-[11px] font-bold text-slate-600">Status</span>
+                                            <span className="block text-[11px] font-bold text-slate-600">{tx('fr.thStatus')}</span>
                                             <select className={`${field} w-full`} value={ticketForm.severity} onChange={e => setTicketForm({ ...ticketForm, severity: e.target.value as MaintenanceTicket['severity'] })}>
-                                                <option value="UNDER_MAINTENANCE">Under maintenance</option>
-                                                <option value="OUT_OF_ORDER">Out of order</option>
+                                                <option value="UNDER_MAINTENANCE">{tx('fr.underMaintenance')}</option>
+                                                <option value="OUT_OF_ORDER">{tx('fr.outOfOrder')}</option>
                                             </select>
                                         </label>
                                         <label>
-                                            <span className="block text-[11px] font-bold text-slate-600">Expected repair date</span>
+                                            <span className="block text-[11px] font-bold text-slate-600">{tx('fr.expectedRepairDate')}</span>
                                             <input type="date" className={`${field} w-full`} value={ticketForm.date} onChange={e => setTicketForm({ ...ticketForm, date: e.target.value })} />
                                         </label>
                                         <label className="sm:col-span-2 lg:col-span-3">
-                                            <span className="block text-[11px] font-bold text-slate-600">What is wrong</span>
-                                            <input className={`${field} w-full`} value={ticketForm.description} onChange={e => setTicketForm({ ...ticketForm, description: e.target.value })} placeholder="e.g. Oxygen sensor failure — alarms continuously" />
+                                            <span className="block text-[11px] font-bold text-slate-600">{tx('fr.whatIsWrong')}</span>
+                                            <input className={`${field} w-full`} value={ticketForm.description} onChange={e => setTicketForm({ ...ticketForm, description: e.target.value })} placeholder={tx('fr.wrongPlaceholder')} />
                                         </label>
                                         <div className="flex gap-2 sm:col-span-2 lg:col-span-3">
-                                            <button type="button" className={primary} onClick={() => void submitTicket()}>Log issue</button>
-                                            <button type="button" className={secondary} onClick={() => setTicketForm(null)}>Cancel</button>
+                                            <button type="button" className={primary} onClick={() => void submitTicket()}>{tx('fr.logIssue')}</button>
+                                            <button type="button" className={secondary} onClick={() => setTicketForm(null)}>{tx('common.cancel')}</button>
                                         </div>
                                     </div>
                                 )}
                                 {myTickets.length === 0 ? (
-                                    <p className="px-3 py-3 text-[12px] text-slate-600">No issues logged.</p>
+                                    <p className="px-3 py-3 text-[12px] text-slate-600">{tx('fr.noIssues')}</p>
                                 ) : (
                                     <ul className="divide-y divide-slate-200">
                                         {[...openTickets, ...myTickets.filter(t => t.status === 'RESOLVED')].map(t => (
@@ -447,39 +449,39 @@ export default function FacilityResourcesPage() {
                                                             t.status === 'RESOLVED' ? 'bg-slate-100 text-slate-700 border-slate-300'
                                                                 : t.severity === 'OUT_OF_ORDER' ? 'bg-red-50 text-red-800 border-red-300'
                                                                 : 'bg-amber-50 text-amber-900 border-amber-300'}`}>
-                                                            {t.status === 'RESOLVED' ? 'Resolved' : t.status === 'ASSIGNED' ? 'Assigned' : 'Open'} · {t.severity === 'OUT_OF_ORDER' ? 'Out of order' : 'Under maintenance'}
+                                                            {t.status === 'RESOLVED' ? tx('fr.resolved') : t.status === 'ASSIGNED' ? tx('fr.assigned') : tx('fr.openStatus')} · {t.severity === 'OUT_OF_ORDER' ? tx('fr.outOfOrder') : tx('fr.underMaintenance')}
                                                         </span>
                                                         <strong>
-                                                            {t.target.kind === 'BEDS' ? `${WARD_LABELS[t.target.ward]} beds` : EQUIPMENT_LABELS[t.target.equipment]} × {t.units}
+                                                            {t.target.kind === 'BEDS' ? tx('fr.wardBeds', { ward: wardName(t.target.ward) }) : equipName(t.target.equipment)} × {t.units}
                                                         </strong>
                                                         <span className="text-slate-600">{t.description}</span>
                                                     </span>
                                                     {manageMaintenance && t.status !== 'RESOLVED' && (
                                                         <span className="flex gap-1">
-                                                            <button type="button" className={secondary} onClick={() => { setAssigning(t.id); setAssignee(t.assignedTo ?? ''); setAssignDate(t.expectedRepairDate ?? ''); }}>Assign…</button>
-                                                            <button type="button" className={primary} onClick={() => { setResolving(t.id); setResolution(''); }}>Mark resolved…</button>
+                                                            <button type="button" className={secondary} onClick={() => { setAssigning(t.id); setAssignee(t.assignedTo ?? ''); setAssignDate(t.expectedRepairDate ?? ''); }}>{tx('fr.assign')}</button>
+                                                            <button type="button" className={primary} onClick={() => { setResolving(t.id); setResolution(''); }}>{tx('fr.markResolved')}</button>
                                                         </span>
                                                     )}
                                                 </div>
                                                 <p className="text-[11px] text-slate-600">
-                                                    Reported {dateTime(t.reportedAt)} by {t.reportedBy}
-                                                    {t.assignedTo ? ` · assigned to ${t.assignedTo}` : ''}
-                                                    {t.expectedRepairDate ? ` · repair expected ${t.expectedRepairDate}` : ''}
-                                                    {t.resolvedAt ? ` · resolved ${dateTime(t.resolvedAt)} by ${t.resolvedBy}${t.resolutionNote ? ` — ${t.resolutionNote}` : ''}` : ''}
+                                                    {tx('fr.reportedBy', { when: dateTime(t.reportedAt), name: t.reportedBy })}
+                                                    {t.assignedTo ? tx('fr.assignedTo', { name: t.assignedTo }) : ''}
+                                                    {t.expectedRepairDate ? tx('fr.repairExpected', { date: t.expectedRepairDate }) : ''}
+                                                    {t.resolvedAt ? `${tx('fr.resolvedBy', { when: dateTime(t.resolvedAt), name: t.resolvedBy ?? '' })}${t.resolutionNote ? ` — ${t.resolutionNote}` : ''}` : ''}
                                                 </p>
                                                 {assigning === t.id && (
                                                     <div className="flex flex-wrap gap-2 items-center">
-                                                        <input className={field} value={assignee} onChange={e => setAssignee(e.target.value)} placeholder="Assign to (name / agency)" />
-                                                        <input type="date" className={field} value={assignDate} onChange={e => setAssignDate(e.target.value)} aria-label="Expected repair date" />
-                                                        <button type="button" className={primary} onClick={() => store.assignIssue(t.id, assignee, assignDate || undefined, session).then(() => { setAssigning(null); toast.success('Assigned'); }).catch(report)}>Save</button>
-                                                        <button type="button" className={secondary} onClick={() => setAssigning(null)}>Cancel</button>
+                                                        <input className={field} value={assignee} onChange={e => setAssignee(e.target.value)} placeholder={tx('fr.assignPlaceholder')} />
+                                                        <input type="date" className={field} value={assignDate} onChange={e => setAssignDate(e.target.value)} aria-label={tx('fr.expectedRepairDate')} />
+                                                        <button type="button" className={primary} onClick={() => store.assignIssue(t.id, assignee, assignDate || undefined, session).then(() => { setAssigning(null); toast.success(tx('fr.toastAssigned')); }).catch(report)}>{tx('common.save')}</button>
+                                                        <button type="button" className={secondary} onClick={() => setAssigning(null)}>{tx('common.cancel')}</button>
                                                     </div>
                                                 )}
                                                 {resolving === t.id && (
                                                     <div className="flex flex-wrap gap-2 items-center">
-                                                        <input className={`${field} flex-1 min-w-[12rem]`} value={resolution} onChange={e => setResolution(e.target.value)} placeholder="What was done (optional)" />
-                                                        <button type="button" className={primary} onClick={() => store.resolveIssue(t.id, resolution, session).then(() => { setResolving(null); toast.success('Resolved — capacity restored'); }).catch(report)}>Confirm resolved</button>
-                                                        <button type="button" className={secondary} onClick={() => setResolving(null)}>Cancel</button>
+                                                        <input className={`${field} flex-1 min-w-[12rem]`} value={resolution} onChange={e => setResolution(e.target.value)} placeholder={tx('fr.whatDone')} />
+                                                        <button type="button" className={primary} onClick={() => store.resolveIssue(t.id, resolution, session).then(() => { setResolving(null); toast.success(tx('fr.toastResolved')); }).catch(report)}>{tx('fr.confirmResolved')}</button>
+                                                        <button type="button" className={secondary} onClick={() => setResolving(null)}>{tx('common.cancel')}</button>
                                                     </div>
                                                 )}
                                             </li>

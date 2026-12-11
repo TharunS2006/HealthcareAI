@@ -10,7 +10,13 @@
  *                  headers, not an edited, expired or foreign token
  *   3. EVENTS      the role rules still hold, and an event must be the
  *                  signed-in user's own (409 retry while another user's
- *                  change is on its way; never accepted under the wrong token)
+ *                  change is on its way; never accepted under the wrong token);
+ *                  no token injects an "automatic" referral, and a rebuilt
+ *                  pre-lifecycle one only from the facility that raised it, up
+ *                  to "sent", on an evaluation relay; a held referral takes
+ *                  steps only from a party to it, never a rewrite of what was
+ *                  fixed at raising, a receiver changed without re-routing, a
+ *                  status no step reached, or a clock step dated ahead
  *   4. DIRECTORY   a deactivated user's token stops working at once
  *   5. SCOPE       a user is only sent referrals their facility is party to
  *   6. RESOURCES   only a facility's bed manager may change its beds
@@ -21,7 +27,8 @@
  *   9. HOSTED      the serverless configuration against an Upstash-protocol
  *                  store: state shared between instances, lockout persisted
  *  10. PRODUCTION  no demo account signs in; the first Super Admin comes from
- *                  the relay's bootstrap PIN; staff sign in by Staff ID
+ *                  the relay's bootstrap PIN; staff sign in by Staff ID; no
+ *                  rebuilt pre-lifecycle record; escalations by its own clock
  */
 
 import { spawn } from 'node:child_process';
@@ -35,8 +42,8 @@ const wf = await import('../lib/referrals/workflow');
 const { SEED_USERS, DEMO_PIN } = await import('../lib/auth/users');
 const { FACILITY_NETWORK } = await import('../lib/data/facilities');
 const { SEED_RESOURCES } = await import('../lib/data/resources');
-const { SEED_REFERRALS } = await import('../lib/data/referralSeed');
-const { signToken } = await import('../server/relay/auth');
+const SEED_REFERRALS = (await import('../lib/data/referralSeed')).seedReferrals();
+const { signToken, resolveAuthSecret } = await import('../server/relay/auth');
 
 const PORT = 4100 + Math.floor(Math.random() * 800);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -209,6 +216,202 @@ const doctoredSeed = { ...SEED_REFERRALS.find(r => r.id === 'ref-seed-03')!, id:
 doctoredSeed.timeline = doctoredSeed.timeline.map((e, i, all) => (i === all.length - 1 ? { ...e, action: 'DISCHARGE' as const, toStatus: 'DISCHARGED' as const } : e));
 const doctored = await post('/api/referrals/publish', { referral: doctoredSeed, notifications: [] }, 'u-dho');
 check('a demo event id reused with a different action is not accepted', doctored.status !== 202, `${doctored.status} (last seed step was ${seedLast.action})`);
+
+// Nothing raises a referral automatically: there is no 108 / 102 link. A
+// referral "raised by NalamMesh" between two facilities the publisher has no
+// part in is a forgery, whoever's token carries it.
+const automatic = { ...wf.SYSTEM_ACTOR };
+const legacyActor = { userId: 'legacy', name: 'Old record', role: 'SYSTEM' as const, facilityId: 'sc-kothi', facilityName: fac('sc-kothi').name };
+const injected = (id: string, events: Array<{ id: string; action: string; fromStatus: string | null; toStatus: string; actor: unknown }>) => ({
+    id, patientId: `p-${id}`, patientName: 'Injected Patient', patientAge: 30, patientGender: 'F',
+    fromFacilityId: 'sc-kothi', fromFacilityName: fac('sc-kothi').name, fromFacilityType: 'SC',
+    toFacilityId: 'phc-bhamragad', toFacilityName: fac('phc-bhamragad').name, toFacilityType: 'PHC',
+    reason: 'Forged emergency', priority: 'EMERGENCY', status: events.at(-1)!.toStatus,
+    referredBy: 'NalamMesh (automatic)', referredByUserId: 'system', referredAt: at(0), updatedAt: at(0), lastUpdatedAt: at(0),
+    transportMode: 'AMBULANCE_108', comments: [],
+    timeline: events.map(e => ({ ...e, at: at(0) })),
+});
+const systemCreateSend = (id: string) => injected(id, [
+    { id: `${id}:c`, action: 'CREATE', fromStatus: null, toStatus: 'CREATED', actor: automatic },
+    { id: `${id}:s`, action: 'SEND', fromStatus: 'CREATED', toStatus: 'SENT', actor: automatic },
+]);
+const heldIds = async () => new Set((await since('u-dho')).referrals.map(r => r.referral.id));
+for (const [who, role] of [['u-dho', 'DHO'], ['u-sp-chc', 'SPECIALIST'], ['u-ha-dh', 'HOSPITAL_ADMIN']] as const) {
+    const forgedAuto = await post('/api/referrals/publish', { referral: systemCreateSend(`ref-auto-${role}-${PORT}`), notifications: [] }, who);
+    check(`a ${role} token publishing an "automatic" CREATE + SEND between two other facilities → 403`, forgedAuto.status === 403, String(forgedAuto.status));
+}
+const escalatedOnly = injected(`ref-auto-esc-${PORT}`, [
+    { id: 'ae-c', action: 'CREATE', fromStatus: null, toStatus: 'CREATED', actor: automatic },
+    { id: 'ae-e', action: 'EMERGENCY_ESCALATION', fromStatus: 'SENT', toStatus: 'SENT', actor: automatic },
+]);
+const hidden = await post('/api/referrals/publish', { referral: escalatedOnly, notifications: [] }, 'u-dho');
+check('…nor by hiding the forged CREATE behind a legitimate automatic last step (every event of a new referral is judged) → 403', hidden.status === 403, String(hidden.status));
+const legacyId = `ref-legacy-forged-${PORT}`;
+const legacyForged = injected(legacyId, [
+    { id: `${legacyId}:legacy:create`, action: 'CREATE', fromStatus: null, toStatus: 'CREATED', actor: legacyActor },
+    { id: `${legacyId}:legacy:send`, action: 'SEND', fromStatus: 'CREATED', toStatus: 'SENT', actor: legacyActor },
+]);
+const legacyForgery = await post('/api/referrals/publish', { referral: legacyForged, notifications: [] }, 'u-dho');
+check('…nor dressed as a rebuilt pre-lifecycle record by someone at neither facility → 403', legacyForgery.status === 403, String(legacyForgery.status));
+const oldShape = (id: string) => ({ id, status: 'INITIATED', fromFacilityId: 'sc-kothi', fromFacilityName: fac('sc-kothi').name, toFacilityId: 'phc-bhamragad', toFacilityName: fac('phc-bhamragad').name, referredBy: 'Anyone', referredAt: at(0), patientName: 'Old Shape', reason: 'Old record', priority: 'EMERGENCY', timeline: [], comments: [] });
+const oldShapeForged = await post('/api/referrals/publish', { referral: oldShape(`ref-oldshape-forged-${PORT}`), notifications: [] }, 'u-sp-chc');
+check('…nor sent in the old shape for the relay to rebuild, by someone at neither facility → 403', oldShapeForged.status === 403, String(oldShapeForged.status));
+const held = await heldIds();
+check('…and the relay holds none of them', ![...held].some(id => id.includes(`-${PORT}`) && (id.startsWith('ref-auto-') || id.startsWith('ref-legacy-forged-') || id.startsWith('ref-oldshape-forged-'))));
+const oldShapeOwn = await post('/api/referrals/publish', { referral: oldShape(`ref-oldshape-own-${PORT}`), notifications: [] }, 'u-anm-kothi');
+check('an old-shape record from the facility that raised it is still rebuilt and accepted (202)', oldShapeOwn.status === 202, String(oldShapeOwn.status));
+
+// A referral new to the relay starts with its CREATE. A clock step alone, from
+// any token, is no referral at all — and must not reach the receiving PHC.
+const clockOnlyEsc = injected(`ref-clockonly-esc-${PORT}`, [
+    { id: `ref-clockonly-esc-${PORT}:escalate:x:1`, action: 'EMERGENCY_ESCALATION', fromStatus: 'SENT', toStatus: 'SENT', actor: automatic },
+]);
+const clockOnlyExp = injected(`ref-clockonly-exp-${PORT}`, [
+    { id: `ref-clockonly-exp-${PORT}:reservation-expired:${at(0)}`, action: 'RESERVATION_EXPIRED', fromStatus: 'ACCEPTED', toStatus: 'ACCEPTED', actor: automatic },
+]);
+for (const [forgery, what] of [[clockOnlyEsc, 'an escalation'], [clockOnlyExp, 'a bed-hold expiry']] as const) {
+    const r = await post('/api/referrals/publish', { referral: forgery, notifications: [] }, 'u-dho');
+    check(`a DHO token publishing a referral that is only ${what} (no CREATE) → 403`, r.status === 403, String(r.status));
+}
+// The sender's own CREATE + SEND, with a clock step claiming a status nobody reached.
+let pastSent = must(wf.createReferral({
+    id: `ref-pastsent-${PORT}`, eventId: `ref-pastsent-${PORT}:c`, at: at(0),
+    patient: { id: 'p-pastsent', name: 'Past Sent', age: 27, gender: 'F' },
+    from: fac('sc-kothi'), to: fac('phc-bhamragad'),
+    reason: 'Bleeding in late pregnancy', priority: 'EMERGENCY', transportMode: 'AMBULANCE_102',
+}, actor('u-anm-kothi'))).referral;
+pastSent = must(wf.applyAction(pastSent, { action: 'SEND', actor: actor('u-anm-kothi'), at: at(0), eventId: `ref-pastsent-${PORT}:s` })).referral;
+const claimedAccepted = {
+    ...pastSent, status: 'ACCEPTED',
+    timeline: [...pastSent.timeline, { id: `ref-pastsent-${PORT}:reservation-expired:${at(0)}`, action: 'RESERVATION_EXPIRED', fromStatus: 'ACCEPTED', toStatus: 'ACCEPTED', at: at(0), actor: automatic }],
+};
+const claimed = await post('/api/referrals/publish', { referral: claimedAccepted, notifications: [] }, 'u-anm-kothi');
+check('the ANM\'s own CREATE + SEND with an automatic step "from ACCEPTED", status ACCEPTED → 403 (nobody accepted it)', claimed.status === 403, String(claimed.status));
+// Steps that only look rebuilt are judged like any other: a hand-made
+// `:legacy:` CREATE then DISCHARGE is an automatic discharge, which no clock makes.
+const handLegacyId = `ref-legacy-hand-${PORT}`;
+const handLegacy = injected(handLegacyId, [
+    { id: `${handLegacyId}:legacy:create`, action: 'CREATE', fromStatus: null, toStatus: 'CREATED', actor: legacyActor },
+    { id: `${handLegacyId}:legacy:zz`, action: 'DISCHARGE', fromStatus: 'CREATED', toStatus: 'DISCHARGED', actor: { ...legacyActor, facilityId: 'phc-bhamragad' } },
+]);
+const handLegacyR = await post('/api/referrals/publish', { referral: handLegacy, notifications: [] }, 'u-anm-kothi');
+check('a hand-made "rebuilt" CREATE → DISCHARGE from the sending facility → 403', handLegacyR.status === 403, String(handLegacyR.status));
+const senderAccepted = await post('/api/referrals/publish', { referral: { ...oldShape(`ref-oldshape-accepted-${PORT}`), status: 'ACCEPTED' }, notifications: [] }, 'u-anm-kothi');
+check('an old-shape ACCEPTED record from the sender (a rebuilt acceptance the PHC never gave) → 403', senderAccepted.status === 403, String(senderAccepted.status));
+const receiverRaised = await post('/api/referrals/publish', { referral: { ...oldShape(`ref-oldshape-receiver-${PORT}`), referredBy: 'ANM Sunita (forged)' }, notifications: [] }, 'u-mo-bhamragad');
+check('an old-shape INITIATED record from the receiving PHC (a "sent" nobody at the Sub Centre sent) → 403', receiverRaised.status === 403, String(receiverRaised.status));
+const heldNow = await heldIds();
+const forgedIds = ['ref-clockonly-esc-', 'ref-clockonly-exp-', 'ref-pastsent-', 'ref-legacy-hand-', 'ref-oldshape-accepted-', 'ref-oldshape-receiver-'].map(p => `${p}${PORT}`);
+check('…and the relay holds none of those', forgedIds.every(id => !heldNow.has(id)), forgedIds.filter(id => heldNow.has(id)).join(', '));
+check('…nor did any reach the receiving PHC', !(await since('u-mo-bhamragad')).referrals.some(r => forgedIds.includes(r.referral.id)));
+
+// What the relay holds is not rewritten by a copy carrying one acceptable step.
+type Held = { id: string; status: string; toFacilityId: string; fromFacilityId: string; priority: string; reason: string; patientName: string; timeline: Array<{ id: string; action: string }> };
+const heldCopy = async (id: string, as = 'u-dho') => (await since(as)).referrals.find(r => r.referral.id === id)?.referral as Held | undefined;
+let target = must(wf.createReferral({
+    id: `ref-target-${PORT}`, eventId: `ref-target-${PORT}:c`, at: at(0),
+    patient: { id: 'p-target', name: 'Target Patient', age: 31, gender: 'F' },
+    from: fac('sc-kothi'), to: fac('phc-bhamragad'),
+    reason: 'Fits in pregnancy', priority: 'EMERGENCY', transportMode: 'AMBULANCE_102',
+}, actor('u-anm-kothi'))).referral;
+target = must(wf.applyAction(target, { action: 'SEND', actor: actor('u-anm-kothi'), at: at(0), eventId: `ref-target-${PORT}:s` })).referral;
+check('the ANM publishes a real EMERGENCY referral (202)', (await post('/api/referrals/publish', { referral: target, notifications: [] }, 'u-anm-kothi')).status === 202);
+const sendId = target.timeline.at(-1)!.id;
+const tomorrowEscalation = { id: `${target.id}:escalate:${sendId}:1`, action: 'EMERGENCY_ESCALATION', fromStatus: 'SENT', toStatus: 'SENT', at: at(24 * 60), actor: automatic };
+const rewritten = {
+    ...target, status: 'DISCHARGED', toFacilityId: 'phc-perimili', toFacilityName: fac('phc-perimili').name, priority: 'ROUTINE', reason: 'rewritten',
+    timeline: [...target.timeline, tomorrowEscalation],
+};
+const outsider = await post('/api/referrals/publish', { referral: rewritten, notifications: [] }, 'u-mo-perimili');
+check('an MO at an unrelated PHC carrying a forged clock step that rewrites the referral → 403', outsider.status === 403, String(outsider.status));
+const outsiderPlain = await post('/api/referrals/publish', { referral: { ...target, timeline: [...target.timeline, { ...tomorrowEscalation, at: at(0) }] }, notifications: [] }, 'u-mo-perimili');
+check('…nor may he carry even a well-formed clock step into a referral his facility is not party to → 403', outsiderPlain.status === 403, String(outsiderPlain.status));
+const partyFuture = await post('/api/referrals/publish', { referral: { ...target, timeline: [...target.timeline, tomorrowEscalation] }, notifications: [] }, 'u-anm-kothi');
+check('the sender carrying a clock step dated tomorrow → not taken (409 retry), so it cannot win every merge until then', partyFuture.status === 409, String(partyFuture.status));
+const madeUpId = await post('/api/referrals/publish', { referral: { ...target, timeline: [...target.timeline, { ...tomorrowEscalation, id: `${target.id}:escalate:made-up:1`, at: at(0) }] }, notifications: [] }, 'u-anm-kothi');
+check('…and an escalation named for a SEND this referral does not have → 403', madeUpId.status === 403, String(madeUpId.status));
+const openedTarget = must(wf.applyAction(target, { action: 'OPEN', actor: actor('u-mo-bhamragad'), at: at(1), eventId: `${target.id}:open:${sendId}` })).referral;
+const relabelled = { ...openedTarget, fromFacilityId: 'sc-govindpur', priority: 'ROUTINE', reason: 'Routine check', patientName: 'Someone Else' };
+const fieldRewrite = await post('/api/referrals/publish', { referral: relabelled, notifications: [] }, 'u-mo-bhamragad');
+check('the receiving MO recording a real opening while changing the sender, priority, reason and patient → 403', fieldRewrite.status === 403, String(fieldRewrite.status));
+const senderRenames = await post('/api/referrals/publish', { referral: { ...target, toFacilityId: 'phc-perimili', toFacilityName: fac('phc-perimili').name, comments: [...target.comments, { id: `${target.id}:cm`, text: 'Moving it', at: at(1), actor: actor('u-anm-kothi') }] }, notifications: [] }, 'u-anm-kothi');
+check('the sender naming another receiving facility without re-routing → 403', senderRenames.status === 403, String(senderRenames.status));
+const afterAttempts = await heldCopy(target.id);
+check('…after all of which the relay still holds the referral as raised and sent',
+    afterAttempts?.status === 'SENT' && afterAttempts.toFacilityId === 'phc-bhamragad' && afterAttempts.fromFacilityId === 'sc-kothi'
+    && afterAttempts.priority === 'EMERGENCY' && afterAttempts.reason === 'Fits in pregnancy' && afterAttempts.patientName === 'Target Patient'
+    && !afterAttempts.timeline.some(e => e.action === 'EMERGENCY_ESCALATION'),
+    JSON.stringify(afterAttempts && { status: afterAttempts.status, to: afterAttempts.toFacilityId, priority: afterAttempts.priority, steps: afterAttempts.timeline.map(e => e.action) }));
+check('…the receiving PHC still sees it, and the sending Sub Centre too',
+    Boolean(await heldCopy(target.id, 'u-mo-bhamragad')) && Boolean(await heldCopy(target.id, 'u-anm-kothi')));
+
+// What the rules above must not cost: real steps from real devices.
+// A receiving phone whose clock is behind still records its opening, and the
+// status follows the steps, not the times.
+const slowOpen = must(wf.applyAction(target, { action: 'OPEN', actor: actor('u-mo-bhamragad'), at: at(-5), eventId: `${target.id}:open:${sendId}` })).referral;
+check('an MO whose phone clock is behind opening it (202)', (await post('/api/referrals/publish', { referral: slowOpen, notifications: [] }, 'u-mo-bhamragad')).status === 202);
+check('…and the relay says DELIVERED although the opening is dated before the send', (await heldCopy(target.id))?.status === 'DELIVERED', (await heldCopy(target.id))?.status);
+// An ANM offline past the acknowledgement window pushes her referral and the
+// escalation her phone's clock made, all in one first publish.
+let lateEmergency = must(wf.createReferral({
+    id: `ref-late-${PORT}`, eventId: `ref-late-${PORT}:c`, at: at(-15),
+    patient: { id: 'p-late', name: 'Late Emergency', age: 23, gender: 'F' },
+    from: fac('sc-kothi'), to: fac('phc-bhamragad'),
+    reason: 'Bleeding after delivery', priority: 'EMERGENCY', transportMode: 'AMBULANCE_102',
+}, actor('u-anm-kothi'))).referral;
+lateEmergency = must(wf.applyAction(lateEmergency, { action: 'SEND', actor: actor('u-anm-kothi'), at: at(-15), eventId: `ref-late-${PORT}:s`, sentVia: 'LOCAL_PEER' })).referral;
+const escalatedOffline = wf.sweepReferrals([lateEmergency], Date.now(), []).find(u => u.referral.id === lateEmergency.id)?.referral;
+const lateR = escalatedOffline ? await post('/api/referrals/publish', { referral: escalatedOffline, notifications: [] }, 'u-anm-kothi') : null;
+check('an ANM offline past the acknowledgement window: CREATE + SEND + the clock\'s escalation in one first publish → 202', lateR?.status === 202, String(lateR?.status));
+check('…and the DHO is shown the escalation', Boolean((await heldCopy(lateEmergency.id))?.timeline.some(e => e.action === 'EMERGENCY_ESCALATION')));
+// The sender records the dispatch late, after the PHC marked the patient arrived:
+// the merge takes her copy (latest step), but not its older status.
+let arrivedFirst = must(wf.applyAction(lateEmergency, { action: 'OPEN', actor: actor('u-mo-bhamragad'), at: at(1), eventId: `ref-late-${PORT}:o` })).referral;
+arrivedFirst = must(wf.applyAction(arrivedFirst, { action: 'ACCEPT', actor: actor('u-mo-bhamragad'), at: at(2), eventId: `ref-late-${PORT}:a`, override: { reason: 'PHC labour room bed kept free' } })).referral;
+check('the MO accepts (202)', (await post('/api/referrals/publish', { referral: arrivedFirst, notifications: [] }, 'u-mo-bhamragad')).status === 202);
+const sendersCopy = arrivedFirst;
+arrivedFirst = must(wf.applyAction(arrivedFirst, { action: 'MARK_ARRIVED', actor: actor('u-mo-bhamragad'), at: at(3), eventId: `ref-late-${PORT}:m` })).referral;
+check('…and marks her arrived (202)', (await post('/api/referrals/publish', { referral: arrivedFirst, notifications: [] }, 'u-mo-bhamragad')).status === 202);
+const lateDispatch = must(wf.applyAction(sendersCopy, { action: 'DISPATCH', actor: actor('u-anm-kothi'), at: at(4), eventId: `ref-late-${PORT}:d`, dispatch: { vehicleNo: 'MH-33-1234' } })).referral;
+check('the ANM\'s late dispatch, from a copy that had not heard of the arrival (202)', (await post('/api/referrals/publish', { referral: lateDispatch, notifications: [] }, 'u-anm-kothi')).status === 202);
+check('…and the relay still says the patient arrived', (await heldCopy(lateEmergency.id))?.status === 'PATIENT_ARRIVED', (await heldCopy(lateEmergency.id))?.status);
+// A re-routing reaches the new hospital even when the relay holds a later step
+// the sender's copy lacks — here a stale escalation from the DHO's device.
+let declined = must(wf.createReferral({
+    id: `ref-declined-${PORT}`, eventId: `ref-declined-${PORT}:c`, at: at(0),
+    patient: { id: 'p-declined', name: 'Declined Then Rerouted', age: 34, gender: 'F' },
+    from: fac('sc-kothi'), to: fac('phc-bhamragad'),
+    reason: 'Severe anaemia in pregnancy', priority: 'EMERGENCY', transportMode: 'AMBULANCE_102',
+}, actor('u-anm-kothi'))).referral;
+declined = must(wf.applyAction(declined, { action: 'SEND', actor: actor('u-anm-kothi'), at: at(0), eventId: `ref-declined-${PORT}:s` })).referral;
+const declinedOpen = must(wf.applyAction(declined, { action: 'OPEN', actor: actor('u-mo-bhamragad'), at: at(1), eventId: `ref-declined-${PORT}:o` })).referral;
+const declinedReject = must(wf.applyAction(declinedOpen, { action: 'REJECT', actor: actor('u-mo-bhamragad'), at: at(2), eventId: `ref-declined-${PORT}:r`, reject: { code: 'NO_BED' } })).referral;
+await post('/api/referrals/publish', { referral: declined, notifications: [] }, 'u-anm-kothi');
+await post('/api/referrals/publish', { referral: declinedOpen, notifications: [] }, 'u-mo-bhamragad');
+check('the PHC declines it (202)', (await post('/api/referrals/publish', { referral: declinedReject, notifications: [] }, 'u-mo-bhamragad')).status === 202);
+const staleEscalation = must(wf.applyAction(declinedOpen, {
+    action: 'EMERGENCY_ESCALATION', actor: automatic, at: at(4), eventId: `ref-declined-${PORT}:escalate:ref-declined-${PORT}:s:1`, escalationLevel: 1,
+})).referral;
+check('the DHO\'s device, which had not heard of the decline, escalates it (202)', (await post('/api/referrals/publish', { referral: staleEscalation, notifications: [] }, 'u-dho')).status === 202);
+const rerouted = must(wf.applyAction(declinedReject, { action: 'REROUTE', actor: actor('u-anm-kothi'), at: at(3), eventId: `ref-declined-${PORT}:rr`, reroute: fac('chc-etapalli') })).referral;
+check('the ANM re-routes it to the CHC from her copy, which lacks that escalation (202)', (await post('/api/referrals/publish', { referral: rerouted, notifications: [] }, 'u-anm-kothi')).status === 202);
+type Routed = Held & { routeHistory?: Array<{ facilityId: string }>; rejection?: unknown };
+const routed = await heldCopy(rerouted.id, 'u-anm-kothi') as Routed | undefined; // CREATED: not yet the DHO's to see
+check('…the relay holds it addressed to the CHC, with the PHC in its history and the decline cleared',
+    routed?.toFacilityId === 'chc-etapalli' && routed.status === 'CREATED' && routed.routeHistory?.[0]?.facilityId === 'phc-bhamragad' && !routed.rejection,
+    JSON.stringify(routed && { to: routed.toFacilityId, status: routed.status, history: routed.routeHistory, rejection: routed.rejection }));
+check('…and the CHC is sent it', Boolean(await heldCopy(rerouted.id, 'u-ha-chc')));
+const resent = must(wf.applyAction(rerouted, { action: 'SEND', actor: actor('u-anm-kothi'), at: at(3), eventId: `ref-declined-${PORT}:send:ref-declined-${PORT}:rr` })).referral;
+check('…and her device records the new send (202): SENT, to the CHC', (await post('/api/referrals/publish', { referral: resent, notifications: [] }, 'u-anm-kothi')).status === 202
+    && (await heldCopy(rerouted.id))?.status === 'SENT' && (await heldCopy(rerouted.id))?.toFacilityId === 'chc-etapalli');
+let stillWorks = must(wf.createReferral({
+    id: `ref-after-forgery-${PORT}`, eventId: 'af1', at: at(0),
+    patient: { id: 'p-after', name: 'After Forgery', age: 24, gender: 'F' },
+    from: fac('sc-kothi'), to: fac('phc-bhamragad'),
+    reason: 'Bleeding in late pregnancy', priority: 'EMERGENCY', transportMode: 'AMBULANCE_102',
+}, actor('u-anm-kothi'))).referral;
+stillWorks = must(wf.applyAction(stillWorks, { action: 'SEND', actor: actor('u-anm-kothi'), at: at(0), eventId: 'as1' })).referral;
+check('the ANM\'s own referral is still accepted after all that (202)', (await post('/api/referrals/publish', { referral: stillWorks, notifications: [] }, 'u-anm-kothi')).status === 202);
 
 // ---------------------------------------------------------------------------
 console.log('\n4. DIRECTORY');
@@ -474,6 +677,7 @@ function run([cmd, ...args]: string[]): unknown {
         case 'hlen': { const v = live(args[0]); return v instanceof Map ? v.size : 0; }
         case 'hdel': { const v = live(args[0]); let n = 0; if (v instanceof Map) for (const f of args.slice(1)) if (v.delete(f)) n++; return n; }
         case 'expire': expiries.set(args[0], Date.now() + Number(args[1]) * 1000); return 1;
+        case 'persist': return expiries.delete(args[0]) ? 1 : 0;
         case 'incr': { const n = Number(live(args[0]) ?? 0) + 1; kv.set(args[0], String(n)); return n; }
         case 'get': { const v = live(args[0]); return typeof v === 'string' ? v : null; }
         case 'del': { let n = 0; for (const k of args) if (kv.delete(k)) n++; return n; }
@@ -624,8 +828,20 @@ check('…and the removed ones are gone from the relay while the rest remain',
     && beforePrune.filter(id => seededIds.has(id)).every(id => afterPrune.includes(id)));
 
 check('a production relay without a bootstrap PIN will not serve',
-    relayModeFromEnv({ NALAMMESH_DEPLOYMENT_MODE: 'production' }).problems.length === 1
-    && relayModeFromEnv({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '2468' }).problems.length === 1);
+    relayModeFromEnv({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_AUTH_SECRET: SECRET }).problems.length === 1
+    && relayModeFromEnv({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_AUTH_SECRET: SECRET, NALAMMESH_BOOTSTRAP_ADMIN_PIN: '2468' }).problems.length === 1);
+{
+    const pin = { NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '135790' };
+    const noKey = relayModeFromEnv(pin);
+    check('…nor one with no signing key of its own (never the developer secret file)',
+        noKey.problems.length === 1 && /NALAMMESH_AUTH_PRIVATE_KEY_FILE/.test(noKey.problems[0]) && noKey.bootstrapAdmin === null
+        && relayModeFromEnv({ ...pin, NALAMMESH_AUTH_SECRET: 'short' }).problems.length === 1
+        && relayModeFromEnv({ ...pin, NALAMMESH_AUTH_SECRET: SECRET }).problems.length === 0
+        && relayModeFromEnv({ ...pin, NALAMMESH_AUTH_PRIVATE_KEY_FILE: '/etc/nalammesh/auth.pem' }).problems.length === 0,
+        JSON.stringify(noKey.problems));
+    check('…and resolveAuthSecret never reads or creates the developer file in production mode',
+        resolveAuthSecret({ NALAMMESH_DEPLOYMENT_MODE: 'production' } as unknown as NodeJS.ProcessEnv, join(tmpdir(), 'nalammesh-no-such-dev-secret')) === null);
+}
 check('…nor one that would keep its staff directory in memory',
     durabilityProblem({ production: true }, 'memory') !== null
     && durabilityProblem({ production: true }, 'file') === null && durabilityProblem({ production: true }, 'upstash') === null
@@ -634,7 +850,7 @@ const hostedNoPin = await hostedStatus({ ...hostedEnv, NALAMMESH_DEPLOYMENT_MODE
 check('…the hosted entry answers 503 and names the setting', hostedNoPin.health === 503 && /BOOTSTRAP_ADMIN_PIN/.test(hostedNoPin.body), hostedNoPin.body);
 check('an unset mode is an evaluation relay', relayModeFromEnv({}).demoAccounts === true);
 
-const prodMode = relayModeFromEnv({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '135790', NALAMMESH_BOOTSTRAP_ADMIN_NAME: 'Dr. First Admin' });
+const prodMode = relayModeFromEnv({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_AUTH_SECRET: SECRET, NALAMMESH_BOOTSTRAP_ADMIN_PIN: '135790', NALAMMESH_BOOTSTRAP_ADMIN_NAME: 'Dr. First Admin' });
 // A production relay on a server keeps its state in a file, and a restart below is a real one:
 // a new store reading that file, not the same object kept in memory.
 const storeFile = join(mkdtempSync(join(tmpdir(), 'nalammesh-relay-')), 'state', 'relay-store.json');
@@ -657,6 +873,31 @@ const newAnm = { id: 'u-anm-new', name: 'Asha Kumre', role: 'ANM', facilityId: '
 const created = await fetch(`${P}/api/users/publish`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminBody.token}` }, body: JSON.stringify({ user: newAnm }) });
 check('the Super Admin creates a real account', created.status === 202, String(created.status));
 check('…who signs in by Staff ID on a new device', (await staffLogin('ANM-KOT-2001', '482913')).status === 200);
+{
+    const anmToken = ((await (await staffLogin('ANM-KOT-2001', '482913')).json()) as { token: string }).token;
+    const asAnm = (referral: unknown) => fetch(`${P}/api/referrals/publish`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${anmToken}` }, body: JSON.stringify({ referral, notifications: [] }) });
+    const anmActor = { userId: newAnm.id, name: newAnm.name, role: 'ANM' as const, facilityId: 'sc-kothi', facilityName: fac('sc-kothi').name };
+    const oldOwn = await asAnm(oldShape('ref-prod-oldshape'));
+    check('a production relay takes no rebuilt pre-lifecycle record, even from the facility that raised it (403)', oldOwn.status === 403, String(oldOwn.status));
+    // The escalation clock is the relay's on a production relay: an escalation
+    // is taken once its SEND is old enough there, not because a phone said so.
+    const raise = (id: string, minutesAgo: number) => {
+        const made = must(wf.createReferral({
+            id, eventId: `${id}:c`, at: at(-minutesAgo),
+            patient: { id: `p-${id}`, name: 'Prod Emergency', age: 25, gender: 'F' },
+            from: fac('sc-kothi'), to: fac('phc-bhamragad'),
+            reason: 'Bleeding in late pregnancy', priority: 'EMERGENCY', transportMode: 'AMBULANCE_102',
+        }, anmActor)).referral;
+        return must(wf.applyAction(made, { action: 'SEND', actor: anmActor, at: at(-minutesAgo), eventId: `${id}:s` })).referral;
+    };
+    const fresh = raise('ref-prod-early', 1);
+    const early = wf.sweepReferrals([fresh], Date.now(), [], { EMERGENCY_ACK_MINUTES: 0.5, EMERGENCY_REALERT_MINUTES: 60 })[0]?.referral;
+    const earlyR = early ? await asAnm(early) : null;
+    check('…nor an escalation made on a shortened clock a minute after sending (409 retry, not taken)', earlyR?.status === 409, String(earlyR?.status));
+    const due = wf.sweepReferrals([raise('ref-prod-due', 15)], Date.now(), [])[0]?.referral;
+    const dueR = due ? await asAnm(due) : null;
+    check('…but takes one whose SEND is past the acknowledgement window (202)', dueR?.status === 202, String(dueR?.status));
+}
 const demoReferral = SEED_REFERRALS[0];
 const seededPublish = await fetch(`${P}/api/referrals/publish`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminBody.token}` }, body: JSON.stringify({ referral: demoReferral, notifications: [] }) });
 check('a demonstration referral is refused by a production relay', seededPublish.status === 409 || seededPublish.status === 403, String(seededPublish.status));

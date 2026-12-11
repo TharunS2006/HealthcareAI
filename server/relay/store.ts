@@ -10,7 +10,7 @@
  * through one instance would never reach a device polling another.
  *
  * Either way the relay is a courier, not a database: every device keeps its own
- * IndexedDB, entries are bounded, and hosted keys expire after RETENTION_SECONDS.
+ * IndexedDB, entries are bounded, and the hosted referral and patient caches lapse after the retention period (relayLimitsFromEnv).
  *
  * @module server/relay/store
  */
@@ -23,6 +23,7 @@ import type { ReferralRecord } from '../../types/patient';
 import type { NotificationRecord } from '../../types/referral';
 import type { FacilityResources, MaintenanceTicket } from '../../types/resources';
 import type { StaffUser } from '../../lib/auth/users';
+import type { Facility } from '../../types/facility';
 
 export interface CachedReferral {
     referral: ReferralRecord;
@@ -37,6 +38,8 @@ export interface CachedPatient {
 
 export interface RelayStore {
     readonly kind: 'memory' | 'file' | 'upstash';
+    /** How much this store keeps (relayLimitsFromEnv). */
+    readonly limits?: RelayLimits;
     getReferral(id: string): Promise<CachedReferral | undefined>;
     putReferral(entry: CachedReferral): Promise<void>;
     listReferrals(): Promise<CachedReferral[]>;
@@ -49,6 +52,12 @@ export interface RelayStore {
     putUser(user: StaffUser): Promise<void>;
     getUser(id: string): Promise<StaffUser | undefined>;
     listUsers(): Promise<StaffUser[]>;
+    /**
+     * The facility directory as the Super Admin has changed it: only entries
+     * changed on the network. The relay serves these over its build's list.
+     */
+    putFacility(facility: Facility): Promise<void>;
+    listFacilities(): Promise<Facility[]>;
     /** Count one failed PIN; returns failures in the current window. */
     recordPinFailure(userId: string, windowSeconds: number): Promise<number>;
     pinFailures(userId: string): Promise<number>;
@@ -60,9 +69,33 @@ export interface RelayStore {
     reset(): Promise<void>;
 }
 
-export const REFERRAL_LIMIT = 500;
-export const PATIENT_LIMIT = 500;
-export const RETENTION_SECONDS = 7 * 24 * 60 * 60;
+/**
+ * How much the relay keeps. It is a courier's cache, not the record: the
+ * district service holds every record for good. But a device catches up from
+ * here, so what is dropped here is what a phone back from a fortnight without
+ * signal never receives over the relay.
+ *
+ *   NALAMMESH_RELAY_PATIENT_LIMIT    patient records kept (default 5,000)
+ *   NALAMMESH_RELAY_REFERRAL_LIMIT   referrals kept (default 5,000)
+ *   NALAMMESH_RELAY_RETENTION_DAYS   hosted store: days a referral or patient
+ *                                    cache outlives its last change (default 30)
+ *
+ * The staff and facility directories, bed counts and maintenance tickets are never expired.
+ */
+export interface RelayLimits { patients: number; referrals: number; retentionSeconds: number }
+export const DEFAULT_LIMITS: RelayLimits = { patients: 5000, referrals: 5000, retentionSeconds: 30 * 24 * 60 * 60 };
+
+export function relayLimitsFromEnv(env: Record<string, string | undefined> = process.env): RelayLimits {
+    const whole = (raw: string | undefined, fallback: number, min: number, max: number) => {
+        const n = Math.floor(Number(raw));
+        return raw?.trim() && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+    };
+    return {
+        patients: whole(env.NALAMMESH_RELAY_PATIENT_LIMIT, DEFAULT_LIMITS.patients, 100, 200_000),
+        referrals: whole(env.NALAMMESH_RELAY_REFERRAL_LIMIT, DEFAULT_LIMITS.referrals, 100, 200_000),
+        retentionSeconds: whole(env.NALAMMESH_RELAY_RETENTION_DAYS, DEFAULT_LIMITS.retentionSeconds / 86400, 1, 3650) * 86400,
+    };
+}
 
 /** Drop the oldest entries beyond `limit`. */
 function trim<T extends { ts: number }>(map: Map<string, T>, limit: number): void {
@@ -78,14 +111,17 @@ export class MemoryStore implements RelayStore {
     protected resources = new Map<string, FacilityResources>();
     protected tickets = new Map<string, MaintenanceTicket>();
     protected users = new Map<string, StaffUser>();
+    protected facilities = new Map<string, Facility>();
     private failures = new Map<string, { count: number; until: number }>();
     private locks = new Map<string, Promise<unknown>>();
 
+    constructor(readonly limits: RelayLimits = DEFAULT_LIMITS) {}
+
     async getReferral(id: string) { return this.referrals.get(id); }
-    async putReferral(entry: CachedReferral) { this.referrals.set(entry.referral.id, entry); trim(this.referrals, REFERRAL_LIMIT); }
+    async putReferral(entry: CachedReferral) { this.referrals.set(entry.referral.id, entry); trim(this.referrals, this.limits.referrals); }
     async listReferrals() { return [...this.referrals.values()]; }
     async deleteReferrals(ids: string[]) { let n = 0; for (const id of ids) if (this.referrals.delete(id)) n += 1; return n; }
-    async putPatient(entry: CachedPatient) { this.patients.set(entry.patient.id, entry); trim(this.patients, PATIENT_LIMIT); }
+    async putPatient(entry: CachedPatient) { this.patients.set(entry.patient.id, entry); trim(this.patients, this.limits.patients); }
     async listPatients() { return [...this.patients.values()]; }
     async putResources(r: FacilityResources) { this.resources.set(r.facilityId, r); }
     async listResources() { return [...this.resources.values()]; }
@@ -94,6 +130,8 @@ export class MemoryStore implements RelayStore {
     async putUser(u: StaffUser) { this.users.set(u.id, u); }
     async getUser(id: string) { return this.users.get(id); }
     async listUsers() { return [...this.users.values()]; }
+    async putFacility(f: Facility) { this.facilities.set(f.id, f); }
+    async listFacilities() { return [...this.facilities.values()]; }
 
     async recordPinFailure(userId: string, windowSeconds: number) {
         const now = Date.now();
@@ -121,7 +159,7 @@ export class MemoryStore implements RelayStore {
     }
 
     async reset() {
-        this.referrals.clear(); this.patients.clear(); this.resources.clear(); this.tickets.clear(); this.users.clear(); this.failures.clear();
+        this.referrals.clear(); this.patients.clear(); this.resources.clear(); this.tickets.clear(); this.users.clear(); this.facilities.clear(); this.failures.clear();
     }
 }
 
@@ -133,6 +171,8 @@ interface Snapshot {
     resources: FacilityResources[];
     tickets: MaintenanceTicket[];
     users: StaffUser[];
+    /** Absent in files written before the relay kept a facility directory: those load as having none. */
+    facilities?: Facility[];
 }
 
 /**
@@ -157,8 +197,8 @@ export class FileStore extends MemoryStore {
     private saving: Promise<void> = Promise.resolve();
     private queued: Promise<void> | null = null;
 
-    constructor(readonly path: string) {
-        super();
+    constructor(readonly path: string, limits: RelayLimits = DEFAULT_LIMITS) {
+        super(limits);
         mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
         let text: string | null = null;
         try {
@@ -179,6 +219,7 @@ export class FileStore extends MemoryStore {
         for (const r of saved.resources ?? []) this.resources.set(r.facilityId, r);
         for (const t of saved.tickets ?? []) this.tickets.set(t.id, t);
         for (const u of saved.users ?? []) this.users.set(u.id, u);
+        for (const f of saved.facilities ?? []) this.facilities.set(f.id, f);
     }
 
     override async putReferral(entry: CachedReferral) { await super.putReferral(entry); await this.save(); }
@@ -186,6 +227,7 @@ export class FileStore extends MemoryStore {
     override async putResources(r: FacilityResources) { await super.putResources(r); await this.save(); }
     override async putTicket(t: MaintenanceTicket) { await super.putTicket(t); await this.save(); }
     override async putUser(u: StaffUser) { await super.putUser(u); await this.save(); }
+    override async putFacility(f: Facility) { await super.putFacility(f); await this.save(); }
     override async deleteReferrals(ids: string[]) { const n = await super.deleteReferrals(ids); if (n) await this.save(); return n; }
     override async reset() { await super.reset(); await this.save(); }
 
@@ -203,6 +245,7 @@ export class FileStore extends MemoryStore {
                 resources: [...this.resources.values()],
                 tickets: [...this.tickets.values()],
                 users: [...this.users.values()],
+                facilities: [...this.facilities.values()],
             };
             await this.write(JSON.stringify(snapshot));
         });
@@ -231,6 +274,7 @@ const K = {
     resources: 'nm:resources',
     tickets: 'nm:tickets',
     users: 'nm:users',
+    facilities: 'nm:facilities',
     failures: (userId: string) => `nm:pinfail:${userId}`,
     lock: (key: string) => `nm:lock:${key}`,
 };
@@ -238,11 +282,18 @@ const K = {
 /** Upstash Redis over its REST API. Values are stored as JSON strings in hashes. */
 export class UpstashStore implements RelayStore {
     readonly kind = 'upstash' as const;
-    constructor(private redis: Redis) {}
+    constructor(private redis: Redis, readonly limits: RelayLimits = DEFAULT_LIMITS) {}
 
-    private async hput(key: string, field: string, value: unknown) {
+    /**
+     * `expires`: the referral and patient caches lapse when nothing has touched
+     * them for the retention period. The staff and facility directories, bed counts and tickets
+     * must not: they used to share that expiry, so a relay left quiet for a week
+     * lost every account. PERSIST also lifts the expiry such a key already has.
+     */
+    private async hput(key: string, field: string, value: unknown, expires = false) {
         await this.redis.hset(key, { [field]: JSON.stringify(value) });
-        await this.redis.expire(key, RETENTION_SECONDS);
+        if (expires) await this.redis.expire(key, this.limits.retentionSeconds);
+        else await this.redis.persist(key);
     }
     private async hget<T>(key: string, field: string): Promise<T | undefined> {
         const raw = await this.redis.hget<string>(key, field);
@@ -265,14 +316,14 @@ export class UpstashStore implements RelayStore {
 
     getReferral(id: string) { return this.hget<CachedReferral>(K.referrals, id); }
     async putReferral(entry: CachedReferral) {
-        await this.hput(K.referrals, entry.referral.id, entry);
-        await this.bound<CachedReferral>(K.referrals, REFERRAL_LIMIT, e => e.referral.id);
+        await this.hput(K.referrals, entry.referral.id, entry, true);
+        await this.bound<CachedReferral>(K.referrals, this.limits.referrals, e => e.referral.id);
     }
     listReferrals() { return this.hall<CachedReferral>(K.referrals); }
     async deleteReferrals(ids: string[]) { return ids.length ? await this.redis.hdel(K.referrals, ...ids) : 0; }
     async putPatient(entry: CachedPatient) {
-        await this.hput(K.patients, entry.patient.id, entry);
-        await this.bound<CachedPatient>(K.patients, PATIENT_LIMIT, e => e.patient.id);
+        await this.hput(K.patients, entry.patient.id, entry, true);
+        await this.bound<CachedPatient>(K.patients, this.limits.patients, e => e.patient.id);
     }
     listPatients() { return this.hall<CachedPatient>(K.patients); }
     putResources(r: FacilityResources) { return this.hput(K.resources, r.facilityId, r); }
@@ -282,6 +333,8 @@ export class UpstashStore implements RelayStore {
     putUser(u: StaffUser) { return this.hput(K.users, u.id, u); }
     getUser(id: string) { return this.hget<StaffUser>(K.users, id); }
     listUsers() { return this.hall<StaffUser>(K.users); }
+    putFacility(f: Facility) { return this.hput(K.facilities, f.id, f); }
+    listFacilities() { return this.hall<Facility>(K.facilities); }
 
     async recordPinFailure(userId: string, windowSeconds: number) {
         const key = K.failures(userId);
@@ -314,7 +367,7 @@ export class UpstashStore implements RelayStore {
     }
 
     async reset() {
-        await this.redis.del(K.referrals, K.patients, K.resources, K.tickets, K.users);
+        await this.redis.del(K.referrals, K.patients, K.resources, K.tickets, K.users, K.facilities);
     }
 }
 
@@ -326,8 +379,9 @@ export class UpstashStore implements RelayStore {
 export function storeFromEnv(env: NodeJS.ProcessEnv = process.env): RelayStore {
     const url = env.UPSTASH_REDIS_REST_URL ?? env.KV_REST_API_URL;
     const token = env.UPSTASH_REDIS_REST_TOKEN ?? env.KV_REST_API_TOKEN;
-    if (url && token) return new UpstashStore(new Redis({ url, token, automaticDeserialization: false }));
+    const limits = relayLimitsFromEnv(env);
+    if (url && token) return new UpstashStore(new Redis({ url, token, automaticDeserialization: false }), limits);
     const file = env.NALAMMESH_RELAY_STORE_FILE?.trim();
-    if (file) return new FileStore(file);
-    return new MemoryStore();
+    if (file) return new FileStore(file, limits);
+    return new MemoryStore(limits);
 }

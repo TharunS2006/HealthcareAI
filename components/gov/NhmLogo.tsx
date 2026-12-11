@@ -1,6 +1,6 @@
 /**
  * NhmLogo — Official National Health Mission (NHM) Emblem
- * Government of India & Department of Public Health, Maharashtra
+ * Government of India & the deploying Department of Public Health
  * Authentic vector representation of the official NHM seal
  */
 

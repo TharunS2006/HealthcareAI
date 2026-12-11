@@ -22,7 +22,8 @@ import { useNow } from '@/lib/capacity/useAvailability';
 import * as wf from '@/lib/referrals/workflow';
 import { REJECT_REASON_LABELS } from '@/types/referral';
 import { PriorityBadge, StatusBadge } from '@/components/referrals/Badges';
-import { clockTime, timeAgo } from '@/lib/utils/time';
+import { clockTime } from '@/lib/utils/time';
+import { useStaffText } from '@/components/shared/useStaffText';
 import { shortFacilityName } from '@/lib/utils/facilityName';
 
 const DAY = 86_400_000;
@@ -40,6 +41,7 @@ export default function MyDashboardPage() {
     const referrals = useReferralStore(s => s.referrals);
     const notifications = useReferralStore(s => s.notifications);
     const now = useNow(60_000);
+    const tx = useStaffText();
 
     useEffect(() => {
         void loadPatients();
@@ -69,24 +71,24 @@ export default function MyDashboardPage() {
     if (!session) return null;
 
     const statusLine = (r: (typeof sent)[number]) => {
-        if (r.status === 'CREATED') return <span className="text-amber-800">Not yet sent — waiting for the network</span>;
-        if (r.status === 'SENT') return <span className="text-blue-800">Sent — not opened yet</span>;
-        if (r.status === 'REJECTED') return <span className="text-red-800">Rejected: {r.rejection ? REJECT_REASON_LABELS[r.rejection.code] : ''} — re-route needed</span>;
+        if (r.status === 'CREATED') return <span className="text-amber-800">{tx('ref.cardNotSent')}</span>;
+        if (r.status === 'SENT') return <span className="text-blue-800">{tx('anm.sentNotOpened')}</span>;
+        if (r.status === 'REJECTED') return <span className="text-red-800">{tx('anm.rejectedReroute', { reason: r.rejection ? tx.label('rejectReason', r.rejection.code, REJECT_REASON_LABELS[r.rejection.code]) : '' })}</span>;
         if (r.status === 'ACCEPTED') {
-            const held = r.reservation?.state === 'HELD' ? `bed held until ${clockTime(r.reservation.expiresAt)}` : 'accepted';
-            return <span className="text-teal-800">{held}{r.inTransitAt ? ' · in transit' : ' · dispatch the patient'}</span>;
+            const held = r.reservation?.state === 'HELD' ? tx('anm.bedHeldUntil', { time: clockTime(r.reservation.expiresAt) }) : tx('anm.accepted');
+            return <span className="text-teal-800">{held}{r.inTransitAt ? tx('ref.cardInTransit') : tx('anm.dispatchPatient')}</span>;
         }
         if (r.deliveredAt && ['DELIVERED', 'ACKNOWLEDGED'].includes(r.status)) {
-            return <span className="text-indigo-800">Seen by {shortFacilityName(r.toFacilityName)} at {clockTime(r.deliveredAt)}</span>;
+            return <span className="text-indigo-800">{tx('ref.cardSeen', { facility: shortFacilityName(r.toFacilityName), time: clockTime(r.deliveredAt) })}</span>;
         }
-        return <span className="text-slate-700">{wf.STATUS_LABELS[r.status]} · {timeAgo(r.updatedAt, now)}</span>;
+        return <span className="text-slate-700">{tx.label('refStatus', r.status, wf.STATUS_LABELS[r.status])} · {tx.ago(r.updatedAt, now)}</span>;
     };
 
     const tiles: Array<[string, number, string]> = [
-        ['Registered today', today.length, 'border-l-[#1F3A6E]'],
-        ['Referrals awaiting a reply', awaiting.length, 'border-l-blue-600'],
-        ['Need your action', needsMe.length, needsMe.length ? 'border-l-red-600' : 'border-l-emerald-600'],
-        ['Follow-ups due (7 days)', followUps.length, 'border-l-amber-500'],
+        [tx('anm.tileToday'), today.length, 'border-l-[#1F3A6E]'],
+        [tx('anm.tileAwaiting'), awaiting.length, 'border-l-blue-600'],
+        [tx('anm.tileNeedAction'), needsMe.length, needsMe.length ? 'border-l-red-600' : 'border-l-emerald-600'],
+        [tx('anm.tileFollowUps'), followUps.length, 'border-l-amber-500'],
     ];
 
     return (
@@ -97,13 +99,13 @@ export default function MyDashboardPage() {
                 <div className="max-w-5xl mx-auto space-y-4">
                     <div className="bg-white border border-slate-300 p-3 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                         <div>
-                            <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">{ROLE_LABELS[session.role]} · {session.facilityName}</p>
-                            <h1 className="text-xl sm:text-2xl font-black text-[#1F3A6E] tracking-tight">My Dashboard — {session.name}</h1>
-                            <p className="text-[12px] text-slate-600">{unread} unread notification{unread === 1 ? '' : 's'} · open the bell at the top for details</p>
+                            <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">{tx.label('role', session.role, ROLE_LABELS[session.role])} · {session.facilityName}</p>
+                            <h1 className="text-xl sm:text-2xl font-black text-[#1F3A6E] tracking-tight">{tx('anm.title', { name: session.name })}</h1>
+                            <p className="text-[12px] text-slate-600">{tx('anm.unread', { n: unread })}</p>
                         </div>
                         <div className="flex flex-wrap gap-2">
-                            {can(session.role, 'referral:create') && <Link href="/referrals?new=1" className="gov-btn gov-btn-primary text-[12px]">+ New referral</Link>}
-                            {can(session.role, 'patient:register') && <Link href="/opd" className="gov-btn gov-btn-secondary text-[12px]">Register patient</Link>}
+                            {can(session.role, 'referral:create') && <Link href="/referrals?new=1" className="gov-btn gov-btn-primary text-[12px]">{tx('ref.newButton')}</Link>}
+                            {can(session.role, 'patient:register') && <Link href="/opd" className="gov-btn gov-btn-secondary text-[12px]">{tx('anm.registerPatient')}</Link>}
                         </div>
                     </div>
 
@@ -118,9 +120,9 @@ export default function MyDashboardPage() {
                         ))}
                     </div>
 
-                    <GovPanel title="Referrals I have sent" meta={`${sent.length}`} flush>
+                    <GovPanel title={tx('anm.sentTitle')} meta={`${sent.length}`} flush>
                         {sent.length === 0 ? (
-                            <p className="px-3 py-4 text-[12px] text-slate-600">No referrals sent from {session.facilityName} yet.</p>
+                            <p className="px-3 py-4 text-[12px] text-slate-600">{tx('anm.noneSent', { facility: session.facilityName })}</p>
                         ) : (
                             <ul className="divide-y divide-slate-200">
                                 {sent.slice(0, 12).map(r => (
@@ -141,15 +143,15 @@ export default function MyDashboardPage() {
                     </GovPanel>
 
                     <div className="grid md:grid-cols-2 gap-4">
-                        <GovPanel title="Patients registered today" meta={`${today.length}`} flush>
+                        <GovPanel title={tx('anm.todayTitle')} meta={`${today.length}`} flush>
                             {today.length === 0 ? (
-                                <p className="px-3 py-4 text-[12px] text-slate-600">Nobody registered at {session.facilityName} today.</p>
+                                <p className="px-3 py-4 text-[12px] text-slate-600">{tx('anm.nobodyToday', { facility: session.facilityName })}</p>
                             ) : (
                                 <ul className="divide-y divide-slate-200">
                                     {today.map(p => (
                                         <li key={p.id} className="px-3 py-2 text-[12px] flex justify-between gap-2">
                                             <span>
-                                                <strong>{p.name}</strong> · {p.age} y / {p.gender} · {p.village}
+                                                <strong>{p.name}</strong> · {tx('common.yearsShort', { age: p.age })} / {p.gender} · {p.village}
                                                 <span className={`ml-1.5 text-[10px] font-bold px-1 border rounded ${p.triageStatus === 'RED' ? 'bg-red-50 text-red-800 border-red-300' : p.triageStatus === 'YELLOW' ? 'bg-amber-50 text-amber-900 border-amber-300' : 'bg-green-50 text-green-800 border-green-300'}`}>
                                                     {p.triageStatus}
                                                 </span>
@@ -161,9 +163,9 @@ export default function MyDashboardPage() {
                             )}
                         </GovPanel>
 
-                        <GovPanel title="Pending follow-ups" meta="overdue and next 7 days" flush>
+                        <GovPanel title={tx('anm.followUpsTitle')} meta={tx('anm.followUpsMeta')} flush>
                             {followUps.length === 0 ? (
-                                <p className="px-3 py-4 text-[12px] text-slate-600">No follow-ups due.</p>
+                                <p className="px-3 py-4 text-[12px] text-slate-600">{tx('anm.noFollowUps')}</p>
                             ) : (
                                 <ul className="divide-y divide-slate-200">
                                     {followUps.slice(0, 10).map(({ patient, flag, due }) => {
@@ -175,7 +177,7 @@ export default function MyDashboardPage() {
                                                     {flag.notes && <span className="block text-[11px] text-slate-600">{flag.notes}</span>}
                                                 </span>
                                                 <span className={`shrink-0 font-bold ${overdue ? 'text-red-700' : 'text-amber-800'}`}>
-                                                    {overdue ? `Overdue ${Math.max(1, Math.round((now - due) / DAY))} d` : `Due ${new Date(due).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}`}
+                                                    {overdue ? tx('anm.overdueDays', { n: Math.max(1, Math.round((now - due) / DAY)) }) : tx('anm.dueOn', { date: new Date(due).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) })}
                                                 </span>
                                             </li>
                                         );
@@ -184,7 +186,7 @@ export default function MyDashboardPage() {
                             )}
                             {can(session.role, 'followup:manage') && (
                                 <div className="px-3 py-2 border-t border-slate-200">
-                                    <Link href="/followup" className="text-[12px] font-bold underline text-[#1F3A6E]">Open the follow-up list →</Link>
+                                    <Link href="/followup" className="text-[12px] font-bold underline text-[#1F3A6E]">{tx('anm.openFollowUps')}</Link>
                                 </div>
                             )}
                         </GovPanel>

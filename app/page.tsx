@@ -1,6 +1,6 @@
 /**
  * NalamMesh — National Rural Public Healthcare Infrastructure (DPI)
- * Government of Maharashtra • Department of Public Health
+ * Deploying government • Department of Public Health (config/district.json)
  * Portal home, laid out to GIGW 3.0
  * Full Trilingual Localization: English, Marathi (मराठी), and Hindi (हिन्दी) */
 
@@ -12,6 +12,7 @@ import { useLanguageStore } from '@/stores/languageStore';
 import { usePatientStore } from '@/stores/patientStore';
 import { useReferralStore } from '@/stores/referralStore';
 import { useFacilityStore } from '@/stores/facilityStore';
+import { useFacilities } from '@/lib/facilities/directory';
 import GovPanel from '@/components/gov/GovPanel';
 import PortalAside from '@/components/gov/PortalAside';
 import Breadcrumb from '@/components/gov/Breadcrumb';
@@ -30,7 +31,9 @@ export default function Home() {
     const { language } = useLanguageStore();
     const { patients, loadPatients } = usePatientStore();
     const { referrals, loadReferrals } = useReferralStore();
-    const { facilities, loadAll: loadFacilities } = useFacilityStore();
+    const loadFacilities = useFacilityStore(s => s.loadAll);
+    // The bundled list until the device's own has loaded, never an empty one.
+    const facilities = useFacilities();
 
     const isEn = language === 'en';
     const isHi = language === 'hi';
@@ -180,11 +183,7 @@ export default function Home() {
     ];
 
     const pageTexts = {
-        deptTag: isEn
-            ? 'Department of Public Health, Government of Maharashtra • National Health Mission'
-            : isHi
-            ? 'सार्वजनिक स्वास्थ्य विभाग, महाराष्ट्र सरकार • राष्ट्रीय स्वास्थ्य मिशन'
-            : 'सार्वजनिक आरोग्य विभाग, महाराष्ट्र शासन • राष्ट्रीय आरोग्य अभियान',
+        deptTag: `${dep('authority', language)}, ${dep('government', language)} • ${dep('programme', language)}`,
         heroTitle: isEn
             ? 'NalamMesh — Integrated Rural Public Healthcare Platform'
             : isHi
@@ -193,8 +192,8 @@ export default function Home() {
         heroSub: isEn
             ? `Unified digital care delivery, triage intelligence, cross-tier referrals, and electronic health records connecting Sub-Centres, PHCs, CHCs, and the District Hospital${district ? ` in ${district}` : ''}.`
             : isHi
-            ? 'अहिल्यानगर एवं दुर्गम आदिवासी क्षेत्रों के उपकेंद्रों, प्राथमिक स्वास्थ्य केंद्रों (PHC), ग्रामीण अस्पतालों (CHC) व जिला अस्पताल (DH) के बीच निर्बाध डिजिटल स्वास्थ्य सेवा प्रणाली।'
-            : 'अहिल्यानगर व दुर्गम आदिवासी भागातील आरोग्य उपकेंद्रे, प्राथमिक आरोग्य केंद्रे (PHC), ग्रामीण रुग्णालये (CHC) व जिल्हा रुग्णालय (DH) यांमधील अखंड डिजिटल आरोग्य सेवा व सातत्य व्यवस्थापन प्रणाली.',
+            ? `${district ? `${district} एवं ` : ''}दुर्गम आदिवासी क्षेत्रों के उपकेंद्रों, प्राथमिक स्वास्थ्य केंद्रों (PHC), ग्रामीण अस्पतालों (CHC) व जिला अस्पताल (DH) के बीच निर्बाध डिजिटल स्वास्थ्य सेवा प्रणाली।`
+            : `${district ? `${district} व ` : ''}दुर्गम आदिवासी भागातील आरोग्य उपकेंद्रे, प्राथमिक आरोग्य केंद्रे (PHC), ग्रामीण रुग्णालये (CHC) व जिल्हा रुग्णालय (DH) यांमधील अखंड डिजिटल आरोग्य सेवा व सातत्य व्यवस्थापन प्रणाली.`,
         // What this table is: counts of the records held on this device. It used
         // to call itself a live district census synchronised across the network,
         // which a single device's IndexedDB is not.
@@ -243,10 +242,10 @@ export default function Home() {
         refServicesBtn: isEn ? '108 Referral Pipeline' : isHi ? '१०८ रेफरल सेवा' : '१०८ रेफरल सेवा',
         staffLoginBtn: isEn ? 'Staff Login →' : isHi ? 'कर्मचारी लॉगिन →' : 'कर्मचारी लॉगिन →',
         disclaimer: isEn
-            ? 'Service and entitlement information here is drawn from published National Health Mission and Government of Maharashtra guidelines; confirm with your facility. OPD consultation and essential drugs are free at government health facilities under NHM.'
+            ? `Service and entitlement information here is drawn from published ${dep('programme', language)} and ${dep('government', language)} guidelines; confirm with your facility. OPD consultation and essential drugs are free at government health facilities under NHM.`
             : isHi
-            ? 'यहाँ सेवाओं व पात्रताओं की जानकारी राष्ट्रीय स्वास्थ्य मिशन व महाराष्ट्र सरकार के प्रकाशित दिशानिर्देशों से ली गई है; अपने स्वास्थ्य केंद्र से पुष्टि करें। सरकारी स्वास्थ्य केंद्रों पर ओपीडी परामर्श व आवश्यक दवाएं NHM के तहत निःशुल्क हैं।'
-            : 'येथील सेवा व पात्रतेची माहिती राष्ट्रीय आरोग्य अभियान व महाराष्ट्र शासनाच्या प्रकाशित मार्गदर्शक तत्त्वांवरून घेतली आहे; आपल्या आरोग्य केंद्रात खात्री करा. शासकीय आरोग्य केंद्रांवर ओपीडी सल्ला व आवश्यक औषधे NHM अंतर्गत मोफत आहेत.',
+            ? `यहाँ सेवाओं व पात्रताओं की जानकारी ${dep('programme', language)} व ${dep('government', language)} के प्रकाशित दिशानिर्देशों से ली गई है; अपने स्वास्थ्य केंद्र से पुष्टि करें। सरकारी स्वास्थ्य केंद्रों पर ओपीडी परामर्श व आवश्यक दवाएं NHM के तहत निःशुल्क हैं।`
+            : `येथील सेवा व पात्रतेची माहिती ${dep('programme', language)} व ${dep('government', language)} यांच्या प्रकाशित मार्गदर्शक तत्त्वांवरून घेतली आहे; आपल्या आरोग्य केंद्रात खात्री करा. शासकीय आरोग्य केंद्रांवर ओपीडी सल्ला व आवश्यक औषधे NHM अंतर्गत मोफत आहेत.`,
     };
 
     return (

@@ -10,7 +10,7 @@ import os
 from datetime import datetime
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # Imported for its side effect: backend/.env is loaded before the read below.
 from . import env  # noqa: F401
@@ -314,6 +314,82 @@ class StoreRecordsPage(BaseModel):
     offset: int
     count: int
     records: List[dict]
+
+
+# The kinds of facility working record the service holds. "resource" is a
+# facility's bed and equipment report: one per facility, keyed by its id.
+FacilityRecordKind = Literal["queue", "appointment", "stock", "diagnostic", "ticket", "resource"]
+
+
+class FacilityRecordIn(BaseModel):
+    """
+    A facility working record, as the device holds it: a queue token, an
+    appointment, a medicine stock line, a diagnostic order, a maintenance ticket,
+    or the facility's bed and equipment report.
+    """
+
+    kind: FacilityRecordKind
+    id: str = Field(min_length=1, max_length=120, examples=["Q-2026-0001"])
+    facility_id: str = Field(min_length=1, max_length=80, examples=["phc-bhamragad"])
+    updated_at: datetime
+    payload: dict = Field(description="The record as the device holds it")
+
+    @model_validator(mode="after")
+    def _one_facility(self):
+        # A bed report is the facility's own: keyed by it, so "resource:phc-a"
+        # can never be filed under phc-b, which would let phc-b's staff write it.
+        if self.kind == "resource" and self.id != self.facility_id:
+            raise ValueError("a bed and equipment report's id is its facility's id")
+        # The facility the record names inside must be the one it is filed
+        # under: a replacement device restores by the record's own facilityId.
+        named = self.payload.get("facilityId")
+        if named is not None and named != self.facility_id:
+            raise ValueError("payload.facilityId does not match facility_id")
+        return self
+
+
+class FacilityRecords(BaseModel):
+    """A facility's working records of one kind, to restore a replacement device."""
+
+    facility_id: str
+    kind: str
+    count: int
+    records: List[dict]
+
+
+class FacilityLoad(BaseModel):
+    facility_id: str
+    patients: int
+    red: int
+    yellow: int
+    green: int
+    referrals_out: int
+    referrals_in: int
+    queue_tokens: int
+    appointments: int
+    stock_lines: int
+    last_received_at: Optional[datetime]
+
+
+class RecordsSummary(BaseModel):
+    """
+    District totals counted from the records facilities have uploaded.
+
+    Counted here rather than on the District Health Officer's own device, which
+    only ever held the records that happened to have reached it.
+    """
+
+    window_days: int
+    generated_at: datetime
+    facilities_reporting: int
+    patients: int
+    triage: TriageBreakdown
+    untriaged: int
+    referrals_raised: int
+    referrals_open: int
+    referrals_completed: int
+    referrals_cancelled: int
+    facilities: List[FacilityLoad]
 
 
 class FacilityPatients(BaseModel):

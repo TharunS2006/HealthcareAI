@@ -71,6 +71,7 @@ const portOpen = port => new Promise(resolve => {
     socket.once('connect', () => { socket.destroy(); resolve(true); });
     socket.once('error', () => resolve(false));
 });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(condition, what, ms = 30000) {
     const deadline = Date.now() + ms;
     while (Date.now() < deadline) {
@@ -124,6 +125,9 @@ const startRelay = bootstrapPin => start('relay', process.execPath, [TSX, 'serve
     cwd: ROOT,
     env: {
         ...process.env, PORT: String(relayPort), NALAMMESH_DEPLOYMENT_MODE: 'production',
+        // This harness drives a browser over loopback: plain HTTP is stated, as a
+        // production relay requires (server/relay/tls.ts).
+        NALAMMESH_PLAIN_HTTP: 'behind-tls-proxy',
         NALAMMESH_BOOTSTRAP_ADMIN_PIN: bootstrapPin, NALAMMESH_BOOTSTRAP_ADMIN_NAME: 'Dr. Test Administrator',
         NALAMMESH_AUTH_SECRET: SECRET, NALAMMESH_RELAY_STORE_FILE: STORE_FILE,
         UPSTASH_REDIS_REST_URL: '', UPSTASH_REDIS_REST_TOKEN: '', KV_REST_API_URL: '', KV_REST_API_TOKEN: '',
@@ -153,6 +157,10 @@ try {
         env: {
             ...process.env, DATABASE_URL: `sqlite:///${join(WORK, 'district.db')}`, NALAMMESH_AUTH_SECRET: SECRET,
             NALAMMESH_RELAY_URL: RELAY, NALAMMESH_RELAY_CHECK_SECONDS: '2', API_DOCS: 'off', CORS_ORIGINS: APP,
+            // Production mode: the service refuses to start half-configured, seals names and payloads
+            // at rest, and refuses a token when the relay cannot vouch for it. SQLite is waived by name.
+            NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_PRODUCTION_WAIVE: 'database',
+            NALAMMESH_RECORD_KEY: `${randomBytes(32).toString('base64url')}=`,
             CHAT_PROVIDER: '', GROQ_API_KEY: '', XAI_API_KEY: '', ANTHROPIC_API_KEY: '', CHAT_BASE_URL: '',
         },
     });
@@ -221,8 +229,8 @@ try {
         if (facilityId) await p.getByLabel(/^Posting/).selectOption(facilityId);
         await p.getByLabel(/^PIN/).fill(pin);
         await p.getByRole('button', { name: 'Add user', exact: true }).click();
-        await until(async () => toasts.includes(`admin: ${name} saved`), `${name} to be saved`, 10000).catch(() => {});
-        return toasts.includes(`admin: ${name} saved`);
+        await until(async () => toasts.includes(`admin: ${name} saved on the network`), `${name} to be saved`, 10000).catch(() => {});
+        return toasts.includes(`admin: ${name} saved on the network`);
     }
     const created = [
         await addUser('Test ANM Pemgiri', 'ANM-KOT-0001', 'ANM', 'sc-kothi', '482913'),
@@ -317,8 +325,8 @@ try {
     await admin.page.getByRole('button', { name: 'Edit' }).first().click();
     await admin.page.getByLabel('Active').uncheck();
     await admin.page.getByRole('button', { name: 'Save changes' }).click();
-    await until(async () => toasts.filter(t => t === 'admin: Test MO Dhandarphal saved').length >= 2, 'the deactivation to save', 10000).catch(() => {});
-    check('the Super Admin deactivates the MO without resetting their PIN', toasts.filter(t => t === 'admin: Test MO Dhandarphal saved').length >= 2,
+    await until(async () => toasts.filter(t => t === 'admin: Test MO Dhandarphal saved on the network').length >= 2, 'the deactivation to save', 10000).catch(() => {});
+    check('the Super Admin deactivates the MO without resetting their PIN', toasts.filter(t => t === 'admin: Test MO Dhandarphal saved on the network').length >= 2,
         toasts.filter(t => t.startsWith('admin')).slice(-3).join(' | '));
     const moAgain = await device('mo-again');
     check('the deactivated MO cannot sign in', (await signIn(moAgain.page, 'MO-BHA-0001', '615273')) === '/staff/login');
@@ -329,12 +337,12 @@ try {
 
     console.log('\n6. RELAY RESTART');
     await stop(relay, relayPort);
-    relay = startRelay('999999');
+    relay = startRelay('864213');
     await until(() => healthy(`${RELAY}/health`), 'the restarted relay');
     const uptime = (await (await fetch(`${RELAY}/health`)).json()).uptime;
     check('the relay really restarted', uptime < 30, `uptime ${uptime}`);
     check('the ANM still signs in: the store file kept the account', (await signIn((await device('anm-again')).page, 'ANM-KOT-0001', '482913')) === '/my-dashboard');
-    check('…and the new bootstrap PIN is ignored, since a Super Admin exists', (await signIn((await device('admin-new-pin')).page, 'ADMIN-01', '999999')) === '/staff/login');
+    check('…and the new bootstrap PIN is ignored, since a Super Admin exists', (await signIn((await device('admin-new-pin')).page, 'ADMIN-01', '864213')) === '/staff/login');
 
     console.log('\n7. REPLACEMENT PHONE');
     const patientsOn = page => page.evaluate(async () => {
@@ -357,10 +365,20 @@ try {
     await anm.page.locator('input[name="opd-consent-basis"][value="CONSENT"]').check();
     await anm.page.getByRole('button', { name: /Run AI Triage/ }).click();
     await anm.page.getByText(/GEN-\d+/).first().waitFor({ timeout: 60000 }).catch(() => {});
-    await until(async () => (await patientsOn(anm.page)).waiting === 0, 'the upload to the district service', 30000).catch(() => {});
-    check('with the relay down, the new patient still reaches the district service', (await patientsOn(anm.page)).waiting === 0);
-    relay = startRelay('999999');
+    // A production district service refuses a token it cannot check with the
+    // relay (a deactivated account must not outlive a relay outage), so the
+    // record waits on the device and goes up when the relay is back.
+    await until(async () => (await patientsOn(anm.page)).names.includes('Second Patient Pemgiri'), 'the patient saved on the device', 30000).catch(() => {});
+    await sleep(4000);
+    const whileDown = await patientsOn(anm.page);
+    check('with the relay down, the new patient is saved on the device and waits to upload', whileDown.names.includes('Second Patient Pemgiri') && whileDown.waiting >= 1, JSON.stringify(whileDown));
+    relay = startRelay('864213');
     await until(() => healthy(`${RELAY}/health`), 'the relay, back');
+    await until(async () => {
+        await anm.page.evaluate(() => window.dispatchEvent(new Event('online')));
+        return (await patientsOn(anm.page)).waiting === 0;
+    }, 'the upload to the district service', 150000).catch(() => {});
+    check('…and reaches the district service once the relay is back', (await patientsOn(anm.page)).waiting === 0);
     const replacement = await device('replacement');
     check('the ANM signs in on a replacement phone', (await signIn(replacement.page, 'ANM-KOT-0001', '482913')) === '/my-dashboard');
     const offer = replacement.page.getByRole('button', { name: /^Restore \d+ records?$/ });

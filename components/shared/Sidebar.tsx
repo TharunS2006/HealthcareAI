@@ -1,6 +1,6 @@
 /**
  * Sidebar Navigation — Official Government Clinical Workstation Sidebar
- * Department of Public Health • Government of Maharashtra
+ * Department of Public Health • deploying government (config/district.json)
  * National Health Mission (NHM) • Ayushman Bharat Digital Mission (ABDM)
  * Fully localized for English, Marathi (मराठी), and Hindi (हिन्दी) */
 
@@ -218,7 +218,8 @@ export default function Sidebar() {
         },
         {
             href: '/emergency',
-            label: isEn ? 'Emergency Dispatch' : isHi ? 'आपातकालीन डिस्पैच' : 'आपत्कालीन रुग्णवाहिका',
+            // The app raises the referral; 108 / 102 are phoned. It dispatches nothing.
+            label: isEn ? 'Emergency referral' : isHi ? 'आपातकालीन रेफ़रल' : 'आपत्कालीन संदर्भ',
             badge: 'SOS',
             icon: (
                 <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>

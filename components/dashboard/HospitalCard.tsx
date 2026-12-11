@@ -1,6 +1,6 @@
 /**
  * Facility / Hospital Capacity Card — NalamMesh
- * Visualizes bed occupancy and staff/resource availability for Maharashtra public facilities
+ * Visualizes bed occupancy and staff/resource availability for the district's public facilities
  */
 
 'use client';

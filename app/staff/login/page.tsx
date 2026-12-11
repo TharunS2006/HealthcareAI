@@ -17,8 +17,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuthStore } from '@/stores/authStore';
 import { useDirectoryStore } from '@/stores/directoryStore';
-import { useFacilityStore } from '@/stores/facilityStore';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { useFacilities } from '@/lib/facilities/directory';
 import { DEMO_LOGIN_USER_IDS, DEMO_PIN, type StaffUser } from '@/lib/auth/users';
 import { signInStaff, signInWithStaffId } from '@/lib/auth/signIn';
 import { PRODUCTION } from '@/lib/config/mode';
@@ -50,8 +49,7 @@ function LoginForm() {
     const current = useAuthStore(s => s.session);
     const restored = useSessionRestored();
     const users = useDirectoryStore(s => s.users);
-    const storedFacilities = useFacilityStore(s => s.facilities);
-    const facilities = storedFacilities.length ? storedFacilities : FACILITY_NETWORK;
+    const facilities = useFacilities();
 
     const [role, setRole] = useState<StaffRole>('ANM');
     const [facilityId, setFacilityId] = useState<string>('');
@@ -113,7 +111,8 @@ function LoginForm() {
             return;
         }
         // Keep the account on this device; the relay sends its PIN hash on the
-        // next sync, so the next sign-in here can be offline.
+        // next sync, so the next sign-in here can be offline. This answer carries
+        // no hash, so one the device already holds is kept (stores/directoryStore.ts).
         if (result.mode === 'NETWORK') await useDirectoryStore.getState().ingest(result.user);
         setStaffIdPin('');
         finishSignIn(result.user, result);
@@ -147,8 +146,8 @@ function LoginForm() {
             toast.error('Choose a staff member posted here');
             return;
         }
-        if (!/^\d{4,6}$/.test(pin)) {
-            setError('Enter your 4–6 digit PIN');
+        if (!/^\d{4,8}$/.test(pin)) {
+            setError('Enter your PIN (digits only)');
             return;
         }
         void signIn(user, pin);
@@ -159,7 +158,8 @@ function LoginForm() {
     const label = 'block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1';
 
     return (
-        <div className="max-w-4xl mx-auto px-4 py-8 grid md:grid-cols-[1fr_1.1fr] gap-4 items-start">
+        // Not translated yet: marked English for screen readers (WCAG 2.1 SC 3.1.2).
+        <div lang="en" className="max-w-4xl mx-auto px-4 py-8 grid md:grid-cols-[1fr_1.1fr] gap-4 items-start">
             <section className="border border-[#B9C5D6] bg-white">
                 <div className="bg-[#1F3A6E] text-white px-3 py-2">
                     <h1 className="text-[13px] font-bold">Healthcare Staff Portal — Sign in</h1>
@@ -213,8 +213,8 @@ function LoginForm() {
                             autoComplete="off"
                             value={pin}
                             onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
-                            maxLength={6}
-                            placeholder="4–6 digits"
+                            maxLength={8}
+                            placeholder="PIN"
                             className={field}
                         />
                     </div>
@@ -249,7 +249,7 @@ function LoginForm() {
                     <div>
                         <label className={label} htmlFor="staff-id-pin">PIN</label>
                         <input id="staff-id-pin" type="password" inputMode="numeric" autoComplete="off" value={staffIdPin}
-                            onChange={e => setStaffIdPin(e.target.value.replace(/\D/g, ''))} maxLength={6} placeholder="4–6 digits" className={field} />
+                            onChange={e => setStaffIdPin(e.target.value.replace(/\D/g, ''))} maxLength={8} placeholder="PIN" className={field} />
                     </div>
                     <button type="submit" disabled={busy !== null} className="gov-btn gov-btn-primary w-full text-sm font-bold py-2.5 disabled:opacity-50">
                         {busy === 'staff-id' ? 'Checking…' : 'Sign in with Staff ID →'}

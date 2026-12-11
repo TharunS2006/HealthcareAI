@@ -9,7 +9,8 @@
  *   4. SCOPE      facility and date limits
  *   5. EXPORT     one row per review; no name, ID, phone, ABHA, village or exact
  *                 age; the referral raised for it linked by time; dated in IST;
- *                 a synced value cannot become a spreadsheet formula
+ *                 a synced value cannot become a spreadsheet formula; the
+ *                 facility's name beside its id, one cell even with a comma
  *   6. ROBUST     a malformed review from another device is left out, not fatal
  *   7. MERGE      the district store and this device: one copy each, the newer
  */
@@ -97,7 +98,8 @@ const csv = pilotCsv(patients, referrals);
 const lines = csv.trim().split('\n');
 check('a header and one row per review', lines[0] === PILOT_CSV_COLUMNS.join(',') && lines.length === 5, `${lines.length}`);
 check('no name, staff name, phone, ABHA number, village or patient id', !/Secret|9876543210|91-1234|Secretvillage/.test(csv) && !lines.slice(1).some(l => /,a,|,b,/.test(l)));
-check('ages are bands, not years', lines.slice(1).every(l => l.split(',')[3] === '18-34') && ageBand(4) === '0-4' && ageBand(17) === '5-17' && ageBand(65) === '65+');
+// facility_name now sits before age_band, so the band is found by its column name, not position 3.
+check('ages are bands, not years', lines.slice(1).every(l => l.split(',')[PILOT_CSV_COLUMNS.indexOf('age_band')] === '18-34') && ageBand(4) === '0-4' && ageBand(17) === '5-17' && ageBand(65) === '65+');
 const rowA = lines.find(l => l.includes(',RED,NEURAL_NETWORK,RED,AGREE,'))?.split(',') ?? [];
 const col = (name: (typeof PILOT_CSV_COLUMNS)[number]) => rowA[PILOT_CSV_COLUMNS.indexOf(name)];
 check('the referral raised for a review is linked: minutes to acknowledge and arrive, admitted', col('referred') === 'Y' && col('minutes_to_acknowledge') === '3' && col('minutes_to_arrival') === '60' && col('admitted') === 'Y', rowA.join(','));
@@ -107,6 +109,34 @@ check('a review with no referral says so and leaves the times blank', rowD[PILOT
 check('the review date is the date in India, not UTC (20:00 UTC is the next morning in IST)', istDate('2026-11-02T20:00:00.000Z') === '2026-11-03' && istDate('2026-11-02T10:00:00.000Z') === '2026-11-02');
 const sly = applyReview(patient('s', 'GREEN', { gender: '=HYPERLINK("http://x")' as unknown as 'F' }), { ...review('GREEN', 'GREEN'), facilityId: '+cmd', reviewerRole: '@SUM' as unknown as 'MO' });
 const slyCsv = pilotCsv([sly], []);
+/** Rows of a CSV, honouring quoted cells (commas, doubled quotes). */
+function parseCsv(text: string): string[][] {
+    const rows: string[][] = [];
+    let row: string[] = [];
+    let value = '';
+    let quoted = false;
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (quoted) {
+            if (c === '"' && text[i + 1] === '"') { value += '"'; i++; }
+            else if (c === '"') quoted = false;
+            else value += c;
+        } else if (c === '"') quoted = true;
+        else if (c === ',') { row.push(value); value = ''; }
+        else if (c === '\n') { row.push(value); rows.push(row); row = []; value = ''; }
+        else value += c;
+    }
+    if (value || row.length) { row.push(value); rows.push(row); }
+    return rows;
+}
+const at = (name: (typeof PILOT_CSV_COLUMNS)[number]) => PILOT_CSV_COLUMNS.indexOf(name);
+check('the facility name column sits beside the facility id', at('facility_name') === at('facility_id') + 1);
+const namedRows = parseCsv(pilotCsv(patients, referrals, {}, [{ id: 'sc-kothi', name: 'Sub-Centre, Pemgiri "AAM"' }])).slice(1);
+check('each row names its facility beside the id — one cell, though the name holds a comma and quotes',
+    namedRows.length === 4 && namedRows.every(r => r.length === PILOT_CSV_COLUMNS.length && r[at('facility_id')] === 'sc-kothi' && r[at('facility_name')] === 'Sub-Centre, Pemgiri "AAM"' && r[at('age_band')] === '18-34'),
+    JSON.stringify(namedRows[0]));
+const unnamed = parseCsv(pilotCsv([other], [], {}, [{ id: 'sc-kothi', name: 'Sub-Centre Pemgiri' }])).slice(1);
+check('a facility the list does not have leaves the name blank rather than guessing', unnamed.length === 1 && unnamed[0][at('facility_id')] === 'sc-govindpur' && unnamed[0][at('facility_name')] === '');
 check('a synced value that a spreadsheet would run as a formula is neutralised', !/(^|,)"?[=+@]/m.test(slyCsv.split('\n').slice(1).join('\n')) && slyCsv.includes("'+cmd") && slyCsv.includes("'@SUM"), slyCsv);
 
 console.log('\n6. ROBUST');

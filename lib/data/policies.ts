@@ -77,7 +77,7 @@ export const POLICIES: Record<string, PolicyDoc> = {
         slug: 'terms',
         title: 'Terms of Use',
         intro:
-            'By using this portal you agree to the terms below. NalamMesh is a public health service delivery tool for Government of Maharashtra facilities and the citizens they serve.',
+            `By using this portal you agree to the terms below. NalamMesh is a public health service delivery tool for ${DEPLOYMENT.government.en} facilities and the citizens they serve.`,
         sections: [
             {
                 heading: 'Clinical decision support, not a diagnosis',
@@ -112,7 +112,7 @@ export const POLICIES: Record<string, PolicyDoc> = {
             {
                 heading: 'Links to external websites',
                 body: [
-                    'At several places this portal links to websites of other government bodies and national programmes — including the Ayushman Bharat Digital Mission, the National Health Mission, eSanjeevani and the Public Health Department of Maharashtra. These links are provided for your convenience.',
+                    `At several places this portal links to websites of other government bodies and national programmes — including the Ayushman Bharat Digital Mission, the National Health Mission, eSanjeevani and the ${DEPLOYMENT.authority.en}, ${DEPLOYMENT.government.en}. These links are provided for your convenience.`,
                     'We are not responsible for the content or reliability of external sites, and linking to them should not be taken as an endorsement. We cannot guarantee that such links will work at all times.',
                 ],
             },
@@ -136,7 +136,7 @@ export const POLICIES: Record<string, PolicyDoc> = {
                 heading: 'Reproduction of material',
                 body: [
                     'Material featured on this portal may be reproduced free of charge in any format or medium, provided it is reproduced accurately and not used in a derogatory manner or in a misleading context.',
-                    'Where the material is being published or issued to others, the source must be prominently acknowledged as the Department of Public Health, Government of Maharashtra.',
+                    `Where the material is being published or issued to others, the source must be prominently acknowledged as the ${DEPLOYMENT.authority.en}, ${DEPLOYMENT.government.en}.`,
                 ],
             },
             {
@@ -160,7 +160,7 @@ export const POLICIES: Record<string, PolicyDoc> = {
                 heading: 'Standards followed',
                 body: [
                     'The portal is designed to conform to the Guidelines for Indian Government Websites (GIGW 3.0) and to W3C Web Content Accessibility Guidelines (WCAG) 2.1 Level AA.',
-                    'Content is published in English, Hindi (हिन्दी) and Marathi (मराठी). A language selector is available in the header of every page.',
+                    'Content is published in English. A language selector in the header of every page shows much of the interface in Hindi (हिन्दी) or Marathi (मराठी); those translations are unreviewed drafts, and some pages, including these policy pages, are in English only.',
                 ],
             },
             {

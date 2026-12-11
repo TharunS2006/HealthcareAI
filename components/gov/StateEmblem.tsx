@@ -1,6 +1,6 @@
 /**
  * StateEmblem — Authentic State Emblem of India (Lion Capital of Ashoka)
- * Government of India & Government of Maharashtra Official Emblem
+ * Government of India national emblem, as carried by state government portals
  * Official authentic vector representation
  */
 

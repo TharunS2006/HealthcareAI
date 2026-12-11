@@ -13,16 +13,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useReferralStore } from '@/stores/referralStore';
 import { usePatientStore } from '@/stores/patientStore';
-import { useFacilityStore } from '@/stores/facilityStore';
 import type { StaffSession } from '@/stores/authStore';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { referralChoices, useFacilities } from '@/lib/facilities/directory';
 import { requirementsFor } from '@/lib/capacity/requirements';
-import { defaultReferralTarget, referralTargets } from '@/lib/capacity/availability';
 import { useAvailability } from '@/lib/capacity/useAvailability';
 import FacilityAvailabilityList from '@/components/capacity/FacilityAvailabilityList';
+import FacilityListStamp from '@/components/facilities/FacilityListStamp';
 import type { Patient, ReferralRecord, TriagePriority, Vitals } from '@/types/patient';
 import DataConsentFields from '@/components/shared/DataConsentFields';
 import { buildConsent, consentProblems, EMPTY_CONSENT, type ConsentDraft } from '@/lib/consent/dataConsent';
+import { useStaffText } from '@/components/shared/useStaffText';
 
 
 export interface ReferralFormPrefill {
@@ -67,9 +67,10 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
     const loadPatients = usePatientStore(s => s.loadPatients);
     const addPatient = usePatientStore(s => s.addPatient);
     const updatePatient = usePatientStore(s => s.updatePatient);
-    const stored = useFacilityStore(s => s.facilities);
-    const facilities = stored.length ? stored : FACILITY_NETWORK;
+    // The device's facility list — the one OPD and /emergency route against too.
+    const facilities = useFacilities();
     const availabilityOf = useAvailability();
+    const tx = useStaffText();
 
     useEffect(() => {
         if (patients.length === 0) void loadPatients();
@@ -127,23 +128,23 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
         [reason, priority, spo2, pulse, pregnant, ageNum]
     );
 
-    const options = useMemo(() => {
-        if (!origin) return [];
-        return referralTargets(requirements, origin, facilities, availabilityOf);
-    }, [origin, facilities, requirements, availabilityOf]);
+    const { options, suggested } = useMemo(
+        () => referralChoices(requirements, origin, availabilityOf, facilities),
+        [origin, facilities, requirements, availabilityOf]
+    );
 
     // Default to the parent facility unless it cannot take this patient.
     useEffect(() => {
         if (targetId && options.some(o => o.facility.id === targetId)) return;
-        setTargetId((origin && defaultReferralTarget(options, origin))?.facility.id ?? '');
-    }, [options, targetId, origin]);
+        setTargetId(suggested?.facility.id ?? '');
+    }, [options, suggested, targetId]);
 
     const submit = async () => {
         setError(null);
-        if (!origin) return setError('Your session has no facility to refer from');
+        if (!origin) return setError(tx('nref.errNoFacility'));
         const target = facilities.find(f => f.id === targetId);
-        if (!target) return setError('Choose where to refer the patient');
-        if (reason.trim().length < 3) return setError('Enter the clinical reason for referral');
+        if (!target) return setError(tx('nref.errChooseTarget'));
+        if (reason.trim().length < 3) return setError(tx('nref.errReason'));
 
         const readings = {
             spo2: reading(spo2, 50, 100),
@@ -153,10 +154,10 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
             temperature: reading(temperature, 90, 110),
             rr: reading(respiratoryRate, 5, 80),
         };
-        if (readings.spo2 === undefined || readings.pulse === undefined) return setError('SpO2 and pulse are required');
+        if (readings.spo2 === undefined || readings.pulse === undefined) return setError(tx('nref.errSpo2Pulse'));
         const bad = Object.entries(readings).find(([, v]) => Number.isNaN(v));
-        if (bad) return setError(`Check the ${bad[0]} reading — it is outside the plausible range`);
-        if ((systolic && !diastolic) || (!systolic && diastolic)) return setError('Enter both systolic and diastolic, or neither');
+        if (bad) return setError(tx('nref.errRange', { field: bad[0] }));
+        if ((systolic && !diastolic) || (!systolic && diastolic)) return setError(tx('nref.errBp'));
 
         const vitals: Vitals = {
             spo2: readings.spo2,
@@ -174,8 +175,8 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
         try {
             if (mode === 'new') {
                 const n = Number(age);
-                if (name.trim().length < 2) throw new Error('Enter the patient\'s name');
-                if (!Number.isFinite(n) || n < 0 || n > 120) throw new Error('Enter an age between 0 and 120');
+                if (name.trim().length < 2) throw new Error(tx('nref.errName'));
+                if (!Number.isFinite(n) || n < 0 || n > 120) throw new Error(tx('nref.errAge'));
                 const consentGaps = consentProblems(consentDraft, n);
                 if (consentGaps.length > 0) throw new Error(consentGaps.join('; '));
                 patient = {
@@ -199,14 +200,14 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
                 };
                 await addPatient(patient);
             } else {
-                if (!selected) throw new Error('Choose the patient');
+                if (!selected) throw new Error(tx('nref.errChoosePatient'));
                 // The vitals taken for the referral are the patient's latest vitals.
                 patient = { ...selected, vitals, triageStatus: colour, triagePriority: priority, timestamp: new Date().toISOString() };
                 await updatePatient(patient);
             }
         } catch (e) {
             setBusy(false);
-            const message = e instanceof Error && !/IndexedDB|Database/i.test(e.message) ? e.message : 'Could not save the patient on this device';
+            const message = e instanceof Error && !/IndexedDB|Database/i.test(e.message) ? e.message : tx('nref.errSavePatient');
             setError(message);
             return;
         }
@@ -229,7 +230,7 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
             toast.error(result.message);
             return;
         }
-        toast.success(`Referral ${result.value.id} created for ${patient.name}`);
+        toast.success(tx('nref.toastCreated', { id: result.value.id, name: patient.name }));
         onCreated(result.value);
     };
 
@@ -248,42 +249,42 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
             }}
         >
             <div className="bg-[#1F3A6E] text-white px-3 py-2 flex items-center justify-between">
-                <h2 className="text-[13px] font-bold">New referral from {origin?.name ?? session.facilityName}</h2>
+                <h2 className="text-[13px] font-bold">{tx('nref.title', { facility: origin?.name ?? session.facilityName })}</h2>
                 {onCancel && (
-                    <button type="button" onClick={onCancel} className="text-white/90 hover:text-white text-lg leading-none" aria-label="Cancel">×</button>
+                    <button type="button" onClick={onCancel} className="text-white/90 hover:text-white text-lg leading-none" aria-label={tx('common.cancel')}>×</button>
                 )}
             </div>
 
             <div className="p-3 space-y-3">
                 <fieldset className="space-y-2">
-                    <legend className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Patient</legend>
+                    <legend className="text-[11px] font-bold uppercase tracking-wider text-slate-600">{tx('nref.patient')}</legend>
                     <div className="flex gap-3 text-[12px]">
-                        <label className="flex items-center gap-1.5"><input type="radio" checked={mode === 'existing'} onChange={() => setMode('existing')} /> Registered here</label>
-                        <label className="flex items-center gap-1.5"><input type="radio" checked={mode === 'new'} onChange={() => setMode('new')} /> Register new patient</label>
+                        <label className="flex items-center gap-1.5"><input type="radio" checked={mode === 'existing'} onChange={() => setMode('existing')} /> {tx('nref.registeredHere')}</label>
+                        <label className="flex items-center gap-1.5"><input type="radio" checked={mode === 'new'} onChange={() => setMode('new')} /> {tx('nref.registerNew')}</label>
                     </div>
                     {mode === 'existing' ? (
                         myPatients.length === 0 ? (
-                            <p className="text-[11px] text-slate-600">No patients registered at this facility yet — register a new one.</p>
+                            <p className="text-[11px] text-slate-600">{tx('nref.noPatients')}</p>
                         ) : (
-                            <select value={patientId} onChange={e => setPatientId(e.target.value)} className={field} aria-label="Patient">
+                            <select value={patientId} onChange={e => setPatientId(e.target.value)} className={field} aria-label={tx('nref.patient')}>
                                 {myPatients.map(p => (
-                                    <option key={p.id} value={p.id}>{p.name} — {p.age} y / {p.gender} · {p.village}</option>
+                                    <option key={p.id} value={p.id}>{p.name} — {tx('common.yearsShort', { age: p.age })} / {p.gender} · {p.village}</option>
                                 ))}
                             </select>
                         )
                     ) : (
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                            <label className="col-span-2"><span className={label}>Name</span><input value={name} onChange={e => setName(e.target.value)} className={field} /></label>
-                            <label><span className={label}>Age (years)</span><input type="number" min={0} max={120} value={age} onChange={e => setAge(e.target.value)} className={field} /></label>
+                            <label className="col-span-2"><span className={label}>{tx('nref.name')}</span><input value={name} onChange={e => setName(e.target.value)} className={field} /></label>
+                            <label><span className={label}>{tx('nref.age')}</span><input type="number" min={0} max={120} value={age} onChange={e => setAge(e.target.value)} className={field} /></label>
                             <label>
-                                <span className={label}>Sex</span>
+                                <span className={label}>{tx('nref.sex')}</span>
                                 <select value={gender} onChange={e => setGender(e.target.value as 'M' | 'F' | 'O')} className={field}>
-                                    <option value="F">Female</option>
-                                    <option value="M">Male</option>
-                                    <option value="O">Other</option>
+                                    <option value="F">{tx('common.female')}</option>
+                                    <option value="M">{tx('common.male')}</option>
+                                    <option value="O">{tx('common.other')}</option>
                                 </select>
                             </label>
-                            <label className="col-span-2 sm:col-span-4"><span className={label}>Village</span><input value={village} onChange={e => setVillage(e.target.value)} className={field} /></label>
+                            <label className="col-span-2 sm:col-span-4"><span className={label}>{tx('nref.village')}</span><input value={village} onChange={e => setVillage(e.target.value)} className={field} /></label>
                             <div className="col-span-2 sm:col-span-4">
                                 <DataConsentFields idPrefix="nr" value={consentDraft} onChange={setConsentDraft} lang="en" />
                             </div>
@@ -292,7 +293,7 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
                 </fieldset>
 
                 <fieldset className="space-y-2">
-                    <legend className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Vitals now</legend>
+                    <legend className="text-[11px] font-bold uppercase tracking-wider text-slate-600">{tx('nref.vitalsNow')}</legend>
                     <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                         <label><span className={label}>SpO2 % *</span><input inputMode="numeric" value={spo2} onChange={e => setSpo2(e.target.value)} className={field} /></label>
                         <label><span className={label}>Pulse *</span><input inputMode="numeric" value={pulse} onChange={e => setPulse(e.target.value)} className={field} /></label>
@@ -310,12 +311,12 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
                 </fieldset>
 
                 <label className="block">
-                    <span className={label}>Reason for referral *</span>
-                    <textarea rows={3} value={reason} onChange={e => setReason(e.target.value)} className={field} placeholder="Findings, working diagnosis, what the patient needs" />
+                    <span className={label}>{tx('nref.reasonLabel')}</span>
+                    <textarea rows={3} value={reason} onChange={e => setReason(e.target.value)} className={field} placeholder={tx('nref.reasonPlaceholder')} />
                 </label>
 
                 <fieldset>
-                    <legend className={label}>Urgency *</legend>
+                    <legend className={label}>{tx('nref.urgency')}</legend>
                     <div className="grid grid-cols-3 gap-2">
                         {(['ROUTINE', 'URGENT', 'EMERGENCY'] as const).map(p => (
                             <label
@@ -334,37 +335,37 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
                 </fieldset>
 
                 <label className="block">
-                    <span className={label}>Transport</span>
+                    <span className={label}>{tx('nref.transport')}</span>
                     <select value={transport} onChange={e => setTransport(e.target.value as ReferralRecord['transportMode'])} className={field}>
-                        <option value="AMBULANCE_108">108 Emergency ambulance</option>
-                        <option value="AMBULANCE_102">102 Janani Shishu (maternal / infant)</option>
-                        <option value="SELF">Self / family arranged</option>
-                        <option value="PUBLIC_TRANSPORT">State transport bus</option>
+                        <option value="AMBULANCE_108">{tx('transport.AMBULANCE_108')}</option>
+                        <option value="AMBULANCE_102">{tx('transport.AMBULANCE_102')}</option>
+                        <option value="SELF">{tx('transport.SELF')}</option>
+                        <option value="PUBLIC_TRANSPORT">{tx('transport.PUBLIC_TRANSPORT')}</option>
                     </select>
                 </label>
 
                 <div>
-                    <span className={label}>Refer to — live availability for this patient *</span>
+                    <span className={label}>{tx('nref.referTo')}</span>
                     <FacilityAvailabilityList
                         options={options}
                         availabilityOf={availabilityOf}
                         selectedId={targetId}
                         onSelect={setTargetId}
-                        emptyText="No higher facility is configured."
+                        emptyText={tx('nref.noHigher')}
                     />
+                    <FacilityListStamp className="mt-1" />
                 </div>
 
                 {error && <p className="text-[12px] text-red-800 bg-red-50 border border-red-300 px-2 py-1" role="alert">{error}</p>}
 
                 <div className="flex gap-2">
                     <button type="submit" disabled={busy} className="gov-btn gov-btn-primary text-[12px] font-bold disabled:opacity-50">
-                        {busy ? 'Saving…' : 'Create & send referral'}
+                        {busy ? tx('common.saving') : tx('nref.submit')}
                     </button>
-                    {onCancel && <button type="button" onClick={onCancel} className="gov-btn gov-btn-secondary text-[12px]">Cancel</button>}
+                    {onCancel && <button type="button" onClick={onCancel} className="gov-btn gov-btn-secondary text-[12px]">{tx('common.cancel')}</button>}
                 </div>
                 <p className="text-[11px] text-slate-600">
-                    Saved on this device first. It shows as <strong>Sent</strong> only once the referral network, or a user at the
-                    receiving facility, has confirmed it.
+                    {tx('nref.savedFirst')}
                 </p>
             </div>
         </form>

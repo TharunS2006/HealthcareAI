@@ -3,6 +3,7 @@
  * Converts NalamMesh Patient records into standard Ayushman Bharat / FHIR R4 JSON Bundles */
 
 import { Patient } from '@/types/patient';
+import { DEPLOYMENT } from '@/lib/config/deployment';
 
 export interface FHIRBundle {
     resourceType: 'Bundle';
@@ -56,9 +57,12 @@ export function generateFHIRBundle(patient: Patient): FHIRBundle {
                     active: true,
                     address: [
                         {
-                            city: patient.village || 'Pemgiri',
-                            district: patient.district || 'Ahilyanagar',
-                            state: patient.state || 'Maharashtra',
+                            // What the record says; where it is silent, the district
+                            // and state this instance serves (config/district.json).
+                            // No village is invented: an unknown one is left out.
+                            city: patient.village || undefined,
+                            district: patient.district || DEPLOYMENT.district.en || undefined,
+                            state: patient.state || DEPLOYMENT.state.en || undefined,
                             country: 'India',
                         },
                     ],
@@ -221,6 +225,9 @@ export function generateFHIRBundle(patient: Patient): FHIRBundle {
         ],
     };
 
+    // A reading that was not taken (0) is not an observation of zero.
+    if (!(patient.vitals.spo2 > 0)) bundle.entry = bundle.entry.filter(e => !e.fullUrl.startsWith('urn:uuid:obs-spo2-'));
+    if (!(patient.vitals.heartRate > 0)) bundle.entry = bundle.entry.filter(e => !e.fullUrl.startsWith('urn:uuid:obs-hr-'));
     return bundle;
 }
 

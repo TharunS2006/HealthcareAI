@@ -1,6 +1,6 @@
 /**
  * OPD Registration & Edge AI Digital Triage — NalamMesh
- * Government of Maharashtra • Department of Public Health
+ * Deploying government • Department of Public Health (config/district.json)
  * Facility OPD workstation, laid out to GIGW 3.0
  * Full Trilingual Localization: English, Marathi (मराठी), and Hindi (हिन्दी) */
 
@@ -13,29 +13,31 @@ import MobileMenu from '@/components/shared/MobileMenu';
 import QRWristband from '@/components/shared/QRWristband';
 import Icon from '@/components/gov/Icon';
 import { Patient } from '@/types/patient';
-import { EMPTY_INTAKE, readIntake, type Avpu, type IntakeDraft } from '@/lib/triage/intake';
+import { EMPTY_INTAKE, readIntake, type Avpu, type IntakeDraft, type Unmeasurable } from '@/lib/triage/intake';
 import { dangerSignsFor } from '@/lib/triage/dangerSigns';
-import { DEPLOYMENT } from '@/lib/config/deployment';
+import { DEPLOYMENT, dep } from '@/lib/config/deployment';
 import { PRODUCTION } from '@/lib/config/mode';
 import { QueueEntry } from '@/types/facility';
-import { classifyTriage, TriageResult } from '@/lib/triage/model';
+import { classifyTriage, TriageResult, vitalLimits } from '@/lib/triage/model';
 import { usePatientStore } from '@/stores/patientStore';
 import { useQueueStore } from '@/stores/queueStore';
 import { useReferralStore } from '@/stores/referralStore';
 import { useSession } from '@/lib/auth/session';
 import { can } from '@/lib/auth/permissions';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { facilityById, referralChoices, useFacilities } from '@/lib/facilities/directory';
 import { requirementsFor } from '@/lib/capacity/requirements';
-import { defaultReferralTarget, referralTargets } from '@/lib/capacity/availability';
 import { useAvailability } from '@/lib/capacity/useAvailability';
 import { nextTokenNumber } from '@/lib/queue/token';
 import { useLanguageStore } from '@/stores/languageStore';
 import { useVoiceInput } from '@/lib/hooks/useVoiceInput';
 import { downloadFHIRRecord } from '@/lib/fhir';
 import { v4 as uuidv4 } from 'uuid';
+import { newPatientId } from '@/lib/ids';
+import { likelyDuplicates, searchPatients, type DuplicateMatch } from '@/lib/patients/duplicates';
 import toast from 'react-hot-toast';
 import { minutesWaiting } from '@/lib/queue/stats';
 import DataConsentFields, { ConsentOnRecord } from '@/components/shared/DataConsentFields';
+import DraftTranslationNotice from '@/components/shared/DraftTranslationNotice';
 import { buildConsent, consentProblems, consentStatus, EMPTY_CONSENT, type ConsentDraft, type NoticeLanguage } from '@/lib/consent/dataConsent';
 import { applyReview, type TriageReview } from '@/lib/pilot/triageReview';
 import type { TriageStatus } from '@/types/patient';
@@ -53,7 +55,9 @@ export default function OPDPage() {
     // The patient is registered at — and any referral raised from — the
     // signed-in worker's own facility, never a hardcoded one.
     const session = useSession();
-    const facility = FACILITY_NETWORK.find(f => f.id === session?.facilityId);
+    // The device's facility list — the one the referral form routes against too.
+    const facilities = useFacilities();
+    const facility = facilities.find(f => f.id === session?.facilityId);
     const availabilityOf = useAvailability();
 
     const isEn = language === 'en';
@@ -79,6 +83,22 @@ export default function OPDPage() {
     const [draft, setDraft] = useState<IntakeDraft>(EMPTY_INTAKE);
     const setField = <K extends keyof IntakeDraft>(field: K, value: IntakeDraft[K]) => setDraft(d => ({ ...d, [field]: value }));
     const num = (text: string) => (text.trim() === '' ? undefined : Number(text));
+    // "Could not be measured": the reading is cleared and stays absent — triage
+    // then never rates the patient routine (lib/triage/model.ts).
+    const unmeasured = draft.unmeasured ?? [];
+    const toggleUnmeasured = (what: Unmeasurable, on: boolean) => setDraft(d => ({
+        ...d,
+        unmeasured: on ? [...new Set([...(d.unmeasured ?? []), what])] : (d.unmeasured ?? []).filter(u => u !== what),
+        ...(on && what === 'spo2' ? { spo2: '' } : {}),
+        ...(on && what === 'bloodPressure' ? { systolic: '', diastolic: '' } : {}),
+        ...(on && what === 'respiratoryRate' ? { respiratoryRate: '' } : {}),
+    }));
+    // The colours on the form use the same age limits triage will apply.
+    const typedAge = ageText.trim() === '' ? undefined : Number(ageText);
+    const limits = vitalLimits({
+        ageYears: typedAge !== undefined && Number.isFinite(typedAge) ? typedAge : undefined,
+        childAgeMonths: draft.child ? num(draft.childAgeMonths) : undefined,
+    });
 
     // Voice Input Integration
     const { isListening, isSupported, isTranscribing, engine, error: voiceError, transcript, startListening, stopListening } = useVoiceInput();
@@ -99,6 +119,11 @@ export default function OPDPage() {
     const [createdPatient, setCreatedPatient] = useState<Patient | null>(null);
     const [showQR, setShowQR] = useState(false);
     const [formProblems, setFormProblems] = useState<string[]>([]);
+    // Search hits (every one, not the first) and, at registration, records that
+    // look like the person being registered — see lib/patients/duplicates.ts.
+    const [searchHits, setSearchHits] = useState<Patient[] | null>(null);
+    const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
+    const [notDuplicateOf, setNotDuplicateOf] = useState<string[]>([]);
     // The clinician's own acuity for this triage (lib/pilot/triageReview.ts).
     const [review, setReview] = useState<TriageReview | null>(null);
     const [savingReview, setSavingReview] = useState(false);
@@ -114,6 +139,7 @@ export default function OPDPage() {
         setPatientId(''); setName(''); setAgeText(''); setGender(''); setPhone(''); setVillage('');
         setAbhaId(''); setAadhaarLast4(''); setSearchQuery(''); setDraft(EMPTY_INTAKE); setConsentDraft({ ...EMPTY_CONSENT, language: noticeLang });
         setTriageResult(null); setGeneratedToken(null); setCreatedPatient(null); setShowQR(false); setFormProblems([]); setReview(null);
+        setSearchHits(null); setDuplicates([]); setNotDuplicateOf([]);
     };
 
     // Evaluation build only: one click fills a fictional pregnant woman with
@@ -143,13 +169,13 @@ export default function OPDPage() {
             ? 'ओपीडी मरीज पंजीकरण एवं डिजिटल ट्राइएज कक्ष'
             : 'ओपीडी रुग्ण नोंदणी व डिजिटल ट्राइएज कक्ष',
         pageSub: isEn
-            ? 'OPD Registration & Clinical Intake • Government of Maharashtra • ABDM-Ready (FHIR R4)'
+            ? `OPD Registration & Clinical Intake • ${dep('government', language)} • ABDM-Ready (FHIR R4)`
             : isHi
-            ? 'ओपीडी पंजीयन व नैदानिक जांच • महाराष्ट्र शासन • ABDM-सज्ज (FHIR R4)'
-            : 'ओपीडी रुग्ण नोंदणी व नैदानिक तपासणी • महाराष्ट्र शासन • ABDM-सज्ज (FHIR R4)',
+            ? `ओपीडी पंजीयन व नैदानिक जांच • ${dep('government', language)} • ABDM-सज्ज (FHIR R4)`
+            : `ओपीडी रुग्ण नोंदणी व नैदानिक तपासणी • ${dep('government', language)} • ABDM-सज्ज (FHIR R4)`,
         // What the search actually matches (name, ABHA, record id); a scanned
         // wristband types the record id here. Aadhaar is never stored in full.
-        searchPlaceholder: isEn ? 'Name, ABHA number or record ID (scan a wristband)…' : isHi ? 'नाम, ABHA नंबर या रिकॉर्ड ID (रिस्टबैंड स्कैन करें)…' : 'नाव, ABHA क्रमांक किंवा नोंद ID (रिस्टबँड स्कॅन करा)…',
+        searchPlaceholder: isEn ? 'Name, phone, village, ABHA or record ID…' : isHi ? 'नाम, फ़ोन, गाँव, ABHA या रिकॉर्ड ID…' : 'नाव, फोन, गाव, ABHA किंवा नोंद ID…',
         searchBtn: isEn ? 'Search' : isHi ? 'खोजें' : 'शोधा',
         sec1Title: isEn ? '1. Patient Demographics & ABHA' : isHi ? '१. मरीज की प्राथमिक जानकारी (ABHA)' : '१. रुग्णाची प्राथमिक माहिती (Demographics & ABHA)',
         fullName: isEn ? 'Patient Full Name' : isHi ? 'मरीज का पूरा नाम' : 'रुग्णाचे पूर्ण नाव',
@@ -185,11 +211,7 @@ export default function OPDPage() {
         complaintLabel: isEn ? 'Chief Complaint & Clinical Symptoms' : isHi ? 'मुख्य शिकायत व लक्षण (Chief Complaint)' : 'मुख्य तक्रार व आजाराची लक्षणे (Chief Complaint)',
         analyzingBtn: isEn ? 'Evaluating Triage Risk...' : isHi ? 'विश्लेषण जारी है...' : 'विश्लेषण चालू आहे...',
         runTriageBtn: isEn ? '✓ Run AI Triage & Generate OPD Token' : isHi ? '✓ एआई ट्राइएज विश्लेषण करें व टोकन दें' : '✓ एआई ट्राइएज विश्लेषण करा व ओपीडी टोकन द्या',
-        receiptGovt: isEn
-            ? 'Government of Maharashtra • Department of Public Health'
-            : isHi
-            ? 'महाराष्ट्र सरकार • सार्वजनिक स्वास्थ्य विभाग'
-            : 'महाराष्ट्र शासन • सार्वजनिक आरोग्य विभाग',
+        receiptGovt: `${dep('government', language)} • ${dep('authority', language)}`,
         receiptTitle: isEn ? 'Official OPD Registration & Triage Slip' : isHi ? 'अधिकृत ओपीडी पंजीयन व ट्राइएज पर्ची' : 'अधिकृत ओपीडी नोंदणी व ट्राइएज पावती',
         tokenLabel: isEn ? 'Token Number' : isHi ? 'टोकन नंबर' : 'टोकन क्रमांक',
         priorityLabel: isEn ? 'Triage Priority' : isHi ? 'ट्राइएज प्राथमिकता' : 'ट्राइएज प्राधान्य',
@@ -206,7 +228,9 @@ export default function OPDPage() {
         modelAgrees: isEn ? 'On-device model: agrees' : isHi ? 'ऑन-डिवाइस मॉडल: सहमत' : 'ऑन-डिव्हाइस मॉडेल: सहमत',
         modelHigher: isEn ? 'On-device model rates this patient more urgent — Medical Officer to take a second look. The colour above is unchanged.' : isHi ? 'ऑन-डिवाइस मॉडल इस मरीज़ को अधिक गंभीर मानता है — चिकित्सा अधिकारी दोबारा देखें। ऊपर का रंग नहीं बदला।' : 'ऑन-डिव्हाइस मॉडेल हा रुग्ण अधिक गंभीर मानते — वैद्यकीय अधिकाऱ्यांनी पुन्हा पाहावे. वरचा रंग बदललेला नाही.',
         modelLower: isEn ? 'On-device model rates this patient less urgent; the rules decide.' : isHi ? 'ऑन-डिवाइस मॉडल कम गंभीर मानता है; निर्णय नियमों का है।' : 'ऑन-डिव्हाइस मॉडेल कमी गंभीर मानते; निर्णय नियमांचा आहे.',
-        modelChildren: isEn ? 'On-device model is not used for children under five; rules only.' : isHi ? 'पांच साल से कम बच्चों के लिए मॉडल उपयोग नहीं होता; केवल नियम।' : 'पाच वर्षांखालील मुलांसाठी मॉडेल वापरले जात नाही; फक्त नियम.',
+        modelChildren: isEn ? 'On-device model is not used for anyone under 18; rules only.' : isHi ? '18 साल से कम उम्र के लिए मॉडल उपयोग नहीं होता; केवल नियम।' : '१८ वर्षांखालील रुग्णांसाठी मॉडेल वापरले जात नाही; फक्त नियम.',
+        modelIncomplete: isEn ? 'On-device model not run: a reading could not be measured; rules only.' : isHi ? 'मॉडल नहीं चला: एक रीडिंग मापी नहीं जा सकी; केवल नियम।' : 'मॉडेल चालवले नाही: एक नोंद मोजता आली नाही; फक्त नियम.',
+        cannotMeasure: isEn ? 'Could not be measured' : isHi ? 'मापा नहीं जा सका' : 'मोजता आले नाही',
         modelOff: isEn ? 'On-device model not available on this device; rules only.' : isHi ? 'इस डिवाइस पर मॉडल उपलब्ध नहीं; केवल नियम।' : 'या डिव्हाइसवर मॉडेल उपलब्ध नाही; फक्त नियम.',
         // Shown where the decision is made, not only in the Terms: triage ranks urgency,
         // it does not diagnose, and the person treating the patient decides.
@@ -242,14 +266,15 @@ export default function OPDPage() {
 
     // Handle Quick Search
     const handleSearch = () => {
-        const found = patients.find(
-            (p) =>
-                p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                (p.abhaId && p.abhaId.toLowerCase().includes(searchQuery.toLowerCase())) ||
-                p.id.toLowerCase().includes(searchQuery.toLowerCase())
-        );
+        const hits = searchPatients(searchQuery, patients);
+        if (hits.length === 1) { setSearchHits(null); openRecord(hits[0]); return; }
+        setSearchHits(hits);
+        if (hits.length === 0) toast.error(isEn ? 'Patient record not found locally' : 'स्थानिक डेटाबेसमध्ये रुग्ण सापडला नाही');
+    };
 
-        if (found) {
+    const openRecord = (found: Patient) => {
+        {
+            setSearchHits(null); setDuplicates([]);
             // Who they are, not how they were last time: today's vitals are
             // measured today.
             setPatientId(found.id);
@@ -263,8 +288,6 @@ export default function OPDPage() {
             setDraft({ ...EMPTY_INTAKE, pregnant: Boolean(found.vitals?.isPregnant) });
             setConsentDraft({ ...EMPTY_CONSENT, language: noticeLang });
             toast.success(isEn ? `Found record: ${found.name}` : `रेकॉर्ड सापडला: ${found.name}`);
-        } else {
-            toast.error(isEn ? 'Patient record not found locally' : 'स्थानिक डेटाबेसमध्ये रुग्ण सापडला नाही');
         }
     };
 
@@ -281,7 +304,7 @@ export default function OPDPage() {
         if (ageText.trim() === '' || !Number.isInteger(age) || age < 0 || age > 120) missing.push(isEn ? 'Age — a whole number of years, 0–120' : 'वय — ० ते १२० वर्षे');
         if (!gender) missing.push(isEn ? 'Gender — not chosen' : 'लिंग — निवडलेले नाही');
         if (!village.trim()) missing.push(isEn ? 'Village — not entered' : 'गाव — भरलेले नाही');
-        const intake = readIntake(draft);
+        const intake = readIntake(draft, Number.isInteger(age) && age >= 0 ? age : undefined);
         missing.push(...intake.problems.map(p => p.message));
         // The data notice: once per patient, recorded with the registration.
         if (!consentOnFile) missing.push(...consentProblems(consentDraft, Number.isInteger(age) ? age : undefined, true, noticeLang));
@@ -291,6 +314,18 @@ export default function OPDPage() {
             return;
         }
         setFormProblems([]);
+        // A new record that looks like one already on file is not saved until the
+        // clerk has said which it is: a second record splits the patient's history.
+        if (!patientId) {
+            const alike = likelyDuplicates({ name, age, gender, phone, village, abhaId }, patients)
+                .filter(m => !notDuplicateOf.includes(m.patient.id));
+            if (alike.length > 0) {
+                setDuplicates(alike);
+                toast.error(isEn ? 'This may be a patient who is already registered — check below' : isHi ? 'यह मरीज पहले से पंजीकृत हो सकता है — नीचे देखें' : 'हा रुग्ण आधीच नोंदलेला असू शकतो — खाली पहा');
+                return;
+            }
+        }
+        setDuplicates([]);
         // A fresh triage gets a fresh review: the last one belonged to the last result.
         setReview(null);
         const vitals = intake.vitals;
@@ -308,7 +343,7 @@ export default function OPDPage() {
             setGeneratedToken(tokenNum);
 
             // Save Patient Record into Zustand & IndexedDB
-            const newPatId = patientId || `PAT-${uuidv4().substring(0, 8).toUpperCase()}`;
+            const newPatId = patientId || newPatientId();
             // A returning patient keeps their history (visits, high-risk flags,
             // earlier triage reviews, consent) with today's details on top. Only
             // an earlier episode's transport state is dropped.
@@ -388,10 +423,8 @@ export default function OPDPage() {
             // specialists show it cannot take this patient — then to the nearest
             // that can (the same rule as the referral form). Saved here first; it
             // shows as Sent only when the network confirms.
-            const reason = `${result.recommendedAction} — severe vitals (SpO2 ${vitals.spo2}%, BP ${vitals.bloodPressure?.systolic ?? '—'}/${vitals.bloodPressure?.diastolic ?? '—'}). ${vitals.injuryType || ''}`.trim();
-            const parent = facility
-                ? defaultReferralTarget(referralTargets(requirementsFor({ reason, priority: 'EMERGENCY', vitals, patientAge: age }), facility, FACILITY_NETWORK, availabilityOf), facility)?.facility
-                : undefined;
+            const reason = `${result.recommendedAction} — severe vitals (SpO2 ${vitals.spo2 > 0 ? `${vitals.spo2}%` : 'not measured'}, BP ${vitals.bloodPressure?.systolic ?? '—'}/${vitals.bloodPressure?.diastolic ?? '—'}). ${vitals.injuryType || ''}`.trim();
+            const parent = referralChoices(requirementsFor({ reason, priority: 'EMERGENCY', vitals, patientAge: age }), facility, availabilityOf, facilities).suggested?.facility;
             if (result.status === 'RED' && session && facility && parent && can(session.role, 'referral:create')) {
                 const referral = await createReferral(
                     {
@@ -506,6 +539,25 @@ export default function OPDPage() {
                             </button>
                         </div>
                     </div>
+
+                    {searchHits && searchHits.length > 1 && (
+                        <section aria-label={isEn ? 'Search results' : 'खोज परिणाम'} className="bg-white border border-slate-300 p-3 text-xs">
+                            <div className="flex items-center justify-between mb-2">
+                                <strong className="text-[#1F3A6E]">{isEn ? `${searchHits.length} records match — choose the right person` : isHi ? `${searchHits.length} रिकॉर्ड मिले — सही व्यक्ति चुनें` : `${searchHits.length} नोंदी सापडल्या — योग्य व्यक्ती निवडा`}</strong>
+                                <button type="button" onClick={() => setSearchHits(null)} className="text-slate-600 underline">{isEn ? 'Close' : 'बंद करें'}</button>
+                            </div>
+                            <ul className="divide-y divide-slate-200">
+                                {searchHits.map(p => (
+                                    <li key={p.id}>
+                                        <button type="button" onClick={() => openRecord(p)} className="w-full text-left py-1.5 hover:bg-slate-50">
+                                            <strong>{p.name}</strong>, {p.age} {isEn ? 'y' : 'वर्ष'}, {p.gender}{p.village ? `, ${p.village}` : ''}{p.phone ? ` · ${p.phone}` : ''}
+                                            <span className="text-slate-500"> · {p.id}</span>
+                                        </button>
+                                    </li>
+                                ))}
+                            </ul>
+                        </section>
+                    )}
 
                     <div className="grid lg:grid-cols-12 gap-5">
                         {/* Left Column (7 cols): Official Medical Intake Form */}
@@ -661,18 +713,28 @@ export default function OPDPage() {
                                         <legend className="font-bold text-red-900 mb-1">
                                             {isEn ? 'Danger signs (tick any present)' : isHi ? 'खतरे के लक्षण (जो मौजूद हों, चुनें)' : 'धोक्याची लक्षणे (असतील ती निवडा)'}
                                         </legend>
+                                        <DraftTranslationNotice set="clinical" className="mb-2" />
                                         <div className="flex flex-wrap gap-2">
                                             {dangerSignsFor({ pregnant: draft.pregnant, child: draft.child }).map(sign => (
-                                                <label key={sign.id} className="flex items-center gap-1.5 cursor-pointer bg-white px-2 py-1 rounded border border-red-200 text-red-900">
+                                                <label key={sign.id} className="flex items-start gap-1.5 cursor-pointer bg-white px-2 py-1 rounded border border-red-200 text-red-900 min-w-0 max-w-full">
                                                     <input
                                                         type="checkbox"
-                                                        className="w-4 h-4 accent-red-700"
+                                                        className="w-4 h-4 mt-0.5 shrink-0 accent-red-700"
                                                         checked={draft.dangerSigns.includes(sign.id)}
                                                         onChange={(e) => setField('dangerSigns', e.target.checked
                                                             ? [...draft.dangerSigns, sign.id]
                                                             : draft.dangerSigns.filter(id => id !== sign.id))}
                                                     />
-                                                    <span>{isEn ? sign.label.en : isHi ? sign.label.hi : sign.label.mr}</span>
+                                                    {/* The draft translation is never shown alone: the English
+                                                        wording sits under it (both clinically unreviewed in hi/mr). */}
+                                                    {isEn ? (
+                                                        <span lang="en" className="min-w-0 break-words">{sign.label.en}</span>
+                                                    ) : (
+                                                        <span className="min-w-0 break-words">
+                                                            <span lang={language} className="block">{isHi ? sign.label.hi : sign.label.mr}</span>
+                                                            <span lang="en" className="block text-[11px] text-red-800">{sign.label.en}</span>
+                                                        </span>
+                                                    )}
                                                 </label>
                                             ))}
                                         </div>
@@ -698,9 +760,10 @@ export default function OPDPage() {
                                 <div className="p-4 space-y-4 text-xs">
                                     <div className="grid sm:grid-cols-2 gap-3">
                                         <VitalInput label={L.spo2Label} unit="%" value={draft.spo2} onChange={v => setField('spo2', v)} min={50} max={100} required notMeasured={L.notMeasured}
+                                            cannot={{ label: L.cannotMeasure, checked: unmeasured.includes('spo2'), onToggle: on => toggleUnmeasured('spo2', on) }}
                                             severity={(n => n === undefined ? undefined : n < 90 ? 'critical' : n < 95 ? 'caution' : undefined)(num(draft.spo2))} />
                                         <VitalInput label={L.pulseLabel} unit="/min" value={draft.pulse} onChange={v => setField('pulse', v)} min={20} max={250} required notMeasured={L.notMeasured}
-                                            severity={(n => n === undefined ? undefined : n > 130 || n < 48 ? 'critical' : n > 105 ? 'caution' : undefined)(num(draft.pulse))} />
+                                            severity={(n => n === undefined ? undefined : n > limits.hrCriticalAbove || n < limits.hrCriticalBelow ? 'critical' : n > limits.hrCautionAbove ? 'caution' : undefined)(num(draft.pulse))} />
 
                                         {/* Blood Pressure — both numbers, never one filled in for the worker. */}
                                         <div className="p-3 bg-slate-50 border border-slate-300 rounded">
@@ -713,7 +776,8 @@ export default function OPDPage() {
                                                     inputMode="numeric"
                                                     aria-label="Systolic"
                                                     placeholder={isEn ? 'Systolic' : 'सिस्टोलिक'}
-                                                    required
+                                                    required={!unmeasured.includes('bloodPressure')}
+                                                    disabled={unmeasured.includes('bloodPressure')}
                                                     min={50}
                                                     max={260}
                                                     value={draft.systolic}
@@ -726,7 +790,8 @@ export default function OPDPage() {
                                                     inputMode="numeric"
                                                     aria-label="Diastolic"
                                                     placeholder={isEn ? 'Diastolic' : 'डायस्टोलिक'}
-                                                    required
+                                                    required={!unmeasured.includes('bloodPressure')}
+                                                    disabled={unmeasured.includes('bloodPressure')}
                                                     min={20}
                                                     max={180}
                                                     value={draft.diastolic}
@@ -734,12 +799,17 @@ export default function OPDPage() {
                                                     className="w-full p-1.5 bg-white border border-slate-300 rounded text-center font-mono font-bold text-base text-[#1F3A6E]"
                                                 />
                                             </div>
+                                            <label className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-700">
+                                                <input type="checkbox" checked={unmeasured.includes('bloodPressure')} onChange={e => toggleUnmeasured('bloodPressure', e.target.checked)} />
+                                                {L.cannotMeasure}
+                                            </label>
                                         </div>
 
                                         {/* Respiratory Rate — a trained triage input with critical thresholds
                                             (>=36 or <=8 /min), so it must be captured at intake. */}
                                         <VitalInput label={L.rrLabel} unit="/min" value={draft.respiratoryRate} onChange={v => setField('respiratoryRate', v)} min={4} max={80} required notMeasured={L.notMeasured}
-                                            severity={(n => n === undefined ? undefined : n >= 36 || n <= 8 ? 'critical' : n >= 27 ? 'caution' : undefined)(num(draft.respiratoryRate))} />
+                                            cannot={{ label: L.cannotMeasure, checked: unmeasured.includes('respiratoryRate'), onToggle: on => toggleUnmeasured('respiratoryRate', on) }}
+                                            severity={(n => n === undefined ? undefined : n >= limits.rrCriticalAtOrAbove || n <= limits.rrCriticalAtOrBelow ? 'critical' : n >= limits.rrCautionAtOrAbove ? 'caution' : undefined)(num(draft.respiratoryRate))} />
                                         <VitalInput label={L.tempLabel} unit="°F" step="0.1" value={draft.temperature} onChange={v => setField('temperature', v)} min={90} max={110} notMeasured={L.notMeasured}
                                             severity={(n => n !== undefined && n >= 102.5 ? 'critical' : undefined)(num(draft.temperature))} />
                                         <VitalInput label={L.glucoseLabel} unit="mg/dL" value={draft.glucose} onChange={v => setField('glucose', v)} min={20} max={700} notMeasured={L.notMeasured}
@@ -813,6 +883,33 @@ export default function OPDPage() {
                                         />
                                     </div>
 
+                                    {duplicates.length > 0 && (
+                                        <div role="alert" className="border border-amber-400 bg-amber-50 p-3 text-[11px] text-amber-950">
+                                            <strong className="block mb-1">
+                                                {isEn ? 'Already registered? Nothing has been saved yet.' : isHi ? 'पहले से पंजीकृत? अभी कुछ सहेजा नहीं गया है।' : 'आधीच नोंदणी झाली आहे? अजून काहीही जतन केलेले नाही.'}
+                                            </strong>
+                                            <ul className="space-y-2">
+                                                {duplicates.map(({ patient: p, why }) => (
+                                                    <li key={p.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white border border-amber-300 px-2 py-1.5">
+                                                        <span>
+                                                            <strong>{p.name}</strong>, {p.age} {isEn ? 'y' : 'वर्ष'}, {p.gender}{p.village ? `, ${p.village}` : ''}{p.phone ? ` · ${p.phone}` : ''}
+                                                            <span className="block text-slate-600">{p.id} — {why}</span>
+                                                        </span>
+                                                        <button type="button" onClick={() => openRecord(p)} className="shrink-0 px-2.5 py-1.5 bg-[#1F3A6E] text-white font-bold rounded">
+                                                            {isEn ? 'Same person — use this record' : isHi ? 'वही व्यक्ति — यही रिकॉर्ड लें' : 'तीच व्यक्ती — हीच नोंद वापरा'}
+                                                        </button>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                            <button type="button"
+                                                onClick={() => { setNotDuplicateOf(ids => [...ids, ...duplicates.map(d => d.patient.id)]); setDuplicates([]); }}
+                                                className="mt-2 px-2.5 py-1.5 border border-amber-700 text-amber-950 font-bold rounded bg-white">
+                                                {isEn ? 'A different person — register as new' : isHi ? 'अलग व्यक्ति — नया पंजीकरण करें' : 'वेगळी व्यक्ती — नवीन नोंदणी करा'}
+                                            </button>
+                                            <p className="mt-1 text-slate-700">{isEn ? 'Then press the triage button again.' : isHi ? 'फिर ट्राइएज बटन दोबारा दबाएँ।' : 'नंतर ट्राइएज बटण पुन्हा दाबा.'}</p>
+                                        </div>
+                                    )}
+
                                     {formProblems.length > 0 && (
                                         <div role="alert" className="border border-red-300 bg-red-50 p-3 text-[11px] text-red-900">
                                             <strong className="block mb-1">{isEn ? 'Complete these before triage:' : isHi ? 'ट्राइएज से पहले पूरा करें:' : 'ट्राइएजपूर्वी हे पूर्ण करा:'}</strong>
@@ -851,7 +948,7 @@ export default function OPDPage() {
                                             {L.receiptTitle}
                                         </h3>
                                         <span className="text-[10px] text-slate-300">
-                                            Government OPD Token Slip • {createdPatient ? FACILITY_NETWORK.find(f => f.id === createdPatient.registeredAtFacilityId)?.name : ''}
+                                            Government OPD Token Slip • {createdPatient ? facilityById(createdPatient.registeredAtFacilityId, facilities)?.name : ''}
                                         </span>
                                     </div>
 
@@ -911,7 +1008,7 @@ export default function OPDPage() {
                                             <p className="text-slate-700">{triageResult.reasoning}</p>
                                             <p className="text-[10px] text-slate-600">{L.srcRules}</p>
                                             <p className={`text-[10px] ${triageResult.modelCheck.ran && triageResult.modelCheck.agreement === 'HIGHER' ? 'font-semibold text-amber-900' : 'text-slate-600'}`}>
-                                                {!triageResult.modelCheck.ran ? (triageResult.modelCheck.reason === 'NOT_FOR_CHILDREN' ? L.modelChildren : L.modelOff)
+                                                {!triageResult.modelCheck.ran ? (triageResult.modelCheck.reason === 'NOT_FOR_CHILDREN' ? L.modelChildren : triageResult.modelCheck.reason === 'INCOMPLETE_VITALS' ? L.modelIncomplete : L.modelOff)
                                                     : triageResult.modelCheck.agreement === 'AGREES' ? L.modelAgrees
                                                     : triageResult.modelCheck.agreement === 'HIGHER' ? L.modelHigher
                                                     : L.modelLower}
@@ -1077,7 +1174,7 @@ export default function OPDPage() {
  * One vital sign, typed exactly as read off the device. Empty means not
  * measured — shown as such, never replaced by a normal value.
  */
-function VitalInput({ label, unit, value, onChange, min, max, step, required, severity, notMeasured }: {
+function VitalInput({ label, unit, value, onChange, min, max, step, required, severity, notMeasured, cannot }: {
     label: string;
     unit: string;
     value: string;
@@ -1088,10 +1185,13 @@ function VitalInput({ label, unit, value, onChange, min, max, step, required, se
     required?: boolean;
     severity?: 'critical' | 'caution';
     notMeasured: string;
+    /** A "could not be measured" box for a reading that needs equipment. */
+    cannot?: { label: string; checked: boolean; onToggle: (on: boolean) => void };
 }) {
     const tone = severity === 'critical' ? 'text-red-700 font-black' : severity === 'caution' ? 'text-amber-700 font-black' : 'text-[#1F3A6E]';
     return (
-        <label className="p-3 bg-slate-50 border border-slate-300 rounded block">
+        <div className="p-3 bg-slate-50 border border-slate-300 rounded">
+          <label className="block">
             <span className="flex justify-between items-center mb-1">
                 <span className="font-bold text-slate-700 uppercase text-[11px]">
                     {label} {required && <span className="text-red-600">*</span>}
@@ -1101,14 +1201,22 @@ function VitalInput({ label, unit, value, onChange, min, max, step, required, se
             <input
                 type="number"
                 inputMode="decimal"
-                required={required}
+                required={required && !cannot?.checked}
+                disabled={cannot?.checked}
                 min={min}
                 max={max}
                 step={step}
                 value={value}
                 onChange={(e) => onChange(e.target.value)}
-                className={`w-full p-1.5 bg-white border border-slate-300 rounded text-center font-mono font-bold text-base ${tone}`}
+                className={`w-full p-1.5 bg-white border border-slate-300 rounded text-center font-mono font-bold text-base disabled:bg-slate-100 ${tone}`}
             />
-        </label>
+          </label>
+          {cannot && (
+            <label className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-700">
+                <input type="checkbox" checked={cannot.checked} onChange={e => cannot.onToggle(e.target.checked)} />
+                {cannot.label}
+            </label>
+          )}
+        </div>
     );
 }

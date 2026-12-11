@@ -37,8 +37,8 @@ function check(label: string, condition: boolean, detail = ''): void {
 }
 
 const today: Record<string, any[]> = {
-    facilities: F.FACILITY_NETWORK, patients: F.SEED_PATIENTS, queue: F.SEED_QUEUE, medicineStock: F.SEED_MEDICINES,
-    diagnostics: F.SEED_DIAGNOSTICS, referrals: R.SEED_REFERRALS, notifications: R.SEED_NOTIFICATIONS,
+    facilities: F.FACILITY_NETWORK, patients: F.seedPatients(), queue: F.SEED_QUEUE, medicineStock: F.SEED_MEDICINES,
+    diagnostics: F.SEED_DIAGNOSTICS, referrals: R.seedReferrals(), notifications: R.seedNotifications(),
     facilityResources: S.SEED_RESOURCES, maintenanceLog: S.SEED_MAINTENANCE,
 };
 const keyOf = (store: string, r: any) => (store === 'facilityResources' ? r.facilityId : r.id);

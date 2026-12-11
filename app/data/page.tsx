@@ -31,6 +31,8 @@ import { getOutboxDepth } from '@/lib/sync/outbox';
 import { fetchStore, type StoreDump } from '@/lib/sync/cloudRecords';
 import { reportingBaseUrl } from '@/lib/cloudEndpoint';
 import PilotStudyPanel from '@/components/dashboard/PilotStudyPanel';
+import { useStaffText } from '@/components/shared/useStaffText';
+import type { StaffTextKey } from '@/lib/i18n.staff';
 
 /** How often both sides are re-read, so an upload appears without a click. */
 const POLL_MS = 15_000;
@@ -42,25 +44,25 @@ type CloudState =
 
 // 'unreachable' is worded by CloudUnavailable instead, because it is the only
 // reason where naming the address is what tells the operator what to fix.
-const CLOUD_REASON: Record<'offline' | 'timeout' | 'error' | 'forbidden' | 'no-session', string> = {
-    offline: 'This device is offline, so the district store cannot be read.',
-    forbidden: 'The district record service refused this role — the full store is open to the District Health Officer and Super Admin only.',
-    'no-session': 'You are signed in on this device only, so the district record service cannot confirm who is asking. Sign in again with your PIN while the relay is reachable.',
-    timeout: 'The district record service took too long to answer.',
-    error: 'The district record service returned an unexpected response.',
-};
+const CLOUD_REASON = {
+    offline: 'data.reason.offline',
+    forbidden: 'data.reason.forbidden',
+    'no-session': 'inc.reason.no-session',
+    timeout: 'inc.reason.timeout',
+    error: 'inc.reason.error',
+} as const satisfies Record<'offline' | 'timeout' | 'error' | 'forbidden' | 'no-session', StaffTextKey>;
 
-/** Human names for the IndexedDB object stores, which are camelCase on disk. */
-const STORE_LABELS: Record<string, string> = {
-    appointments: 'Appointments',
-    auditLog: 'Audit trail',
-    diagnostics: 'Diagnostic orders',
-    facilities: 'Facility directory',
-    medicineStock: 'Medicine stock',
-    patients: 'Patients',
-    queue: 'OPD queue tokens',
-    referrals: 'Referrals',
-    syncQueue: 'Sync queue',
+/** Human names for the IndexedDB object stores, which are camelCase on disk (lib/i18n.staff.ts data.store.*). */
+const STORE_LABELS: Record<string, StaffTextKey> = {
+    appointments: 'data.store.appointments',
+    auditLog: 'data.store.auditLog',
+    diagnostics: 'data.store.diagnostics',
+    facilities: 'data.store.facilities',
+    medicineStock: 'data.store.medicineStock',
+    patients: 'data.store.patients',
+    queue: 'data.store.queue',
+    referrals: 'data.store.referrals',
+    syncQueue: 'data.store.syncQueue',
 };
 
 export default function DataInspectorPage() {
@@ -70,6 +72,7 @@ export default function DataInspectorPage() {
     const [cloud, setCloud] = useState<CloudState>({ kind: 'loading' });
     const [open, setOpen] = useState<Record<string, boolean>>({});
     const [online, setOnline] = useState(true);
+    const tx = useStaffText();
 
     const toggle = (key: string) => setOpen((prev) => ({ ...prev, [key]: !prev[key] }));
 
@@ -81,7 +84,7 @@ export default function DataInspectorPage() {
             setLocal(await inspectStores(25));
             setLocalError(null);
         } catch (err) {
-            setLocalError(err instanceof Error ? err.message : 'IndexedDB could not be opened.');
+            setLocalError(err instanceof Error ? err.message : tx('data.dbOpenFailed'));
         }
         try {
             setOutbox(await getOutboxDepth());
@@ -92,7 +95,7 @@ export default function DataInspectorPage() {
         const result = await fetchStore(50);
         if (result.ok) setCloud({ kind: 'ok', store: result.store, at: Date.now() });
         else setCloud({ kind: 'error', reason: result.reason, at: Date.now() });
-    }, []);
+    }, [tx]);
 
     useEffect(() => {
         void reload();
@@ -144,17 +147,14 @@ export default function DataInspectorPage() {
                             <div className="flex items-center gap-2 mb-1">
                                 <span className={`w-2.5 h-2.5 rounded-full ${online ? 'bg-gov-green' : 'bg-gov-amber'}`} />
                                 <span className="text-xs font-bold text-gov-navy uppercase tracking-wider">
-                                    {online ? 'Device online' : 'Device offline — on-device data below is still live'}
+                                    {online ? tx('data.online') : tx('data.offline')}
                                 </span>
                             </div>
                             <h1 className="text-2xl md:text-3xl font-extrabold text-emerald-deep tracking-tight">
-                                Data Inspector
+                                {tx('data.title')}
                             </h1>
                             <p className="text-xs text-txt-secondary mt-1 max-w-3xl">
-                                The two databases NalamMesh runs on, shown raw. On the left, this device&apos;s own
-                                IndexedDB — written and read with no network at all. On the right, the district
-                                record store this device uploads to once connectivity returns. A record present in
-                                both is a record that survived the trip.
+                                {tx('data.intro')}
                             </p>
                         </div>
 
@@ -163,7 +163,7 @@ export default function DataInspectorPage() {
                             onClick={() => void reload()}
                             className="border border-gov-navy bg-gov-navy px-4 py-2 text-sm font-bold text-white hover:bg-gov-navy-hover"
                         >
-                            Refresh both
+                            {tx('data.refreshBoth')}
                         </button>
                     </div>
 
@@ -180,27 +180,26 @@ export default function DataInspectorPage() {
                         {/* ── device ─────────────────────────────────────── */}
                         <section className="border border-border-subtle bg-white">
                             <PanelHeader
-                                eyebrow="Tier 1 — this device"
+                                eyebrow={tx('data.tier1')}
                                 title="IndexedDB · nalammesh-rural-db"
-                                note="Written offline. Survives a reload, a restart and a flight-mode day."
+                                note={tx('data.tier1Note')}
                             />
 
                             {localError && (
                                 <p className="border-b border-gov-red bg-gov-red-bg px-4 py-3 text-xs text-gov-red">
-                                    <span className="font-bold">This device&apos;s database could not be read.</span>{' '}
-                                    {localError} The stores below are not a picture of what is stored — they are
-                                    a picture of a failed read.
+                                    <span className="font-bold">{tx('data.localFailed')}</span>{' '}
+                                    {localError} {tx('data.localFailedNote')}
                                 </p>
                             )}
 
                             {local === null && !localError && (
-                                <p className="px-4 py-6 text-sm text-txt-muted">Reading this device&apos;s stores…</p>
+                                <p className="px-4 py-6 text-sm text-txt-muted">{tx('data.readingLocal')}</p>
                             )}
 
                             {local?.map((snapshot) => (
                                 <StoreRow
                                     key={snapshot.name}
-                                    label={STORE_LABELS[snapshot.name] ?? snapshot.name}
+                                    label={STORE_LABELS[snapshot.name] ? tx(STORE_LABELS[snapshot.name]) : snapshot.name}
                                     technical={snapshot.name}
                                     count={snapshot.count}
                                     truncated={snapshot.truncated}
@@ -215,13 +214,13 @@ export default function DataInspectorPage() {
                         {/* ── cloud ──────────────────────────────────────── */}
                         <section className="border border-border-subtle bg-white">
                             <PanelHeader
-                                eyebrow="Tier 3 — district cloud"
+                                eyebrow={tx('data.tier3')}
                                 title="SQLite · district.db"
-                                note={`Served by the reporting service at ${reportingBaseUrl()}`}
+                                note={tx('data.servedBy', { url: reportingBaseUrl() })}
                             />
 
                             {cloud.kind === 'loading' && (
-                                <p className="px-4 py-6 text-sm text-txt-muted">Asking the district record service…</p>
+                                <p className="px-4 py-6 text-sm text-txt-muted">{tx('data.asking')}</p>
                             )}
 
                             {cloud.kind === 'error' && <CloudUnavailable reason={cloud.reason} />}
@@ -229,7 +228,7 @@ export default function DataInspectorPage() {
                             {cloudStore && (
                                 <>
                                     <StoreRow
-                                        label="Patient records"
+                                        label={tx('data.patientRecords')}
                                         technical="patient_records"
                                         count={cloudStore.patient_records_total}
                                         shown={cloudStore.patient_records.length}
@@ -239,12 +238,12 @@ export default function DataInspectorPage() {
                                         rows={cloudStore.patient_records}
                                         tagFor={(row) =>
                                             localPatientIds.has((row as { id: string }).id)
-                                                ? { text: 'Also on this device', tone: 'match' as const }
-                                                : { text: 'From another device', tone: 'other' as const }
+                                                ? { text: tx('data.alsoHere'), tone: 'match' as const }
+                                                : { text: tx('data.otherDevice'), tone: 'other' as const }
                                         }
                                     />
                                     <StoreRow
-                                        label="Care referrals"
+                                        label={tx('data.careReferrals')}
                                         technical="care_referrals"
                                         count={cloudStore.care_referrals_total}
                                         shown={cloudStore.care_referrals.length}
@@ -254,10 +253,7 @@ export default function DataInspectorPage() {
                                         rows={cloudStore.care_referrals}
                                     />
                                     <p className="border-t border-border-subtle px-4 py-3 text-[0.6875rem] leading-relaxed text-txt-muted">
-                                        Each row carries both the columns the service indexes on and the{' '}
-                                        <code className="font-mono">payload</code> the device actually sent. They are
-                                        shown together on purpose: it is the payload that shows nothing was reshaped
-                                        in transit.
+                                        {tx('data.payloadNote')}
                                     </p>
                                 </>
                             )}
@@ -288,6 +284,7 @@ function SummaryStrip({
     cloud: CloudState;
     matched: number;
 }) {
+    const tx = useStaffText();
     const cloudRows =
         cloud.kind === 'ok'
             ? cloud.store.patient_records_total + cloud.store.care_referrals_total
@@ -295,29 +292,29 @@ function SummaryStrip({
 
     const tiles: { label: string; value: string; note: string; tone: 'navy' | 'green' | 'amber' }[] = [
         {
-            label: 'On this device',
+            label: tx('data.tileDevice'),
             value: `${deviceRows}`,
-            note: `rows across ${deviceStores} object stores`,
+            note: tx('data.tileDeviceNote', { n: deviceStores }),
             tone: 'navy',
         },
         {
-            label: 'Waiting to upload',
+            label: tx('data.tileOutbox'),
             value: outbox === null ? '—' : `${outbox}`,
             // A non-zero outbox is not a fault. It is the design working: the
             // record is safe on the device and will go when there is a network.
-            note: outbox ? 'held on device until a network appears' : 'nothing queued',
+            note: outbox ? tx('data.tileOutboxHeld') : tx('data.tileOutboxEmpty'),
             tone: outbox ? 'amber' : 'green',
         },
         {
-            label: 'In the district cloud',
+            label: tx('data.tileCloud'),
             value: cloudRows === null ? '—' : `${cloudRows}`,
-            note: cloudRows === null ? 'store could not be read' : 'patient records + care referrals',
+            note: cloudRows === null ? tx('data.tileCloudFailed') : tx('data.tileCloudNote'),
             tone: cloudRows === null ? 'amber' : 'navy',
         },
         {
-            label: 'In both databases',
+            label: tx('data.tileBoth'),
             value: cloud.kind === 'ok' ? `${matched}` : '—',
-            note: 'patient ids present on this device and in the cloud',
+            note: tx('data.tileBothNote'),
             tone: matched > 0 ? 'green' : 'navy',
         },
     ];
@@ -352,18 +349,17 @@ function PanelHeader({ eyebrow, title, note }: { eyebrow: string; title: string;
 }
 
 function CloudUnavailable({ reason }: { reason: 'offline' | 'unreachable' | 'timeout' | 'error' | 'forbidden' | 'no-session' }) {
+    const tx = useStaffText();
     return (
         <div className="border-b border-gov-amber bg-gov-amber-bg px-4 py-3">
-            <p className="text-sm font-extrabold text-gov-amber">The district store was not read</p>
+            <p className="text-sm font-extrabold text-gov-amber">{tx('data.notRead')}</p>
             <p className="text-xs text-txt-primary mt-1">
                 {reason === 'unreachable'
-                    ? `No response from the district record service at ${reportingBaseUrl()}.`
-                    : CLOUD_REASON[reason]}
+                    ? tx('aud.noResponse', { url: reportingBaseUrl() })
+                    : tx(CLOUD_REASON[reason])}
             </p>
             <p className="text-xs text-txt-primary mt-2">
-                This panel is blank because the question could not be asked — not because the store is
-                empty. The device column on the left is unaffected: it never needed the network, which is
-                the point being demonstrated. Start the service with{' '}
+                {tx('data.blankBecause')}{' '}
                 <code className="font-mono bg-white border border-gov-amber px-1">
                     cd backend &amp;&amp; uvicorn app.main:app --port 8000
                 </code>
@@ -396,6 +392,7 @@ function StoreRow({
     rows: unknown[];
     tagFor?: (row: unknown) => { text: string; tone: 'match' | 'other' };
 }) {
+    const tx = useStaffText();
     return (
         <div className="border-b border-border-subtle last:border-b-0">
             <button
@@ -411,7 +408,7 @@ function StoreRow({
                 <span className="flex shrink-0 items-center gap-3">
                     <span className="text-lg font-extrabold tabular-nums text-emerald-deep">{count}</span>
                     <span className="text-[0.6875rem] font-bold uppercase tracking-wide text-gov-blue">
-                        {isOpen ? 'Hide' : 'View'}
+                        {isOpen ? tx('data.hide') : tx('data.view')}
                     </span>
                 </span>
             </button>
@@ -420,13 +417,13 @@ function StoreRow({
                 <div className="border-t border-border-subtle bg-[#F8FAFC] px-4 py-3 space-y-2">
                     {count === 0 && (
                         <p className="text-xs text-txt-muted">
-                            This store is empty. That is the stored state, not a failed read.
+                            {tx('data.storeEmpty')}
                         </p>
                     )}
 
                     {truncated && (
                         <p className="text-[0.6875rem] text-gov-amber font-bold">
-                            Showing the {shown} most recent of {count} rows.
+                            {tx('data.showingRecent', { shown, count })}
                         </p>
                     )}
 
@@ -435,7 +432,7 @@ function StoreRow({
                         return (
                             <details key={rowKey(row, i)} className="border border-border-subtle bg-white">
                                 <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-gov-navy">
-                                    <span className="font-mono">{rowLabel(row, i)}</span>
+                                    <span className="font-mono">{rowLabel(row, i) ?? tx('data.rowN', { n: i + 1 })}</span>
                                     {tag && (
                                         <span
                                             className={`ml-2 rounded-sm px-1.5 py-0.5 text-[0.625rem] font-bold ${
@@ -475,7 +472,7 @@ function rowKey(row: unknown, index: number): string {
  * they tend to share rather than switching on the store name — which would have
  * to be updated every time a store is added.
  */
-function rowLabel(row: unknown, index: number): string {
+function rowLabel(row: unknown, index: number): string | null {
     const r = (row ?? {}) as Record<string, unknown>;
     const id = typeof r.id === 'string' ? r.id : null;
     const name =
@@ -492,42 +489,33 @@ function rowLabel(row: unknown, index: number): string {
     if (id && name) return `${id} · ${name}`;
     if (id) return id;
     if (name) return name;
-    return `row ${index + 1}`;
+    void index;
+    return null;
 }
 
 // ── footer ───────────────────────────────────────────────────────────────────
 
 function WhatThisShows() {
+    const tx = useStaffText();
     return (
         <section className="border border-border-subtle bg-white p-4">
-            <h2 className="text-sm font-extrabold text-emerald-deep">How to read this screen</h2>
+            <h2 className="text-sm font-extrabold text-emerald-deep">{tx('data.howTitle')}</h2>
             <ol className="mt-2 space-y-1.5 text-xs text-txt-secondary list-decimal pl-4">
                 <li>
-                    <span className="font-bold text-txt-primary">Turn the network off</span> and register a
-                    patient from OPD Intake. The device column grows immediately; the cloud column does not
-                    change, and &ldquo;Waiting to upload&rdquo; goes up.
+                    <span className="font-bold text-txt-primary">{tx('data.how1b')}</span> {tx('data.how1')}
                 </li>
                 <li>
-                    <span className="font-bold text-txt-primary">Turn the network back on.</span> Within a few
-                    seconds the outbox drains, the cloud column grows by the same record, and the patient id
-                    appears in both — the &ldquo;In both databases&rdquo; tile counts exactly those.
+                    <span className="font-bold text-txt-primary">{tx('data.how2b')}</span> {tx('data.how2')}
                 </li>
                 <li>
-                    <span className="font-bold text-txt-primary">Open the row on each side.</span> The JSON is
-                    the same record: captured offline on the device, stored verbatim in the district store,
-                    which is what the Pre-Arrival Board then reads to prepare for the patient.
+                    <span className="font-bold text-txt-primary">{tx('data.how3b')}</span> {tx('data.how3')}
                 </li>
                 <li>
-                    <span className="font-bold text-txt-primary">Stop the backend</span> and reload. The device
-                    column is unchanged and the app keeps working — the cloud is optional by design, and this
-                    screen says so in place of the cloud data rather than showing an empty store.
+                    <span className="font-bold text-txt-primary">{tx('data.how4b')}</span> {tx('data.how4')}
                 </li>
             </ol>
             <p className="mt-3 border-t border-border-subtle pt-2 text-[0.6875rem] text-txt-muted">
-                <span className="font-bold text-gov-amber">Note for deployment:</span> the district endpoints,
-                including the one behind this screen, answer only a signed-in staff session whose role allows
-                it, and they return identified patient records. Keep the service on the facility or district
-                network, behind HTTPS, even so.
+                <span className="font-bold text-gov-amber">{tx('data.deployNoteB')}</span> {tx('data.deployNote')}
             </p>
         </section>
     );

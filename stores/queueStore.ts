@@ -7,6 +7,7 @@ import { create } from 'zustand';
 import { QueueEntry } from '@/types/facility';
 import { getQueueEntries, saveQueueEntry, updateQueueStatus } from '@/lib/db';
 import toast from 'react-hot-toast';
+import { firstFacilityId } from '@/lib/data/facilities';
 
 interface QueueStore {
     queue: QueueEntry[];
@@ -29,7 +30,9 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
     queue: [],
     currentServing: null,
     isLoading: false,
-    selectedFacilityId: 'phc-bhamragad',
+    // Until a session names its facility (the queue page sets it): this
+    // build's first PHC, not a demo id another district's list lacks.
+    selectedFacilityId: firstFacilityId('PHC'),
 
     setSelectedFacilityId: (facilityId: string) => {
         set({ selectedFacilityId: facilityId });

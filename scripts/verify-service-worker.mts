@@ -12,6 +12,8 @@
  *   3. the post-build stamp fills in the build id and the complete file list,
  *      the stamped worker still parses, each build gets its own cache, and an
  *      unstamped worker still runs
+ *   4. API calls and requests carrying a token go to the network and are never
+ *      cached — Cache Storage is plain text on the device
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -37,14 +39,16 @@ interface Worker {
     BUILD_ASSETS: string[];
     staticAssetsIn: (text: string) => Set<string>;
     listeners: string[];
+    handlers: Map<string, (event: unknown) => void>;
 }
 
 /** Run a worker script in a bare context, as a browser would load it, and read its settings. */
 function load(source: string): Worker {
     const listeners: string[] = [];
+    const handlers = new Map<string, (event: unknown) => void>();
     const context = vm.createContext({
         self: {
-            addEventListener: (type: string) => { listeners.push(type); },
+            addEventListener: (type: string, handler: (event: unknown) => void) => { listeners.push(type); handlers.set(type, handler); },
             skipWaiting() {},
             clients: { claim() {} },
             location: { origin: 'http://localhost' },
@@ -56,8 +60,8 @@ function load(source: string): Worker {
     const settings = vm.runInContext(
         '({ PRECACHE_ROUTES, CACHE_VERSION, CACHE_NAME, STAMPED, BUILD_ID, BUILD_ASSETS, staticAssetsIn })',
         context,
-    ) as Omit<Worker, 'listeners'>;
-    return { ...settings, listeners };
+    ) as Omit<Worker, 'listeners' | 'handlers'>;
+    return { ...settings, listeners, handlers };
 }
 
 console.log('\nNalamMesh — offline pre-cache rules\n');
@@ -141,6 +145,27 @@ writeFileSync(join(out, 'sw.js'), 'self.addEventListener("fetch", () => {});');
 let refused = '';
 try { await stamp(out, 'BUILDXYZ'); } catch (err) { refused = (err as Error).message; }
 check('a worker with nothing to fill in fails the build instead of shipping', refused.includes('no build placeholders'), refused);
+
+// ── 4. What is never cached ─────────────────────────────────────────────────
+console.log('\nWhat the worker leaves to the network:');
+/** Does the worker take this GET over (and so may cache it)? */
+function takesOver(path: string, headers: Record<string, string> = {}, origin = 'http://localhost'): boolean {
+    let took = false;
+    worker.handlers.get('fetch')!({
+        request: { method: 'GET', url: `${origin}${path}`, mode: 'cors', headers: new Headers(headers) },
+        // The bare context has no Cache Storage, so what it was handed would fail: never awaited here.
+        respondWith: (answer: Promise<unknown>) => { took = true; void Promise.resolve(answer).catch(() => undefined); },
+    });
+    return took;
+}
+check('an ordinary page is still served by the worker (network first, cached for offline)', takesOver('/opd'));
+check('…and a build file too (cache first)', takesOver('/_next/static/chunks/main-app-77.js'));
+check('an API path on this origin is left to the network, never cached', !takesOver('/api/v1/records/PAT-1'));
+check('…including one under /api/ with a query string', !takesOver('/api/referrals/since/0?x=1'));
+check('a request carrying a token is left to the network, whatever its path', !takesOver('/records.json', { Authorization: 'Bearer t' }));
+check('…the header name in any case', !takesOver('/opd', { authorization: 'Bearer t' }));
+check('a page whose name merely starts "api" is still served', takesOver('/apisetu'));
+check('the cache version moved with this rule, so the old cache is dropped', worker.CACHE_VERSION !== 'v4.1.0', worker.CACHE_VERSION);
 
 console.log('');
 if (failures.length) {

@@ -1,5 +1,5 @@
 /**
- * Official Identity Logo — Department of Public Health, Government of Maharashtra
+ * Official Identity Logo — the deploying Public Health Department (config/district.json)
  * National Health Mission (NHM) • Ayushman Bharat Digital Mission (ABDM)
  */
 
@@ -8,6 +8,7 @@
 import React from 'react';
 import StateEmblem from '@/components/gov/StateEmblem';
 import { useLanguageStore } from '@/stores/languageStore';
+import { DEPLOYMENT, dep } from '@/lib/config/deployment';
 
 interface LogoProps {
     size?: 'sm' | 'md' | 'lg';
@@ -45,15 +46,11 @@ export default function Logo({ size = 'md', showText = true, variant = 'dark', c
                             {isEn ? 'NalamMesh' : 'नलममेश'}
                         </span>
                         <span className="text-[9px] px-1.5 py-0.5 bg-slate-100 text-[#1F3A6E] border border-slate-300 font-bold rounded">
-                            NHM महाराष्ट्र
+                            {DEPLOYMENT.programmeShort}
                         </span>
                     </div>
                     <span className={`text-[10px] font-bold tracking-wide mt-1 uppercase ${subText}`}>
-                        {isEn
-                            ? 'Govt. of Maharashtra • Public Health Dept'
-                            : isHi
-                            ? 'महाराष्ट्र सरकार • लोक स्वास्थ्य विभाग'
-                            : 'महाराष्ट्र शासन • सार्वजनिक आरोग्य विभाग'}
+                        {`${dep('government', language)} • ${dep('authority', language)}`}
                     </span>
                     <span className="text-[9px] text-slate-600 font-medium hidden sm:block">
                         {isEn

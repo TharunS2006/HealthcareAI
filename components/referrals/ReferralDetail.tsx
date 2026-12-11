@@ -13,20 +13,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useReferralStore, type StoreResult } from '@/stores/referralStore';
-import { useFacilityStore } from '@/stores/facilityStore';
 import type { StaffSession } from '@/stores/authStore';
 import { actorOf } from '@/lib/auth/session';
 import { can } from '@/lib/auth/permissions';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { facilityById, useFacilities } from '@/lib/facilities/directory';
 import * as wf from '@/lib/referrals/workflow';
 import { REFERRAL_TIMING } from '@/lib/referrals/config';
 import { requirementsFor } from '@/lib/capacity/requirements';
 import { capacityCheck, resolveWard, suggestAlternatives } from '@/lib/capacity/availability';
 import { useAvailability, useNow } from '@/lib/capacity/useAvailability';
 import { REJECT_REASON_LABELS, type RejectReasonCode } from '@/types/referral';
-import { WARD_LABELS } from '@/types/resources';
+import { WARD_LABELS, type WardType } from '@/types/resources';
 import type { TriagePriority } from '@/types/patient';
-import { clockTime, dateTime, duration, timeAgo } from '@/lib/utils/time';
+import { clockTime, dateTime } from '@/lib/utils/time';
+import { useStaffText } from '@/components/shared/useStaffText';
 import { PriorityBadge, StatusBadge } from './Badges';
 import CapacityCheckPanel from '@/components/capacity/CapacityCheckPanel';
 import FacilityAvailabilityList from '@/components/capacity/FacilityAvailabilityList';
@@ -52,10 +52,12 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
     const ref = useReferralStore(s => s.referrals.find(r => r.id === referralId));
     const delivery = useReferralStore(s => s.delivery[referralId]);
     const { act, open, comment, escalateOnward, pushPending } = useReferralStore.getState();
-    const stored = useFacilityStore(s => s.facilities);
-    const facilities = stored.length ? stored : FACILITY_NETWORK;
+    const facilities = useFacilities();
     const availabilityOf = useAvailability();
     const now = useNow(15_000);
+    const tx = useStaffText();
+    const wardName = (w: WardType) => tx.label('ward', w, WARD_LABELS[w]);
+    const reasonName = (c: RejectReasonCode) => tx.label('rejectReason', c, REJECT_REASON_LABELS[c]);
 
     const [panel, setPanel] = useState<Panel>(null);
     const [busy, setBusy] = useState(false);
@@ -87,7 +89,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
         const requirements = requirementsFor(wf.requirementInputOf(ref));
         const target = availabilityOf(ref.toFacilityId);
         const check = capacityCheck(requirements, target);
-        const origin = facilities.find(f => f.id === ref.fromFacilityId) ?? FACILITY_NETWORK.find(f => f.id === ref.fromFacilityId);
+        const origin = facilityById(ref.fromFacilityId, facilities);
         const declined = [ref.toFacilityId, ...(ref.routeHistory ?? []).map(h => h.facilityId)];
         const alternatives = origin ? suggestAlternatives(requirements, origin, facilities, availabilityOf, declined) : [];
         return { requirements, target, check, alternatives, origin };
@@ -96,8 +98,8 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
     if (!ref || !derived) {
         return (
             <div className="border border-[#B9C5D6] bg-white p-4 text-[12px] text-slate-600">
-                This referral is not on this device.
-                {onClose && <button type="button" onClick={onClose} className="ml-2 underline">Close</button>}
+                {tx('refd.notOnDevice')}
+                {onClose && <button type="button" onClick={onClose} className="ml-2 underline">{tx('common.close')}</button>}
             </div>
         );
     }
@@ -105,9 +107,9 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
     if (!wf.canViewReferral({ role: session.role, facilityId: session.facilityId }, ref)) {
         return (
             <div className="border border-[#B9C5D6] bg-white p-4 text-[12px] text-slate-700">
-                <strong className="block text-[#1F3A6E] mb-1">Not permitted</strong>
-                This referral does not involve {session.facilityName}, so it is not shown to {ROLE_LABELS[session.role]} users there.
-                {onClose && <button type="button" onClick={onClose} className="ml-2 underline">Close</button>}
+                <strong className="block text-[#1F3A6E] mb-1">{tx('common.notPermitted')}</strong>
+                {tx('refd.notInvolved', { facility: session.facilityName, role: tx.label('role', session.role, ROLE_LABELS[session.role]) })}
+                {onClose && <button type="button" onClick={onClose} className="ml-2 underline">{tx('common.close')}</button>}
             </div>
         );
     }
@@ -158,7 +160,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
     const onwardOptions = alternatives.filter(a => a.facility.id !== ref.toFacilityId && ['CHC', 'SDH', 'DH'].includes(a.facility.type));
 
     return (
-        <article className="border border-[#B9C5D6] bg-white" aria-label={`Referral ${ref.id}`}>
+        <article className="border border-[#B9C5D6] bg-white" aria-label={tx('refd.ariaReferral', { id: ref.id })}>
             {/* Header */}
             <header className="bg-[#1F3A6E] text-white px-3 py-2 flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -168,11 +170,11 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                         <span className="font-mono text-[10px] text-white/80">{ref.id}</span>
                     </div>
                     <h2 className="text-[15px] font-bold mt-1 leading-tight">
-                        {ref.patientName} <span className="font-normal text-white/80 text-[12px]">· {ref.patientAge} y / {ref.patientGender}</span>
+                        {ref.patientName} <span className="font-normal text-white/80 text-[12px]">· {tx('common.yearsShort', { age: ref.patientAge })} / {ref.patientGender}</span>
                     </h2>
                 </div>
                 {onClose && (
-                    <button type="button" onClick={onClose} className="text-white/90 hover:text-white text-lg leading-none px-1" aria-label="Close referral">
+                    <button type="button" onClick={onClose} className="text-white/90 hover:text-white text-lg leading-none px-1" aria-label={tx('refd.closeReferral')}>
                         ×
                     </button>
                 )}
@@ -181,59 +183,59 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
             <div className="p-3 space-y-3">
                 {/* Route */}
                 <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[12px]">
-                    <span className="text-slate-600">From</span>
+                    <span className="text-slate-600">{tx('refd.from')}</span>
                     <strong className="text-slate-800">{ref.fromFacilityName}</strong>
-                    <span className="text-slate-600">To</span>
+                    <span className="text-slate-600">{tx('refd.to')}</span>
                     <strong className="text-[#1F3A6E]">{ref.toFacilityName}</strong>
-                    <span className="text-slate-600">Raised</span>
-                    <span>{dateTime(ref.referredAt)} by {ref.referredBy}</span>
+                    <span className="text-slate-600">{tx('refd.raised')}</span>
+                    <span>{tx('refd.raisedBy', { when: dateTime(ref.referredAt), name: ref.referredBy })}</span>
                 </div>
                 {(ref.routeHistory?.length ?? 0) > 0 && (
                     <p className="text-[11px] text-slate-700 bg-slate-50 border border-slate-200 px-2 py-1.5">
-                        Previously declined by {ref.routeHistory!.map(h => `${h.facilityName} (${REJECT_REASON_LABELS[h.code]}${h.detail ? ` — ${h.detail}` : ''})`).join('; ')}.
+                        {tx('refd.previouslyDeclined', { list: ref.routeHistory!.map(h => `${h.facilityName} (${reasonName(h.code)}${h.detail ? ` — ${h.detail}` : ''})`).join('; ') })}
                     </p>
                 )}
 
                 {/* Delivery — the sender's first question */}
                 {ref.status === 'CREATED' ? (
                     <div className="border border-amber-400 bg-amber-50 px-3 py-2 text-[12px] text-amber-950 space-y-1.5" role="status">
-                        <strong className="block">Not yet sent — saved on this device only.</strong>
+                        <strong className="block">{tx('refd.notSentTitle')}</strong>
                         <p>
                             {delivery?.status === 'REFUSED'
-                                ? `The mesh relay refused it: ${delivery.reason}.`
-                                : 'No connection to the referral network has confirmed it. It will send automatically when one does.'}
-                            {ref.priority === 'EMERGENCY' && ' For an Emergency, phone the receiving facility now — do not wait.'}
+                                ? tx('refd.relayRefused', { reason: delivery.reason ?? '' })
+                                : tx('refd.noConnection')}
+                            {ref.priority === 'EMERGENCY' && tx('refd.phoneNow')}
                         </p>
                         <div className="flex flex-wrap gap-2">
-                            <button type="button" className={secondary} onClick={() => void pushPending()}>Retry now</button>
+                            <button type="button" className={secondary} onClick={() => void pushPending()}>{tx('refd.retryNow')}</button>
                             {toFacility?.contact && (
                                 <a href={`tel:${toFacility.contact.replace(/[^\d+]/g, '')}`} className={primary}>
-                                    Call {ref.toFacilityName.split('—')[0].trim()} · {toFacility.contact}
+                                    {tx('refd.call', { facility: ref.toFacilityName.split('—')[0].trim(), phone: toFacility.contact })}
                                 </a>
                             )}
                         </div>
                     </div>
                 ) : ref.deliveredAt ? (
                     <p className="text-[12px] bg-indigo-50 border border-indigo-200 text-indigo-900 px-2 py-1.5 font-semibold">
-                        Seen by {ref.toFacilityName} at {clockTime(ref.deliveredAt)} ({timeAgo(ref.deliveredAt, now)})
-                        {ref.acknowledgedAt && ` · acknowledged ${clockTime(ref.acknowledgedAt)}`}
+                        {tx('refd.seenBy', { facility: ref.toFacilityName, time: clockTime(ref.deliveredAt), ago: tx.ago(ref.deliveredAt, now) })}
+                        {ref.acknowledgedAt && tx('refd.acknowledgedAt', { time: clockTime(ref.acknowledgedAt) })}
                     </p>
                 ) : ref.status === 'SENT' ? (
                     <p className="text-[12px] bg-blue-50 border border-blue-200 text-blue-900 px-2 py-1.5">
-                        Sent {clockTime(wf.lastEvent(ref, 'SEND')?.at)} — waiting for {ref.toFacilityName} to open it.
+                        {tx('refd.sentWaiting', { time: clockTime(wf.lastEvent(ref, 'SEND')?.at), facility: ref.toFacilityName })}
                     </p>
                 ) : null}
 
                 {ref.escalation && ['SENT', 'DELIVERED'].includes(ref.status) && (
                     <p className="text-[12px] bg-red-50 border border-red-300 text-red-900 px-2 py-1.5 font-semibold" role="alert">
-                        Unacknowledged Emergency — escalated to the District Health Officer at {clockTime(ref.escalation.firstAt)}
-                        {ref.escalation.level > 1 ? ` (alert ${ref.escalation.level})` : ''}.
+                        {tx('refd.escalated', { time: clockTime(ref.escalation.firstAt) })}
+                        {ref.escalation.level > 1 ? tx('refd.alertN', { n: ref.escalation.level }) : ''}
                     </p>
                 )}
 
                 {ref.rejection && ref.status === 'REJECTED' && (
                     <p className="text-[12px] bg-red-50 border border-red-300 text-red-900 px-2 py-1.5">
-                        <strong>Rejected by {ref.rejection.facilityName}</strong> at {clockTime(ref.rejection.at)} — {REJECT_REASON_LABELS[ref.rejection.code]}
+                        <strong>{tx('refd.rejectedBy', { facility: ref.rejection.facilityName })}</strong>{tx('refd.rejectedAt', { time: clockTime(ref.rejection.at), reason: reasonName(ref.rejection.code) })}
                         {ref.rejection.detail ? `: ${ref.rejection.detail}` : ''} ({ref.rejection.byName})
                     </p>
                 )}
@@ -242,42 +244,44 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                     <div className={`text-[12px] px-2 py-1.5 border ${held ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-slate-50 border-slate-300 text-slate-700'}`}>
                         {ref.reservation.state === 'HELD' && held && (
                             <>
-                                <strong>Bed reserved — awaiting arrival:</strong> {ref.reservation.label} at {ref.toFacilityName}
-                                {ref.status === 'ACCEPTED' && `, held until ${clockTime(ref.reservation.expiresAt)} (${duration(Date.parse(ref.reservation.expiresAt) - now)} left)`}
-                                {ref.status === 'PATIENT_ARRIVED' && ' — patient has arrived'}
+                                <strong>{tx('refd.bedReserved')}</strong> {tx('refd.bedAt', { bed: ref.reservation.label, facility: ref.toFacilityName })}
+                                {ref.status === 'ACCEPTED' && tx('refd.heldUntil', { time: clockTime(ref.reservation.expiresAt), left: tx.duration(Date.parse(ref.reservation.expiresAt) - now) })}
+                                {ref.status === 'PATIENT_ARRIVED' && tx('refd.hasArrived')}
                             </>
                         )}
-                        {ref.reservation.state === 'HELD' && !held && <strong>Reservation lapsed — releasing on the next check.</strong>}
-                        {ref.reservation.state === 'OCCUPIED' && <strong>Bed occupied — {ref.reservation.label}</strong>}
+                        {ref.reservation.state === 'HELD' && !held && <strong>{tx('refd.lapsed')}</strong>}
+                        {ref.reservation.state === 'OCCUPIED' && <strong>{tx('refd.occupied', { bed: ref.reservation.label })}</strong>}
                         {ref.reservation.state === 'RELEASED' && (
                             <strong>
-                                Bed released {clockTime(ref.reservation.releasedAt)} —{' '}
-                                {ref.reservation.releaseReason === 'EXPIRED'
-                                    ? `patient had not arrived within ${REFERRAL_TIMING.RESERVATION_HOLD_HOURS} h`
-                                    : ref.reservation.releaseReason === 'DISCHARGED'
-                                    ? 'patient discharged'
-                                    : 'reservation ended'}
+                                {tx('refd.released', {
+                                    time: clockTime(ref.reservation.releasedAt),
+                                    why: ref.reservation.releaseReason === 'EXPIRED'
+                                        ? tx('refd.releasedExpired', { hours: REFERRAL_TIMING.RESERVATION_HOLD_HOURS })
+                                        : ref.reservation.releaseReason === 'DISCHARGED'
+                                        ? tx('refd.releasedDischarged')
+                                        : tx('refd.releasedEnded'),
+                                })}
                             </strong>
                         )}
-                        <span className="block mt-0.5">Handover: {ref.reservation.handoverInstructions}</span>
+                        <span className="block mt-0.5">{tx('refd.handover', { text: ref.reservation.handoverInstructions })}</span>
                     </div>
                 )}
                 {ref.capacityOverride && (
                     <p className="text-[11px] bg-amber-50 border border-amber-300 text-amber-900 px-2 py-1">
-                        Accepted on override by {ref.capacityOverride.byName}: {ref.capacityOverride.reason}
+                        {tx('refd.overrideBy', { name: ref.capacityOverride.byName, reason: ref.capacityOverride.reason })}
                     </p>
                 )}
                 {ref.inTransitAt && ['ACCEPTED'].includes(ref.status) && (
                     <p className="text-[12px] bg-amber-50 border border-amber-300 text-amber-900 px-2 py-1.5">
-                        In transit {duration(now - Date.parse(String(ref.inTransitAt)))}
+                        {tx('refd.inTransit', { time: tx.duration(now - Date.parse(String(ref.inTransitAt))) })}
                         {ref.ambulanceVehicleNo ? ` · ${ref.ambulanceVehicleNo}` : ''}
-                        {typeof ref.etaMinutes === 'number' ? ` · ETA ${ref.etaMinutes} min` : ''}
+                        {typeof ref.etaMinutes === 'number' ? tx('refd.etaMin', { n: ref.etaMinutes }) : ''}
                     </p>
                 )}
 
                 {/* Clinical */}
                 <section className="text-[12px] space-y-1">
-                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Reason for referral</h3>
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-600">{tx('refd.reasonHeading')}</h3>
                     <TranslatableText text={ref.reason} className="text-slate-800" />
                     {ref.clinicalSummary && <TranslatableText text={ref.clinicalSummary} className="text-slate-600" />}
                     {ref.vitalsAtReferral && (
@@ -289,19 +293,19 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                             {ref.vitalsAtReferral.isPregnant ? ` · pregnant${ref.vitalsAtReferral.gestationalWeeks ? ` ${ref.vitalsAtReferral.gestationalWeeks} wk` : ''}` : ''}
                         </p>
                     )}
-                    <p className="text-[11px] text-slate-600">Transport: {ref.transportMode.replace(/_/g, ' ')}</p>
+                    <p className="text-[11px] text-slate-600">{tx('refd.transport', { mode: tx.label('transport', ref.transportMode, ref.transportMode.replace(/_/g, ' ')) })}</p>
                 </section>
 
                 {(ref.parentReferralId || ref.onwardReferralId) && (
                     <p className="text-[11px] text-slate-700">
                         {ref.parentReferralId && (
                             <button type="button" className="underline text-[#1F3A6E] mr-3" onClick={() => onOpenReferral?.(ref.parentReferralId!)}>
-                                ← Came from referral {ref.parentReferralId}
+                                {tx('refd.cameFrom', { id: ref.parentReferralId })}
                             </button>
                         )}
                         {ref.onwardReferralId && (
                             <button type="button" className="underline text-[#1F3A6E]" onClick={() => onOpenReferral?.(ref.onwardReferralId!)}>
-                                Escalated onward: {ref.onwardReferralId} →
+                                {tx('refd.escalatedOnward', { id: ref.onwardReferralId })}
                             </button>
                         )}
                     </p>
@@ -314,62 +318,62 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
 
                 {/* Actions */}
                 {actions.length > 0 && (
-                    <section className="border border-[#1F3A6E] bg-[#F8FAFC] p-2.5 space-y-2" aria-label="Actions">
+                    <section className="border border-[#1F3A6E] bg-[#F8FAFC] p-2.5 space-y-2" aria-label={tx('refd.actions')}>
                         <div className="flex flex-wrap gap-2">
                             {may('ACKNOWLEDGE') && (
-                                <button type="button" disabled={busy} className={secondary} onClick={() => void run(() => act(ref.id, { action: 'ACKNOWLEDGE' }, session), 'Acknowledged — the sender will be notified')}>
-                                    Acknowledge
+                                <button type="button" disabled={busy} className={secondary} onClick={() => void run(() => act(ref.id, { action: 'ACKNOWLEDGE' }, session), tx('refd.toastAcknowledged'))}>
+                                    {tx('refd.acknowledge')}
                                 </button>
                             )}
                             {may('ACCEPT') && (
                                 <button type="button" disabled={busy} className={primary} onClick={() => { setPanel('ACCEPT'); setHandover(defaultHandover()); }}>
-                                    Accept…
+                                    {tx('refd.accept')}
                                 </button>
                             )}
                             {may('REJECT') && (
                                 <button type="button" disabled={busy} className={danger} onClick={() => setPanel('REJECT')}>
-                                    Reject…
+                                    {tx('refd.reject')}
                                 </button>
                             )}
                             {may('REROUTE') && (
                                 <button type="button" disabled={busy} className={primary} onClick={() => setPanel('REROUTE')}>
-                                    Re-route to another facility…
+                                    {tx('refd.reroute')}
                                 </button>
                             )}
                             {may('DISPATCH') && (
                                 <button type="button" disabled={busy} className={primary} onClick={() => setPanel('DISPATCH')}>
-                                    Dispatch patient…
+                                    {tx('refd.dispatch')}
                                 </button>
                             )}
                             {may('RESERVE_BED') && (
                                 <button
                                     type="button"
                                     disabled={busy || !canReserve}
-                                    title={canReserve ? undefined : 'No suitable bed is free right now'}
+                                    title={canReserve ? undefined : tx('refd.noBedFreeNow')}
                                     className={secondary}
-                                    onClick={() => void run(() => act(ref.id, { action: 'RESERVE_BED', reservation: reservation ?? undefined }, session), 'Bed reserved — the sender will be notified')}
+                                    onClick={() => void run(() => act(ref.id, { action: 'RESERVE_BED', reservation: reservation ?? undefined }, session), tx('refd.toastBedReserved'))}
                                 >
-                                    {canReserve ? `Reserve ${WARD_LABELS[check.bedWard!]} bed` : 'No bed free to reserve'}
+                                    {canReserve ? tx('refd.reserveWardBed', { ward: wardName(check.bedWard!) }) : tx('refd.noBedToReserve')}
                                 </button>
                             )}
                             {may('MARK_ARRIVED') && (
-                                <button type="button" disabled={busy} className={primary} onClick={() => void run(() => act(ref.id, { action: 'MARK_ARRIVED' }, session), 'Arrival recorded')}>
-                                    Patient arrived
+                                <button type="button" disabled={busy} className={primary} onClick={() => void run(() => act(ref.id, { action: 'MARK_ARRIVED' }, session), tx('refd.toastArrival'))}>
+                                    {tx('refd.patientArrived')}
                                 </button>
                             )}
                             {may('ADMIT') && (
-                                <button type="button" disabled={busy} className={primary} onClick={() => void run(() => act(ref.id, { action: 'ADMIT', admitWard }, session), `Admitted — ${WARD_LABELS[admitWard]} ward bed count updated`)}>
-                                    Admit to {WARD_LABELS[admitWard]} ward
+                                <button type="button" disabled={busy} className={primary} onClick={() => void run(() => act(ref.id, { action: 'ADMIT', admitWard }, session), tx('refd.toastAdmitted', { ward: wardName(admitWard) }))}>
+                                    {tx('refd.admitTo', { ward: wardName(admitWard) })}
                                 </button>
                             )}
                             {may('DISCHARGE') && (
                                 <button type="button" disabled={busy} className={secondary} onClick={() => setPanel('DISCHARGE')}>
-                                    Discharge…
+                                    {tx('refd.discharge')}
                                 </button>
                             )}
                             {may('TREATMENT_NOTE') && (
                                 <button type="button" disabled={busy} className={secondary} onClick={() => setPanel('TREATMENT_NOTE')}>
-                                    Add treatment note…
+                                    {tx('refd.addTreatmentNote')}
                                 </button>
                             )}
                             {may('ESCALATE_ONWARD') && (
@@ -384,7 +388,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                                         setOnwardTarget(onwardOptions[0]?.facility.id ?? '');
                                     }}
                                 >
-                                    Escalate to CHC / DH…
+                                    {tx('refd.escalateChcDh')}
                                 </button>
                             )}
                         </div>
@@ -393,27 +397,27 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                             <div className="border-t border-slate-200 pt-2 space-y-2 text-[12px]">
                                 {canReserve ? (
                                     <p className="text-emerald-900 bg-emerald-50 border border-emerald-300 px-2 py-1">
-                                        Accepting reserves one {WARD_LABELS[check.bedWard!]} ward bed ({target.wards[check.bedWard!]?.available} free now) for {REFERRAL_TIMING.RESERVATION_HOLD_HOURS} hours.
+                                        {tx('refd.acceptReserves', { ward: wardName(check.bedWard!), free: target.wards[check.bedWard!]?.available ?? 0, hours: REFERRAL_TIMING.RESERVATION_HOLD_HOURS })}
                                     </p>
                                 ) : check.bedRequired ? (
                                     <p className="text-red-900 bg-red-50 border border-red-300 px-2 py-1">
-                                        No suitable bed is free — accepting will not hold a bed for this patient.
+                                        {tx('refd.acceptNoBed')}
                                     </p>
                                 ) : (
-                                    <p className="text-slate-700">Outpatient referral — no bed will be held.</p>
+                                    <p className="text-slate-700">{tx('refd.acceptOutpatient')}</p>
                                 )}
                                 {canReserve && (
                                     <label className="block">
-                                        <span className="block text-[11px] font-bold text-slate-600 mb-0.5">Handover instructions for the sender</span>
+                                        <span className="block text-[11px] font-bold text-slate-600 mb-0.5">{tx('refd.handoverLabel')}</span>
                                         <textarea rows={2} value={handover} onChange={e => setHandover(e.target.value)} className={input} />
                                     </label>
                                 )}
                                 {needsOverride && (
                                     <label className="block">
                                         <span className="block text-[11px] font-bold text-red-800 mb-0.5">
-                                            Reason for accepting despite the shortfall (recorded on the referral and in the audit log)
+                                            {tx('refd.overrideLabel')}
                                         </span>
-                                        <textarea rows={2} value={overrideReason} onChange={e => setOverrideReason(e.target.value)} className={input} placeholder="e.g. Portable X-ray arranged from SDH; surgeon on call" />
+                                        <textarea rows={2} value={overrideReason} onChange={e => setOverrideReason(e.target.value)} className={input} placeholder={tx('refd.overridePlaceholder')} />
                                     </label>
                                 )}
                                 <div className="flex gap-2">
@@ -428,13 +432,13 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                                                     reservation: canReserve || !check.bedRequired ? (reservation ?? undefined) : undefined,
                                                     override: needsOverride ? { reason: overrideReason } : undefined,
                                                 }, session),
-                                                canReserve ? 'Accepted — bed reserved; the sender will be notified' : 'Accepted — the sender will be notified'
+                                                canReserve ? tx('refd.toastAcceptedBed') : tx('refd.toastAccepted')
                                             )
                                         }
                                     >
-                                        Confirm acceptance
+                                        {tx('refd.confirmAccept')}
                                     </button>
-                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>Cancel</button>
+                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>{tx('common.cancel')}</button>
                                 </div>
                             </div>
                         )}
@@ -442,12 +446,12 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                         {panel === 'REJECT' && (
                             <div className="border-t border-slate-200 pt-2 space-y-2 text-[12px]">
                                 <fieldset>
-                                    <legend className="text-[11px] font-bold text-slate-600 mb-1">Reason (required)</legend>
+                                    <legend className="text-[11px] font-bold text-slate-600 mb-1">{tx('refd.reasonRequired')}</legend>
                                     <div className="grid sm:grid-cols-2 gap-1">
                                         {(Object.keys(REJECT_REASON_LABELS) as RejectReasonCode[]).map(code => (
                                             <label key={code} className="flex items-center gap-1.5">
                                                 <input type="radio" name={`reject-${ref.id}`} checked={rejectCode === code} onChange={() => setRejectCode(code)} />
-                                                {REJECT_REASON_LABELS[code]}
+                                                {reasonName(code)}
                                             </label>
                                         ))}
                                     </div>
@@ -457,10 +461,10 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                                     value={rejectDetail}
                                     onChange={e => setRejectDetail(e.target.value)}
                                     className={input}
-                                    placeholder={rejectCode === 'OTHER' ? 'Describe the reason (required)' : 'Details (optional)'}
+                                    placeholder={rejectCode === 'OTHER' ? tx('refd.describeReason') : tx('refd.detailsOptional')}
                                 />
                                 <div>
-                                    <p className="text-[11px] font-bold text-slate-600 mb-1">Nearest facilities with capacity for this patient — the sender will see these too</p>
+                                    <p className="text-[11px] font-bold text-slate-600 mb-1">{tx('refd.nearestCapacity')}</p>
                                     <FacilityAvailabilityList options={alternatives.slice(0, 4)} availabilityOf={availabilityOf} />
                                 </div>
                                 <div className="flex gap-2">
@@ -468,29 +472,29 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                                         type="button"
                                         disabled={busy || (rejectCode === 'OTHER' && !rejectDetail.trim())}
                                         className={danger}
-                                        onClick={() => void run(() => act(ref.id, { action: 'REJECT', reject: { code: rejectCode, detail: rejectDetail } }, session), 'Rejected — the sender will be notified')}
+                                        onClick={() => void run(() => act(ref.id, { action: 'REJECT', reject: { code: rejectCode, detail: rejectDetail } }, session), tx('refd.toastRejected'))}
                                     >
-                                        Confirm rejection
+                                        {tx('refd.confirmReject')}
                                     </button>
-                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>Cancel</button>
+                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>{tx('common.cancel')}</button>
                                 </div>
                             </div>
                         )}
 
                         {panel === 'REROUTE' && (
                             <div className="border-t border-slate-200 pt-2 space-y-2 text-[12px]">
-                                <p className="text-[11px] text-slate-700">Live availability, nearest first. Facilities that meet every need are listed first.</p>
+                                <p className="text-[11px] text-slate-700">{tx('refd.liveAvailability')}</p>
                                 <FacilityAvailabilityList
                                     options={alternatives}
                                     availabilityOf={availabilityOf}
-                                    actionLabel="Re-route here"
+                                    actionLabel={tx('refd.rerouteHere')}
                                     onAction={facilityId => {
                                         const f = facilities.find(x => x.id === facilityId);
                                         if (!f) return;
-                                        void run(() => act(ref.id, { action: 'REROUTE', reroute: { id: f.id, name: f.name, type: f.type } }, session), `Re-routed to ${f.name}`);
+                                        void run(() => act(ref.id, { action: 'REROUTE', reroute: { id: f.id, name: f.name, type: f.type } }, session), tx('refd.toastRerouted', { facility: f.name }));
                                     }}
                                 />
-                                <button type="button" className={secondary} onClick={() => setPanel(null)}>Cancel</button>
+                                <button type="button" className={secondary} onClick={() => setPanel(null)}>{tx('common.cancel')}</button>
                             </div>
                         )}
 
@@ -498,12 +502,12 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                             <div className="border-t border-slate-200 pt-2 grid sm:grid-cols-[1fr_8rem_auto] gap-2 items-end text-[12px]">
                                 <label className="block">
                                     <span className="block text-[11px] font-bold text-slate-600 mb-0.5">
-                                        Vehicle number {ref.transportMode.startsWith('AMBULANCE') ? '(required)' : '(optional)'}
+                                        {ref.transportMode.startsWith('AMBULANCE') ? tx('refd.vehicleRequired') : tx('refd.vehicleOptional')}
                                     </span>
                                     <input value={vehicle} onChange={e => setVehicle(e.target.value)} className={`${input} font-mono`} placeholder="e.g. MH-16-AMB-1081" />
                                 </label>
                                 <label className="block">
-                                    <span className="block text-[11px] font-bold text-slate-600 mb-0.5">ETA (min)</span>
+                                    <span className="block text-[11px] font-bold text-slate-600 mb-0.5">{tx('refd.etaLabel')}</span>
                                     <input type="number" min={0} value={eta} onChange={e => setEta(e.target.value)} className={input} />
                                 </label>
                                 <div className="flex gap-2">
@@ -514,13 +518,13 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                                         onClick={() =>
                                             void run(
                                                 () => act(ref.id, { action: 'DISPATCH', dispatch: { vehicleNo: vehicle, etaMinutes: eta.trim() ? Number(eta) : undefined } }, session),
-                                                'Dispatched — the receiving facility will be notified'
+                                                tx('refd.toastDispatched')
                                             )
                                         }
                                     >
-                                        Confirm
+                                        {tx('common.confirm')}
                                     </button>
-                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>Cancel</button>
+                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>{tx('common.cancel')}</button>
                                 </div>
                             </div>
                         )}
@@ -532,7 +536,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                                     value={noteText}
                                     onChange={e => setNoteText(e.target.value)}
                                     className={input}
-                                    placeholder={panel === 'DISCHARGE' ? 'Discharge summary and follow-up advice (optional)' : 'Treatment given, response, plan'}
+                                    placeholder={panel === 'DISCHARGE' ? tx('refd.dischargePlaceholder') : tx('refd.notePlaceholder')}
                                 />
                                 <div className="flex gap-2">
                                     <button
@@ -542,30 +546,30 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                                         onClick={async () => {
                                             const ok = await run(
                                                 () => act(ref.id, { action: panel, note: noteText }, session),
-                                                panel === 'DISCHARGE' ? 'Discharged — bed released' : 'Treatment note added'
+                                                panel === 'DISCHARGE' ? tx('refd.toastDischarged') : tx('refd.toastNoteAdded')
                                             );
                                             if (ok) setNoteText('');
                                         }}
                                     >
-                                        {panel === 'DISCHARGE' ? 'Confirm discharge' : 'Add note'}
+                                        {panel === 'DISCHARGE' ? tx('refd.confirmDischarge') : tx('refd.addNote')}
                                     </button>
-                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>Cancel</button>
+                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>{tx('common.cancel')}</button>
                                 </div>
                             </div>
                         )}
 
                         {panel === 'ESCALATE_ONWARD' && (
                             <div className="border-t border-slate-200 pt-2 space-y-2 text-[12px]">
-                                <p className="text-[11px] text-slate-700">Raises a new referral from {ref.toFacilityName}, linked to this one.</p>
+                                <p className="text-[11px] text-slate-700">{tx('refd.onwardExplain', { facility: ref.toFacilityName })}</p>
                                 <FacilityAvailabilityList
                                     options={onwardOptions}
                                     availabilityOf={availabilityOf}
                                     selectedId={onwardTarget}
                                     onSelect={setOnwardTarget}
-                                    emptyText="No CHC or District Hospital is available to escalate to."
+                                    emptyText={tx('refd.onwardEmpty')}
                                 />
                                 <div className="grid sm:grid-cols-[1fr_10rem] gap-2">
-                                    <textarea rows={2} value={onwardReason} onChange={e => setOnwardReason(e.target.value)} className={input} placeholder="Reason for escalation" />
+                                    <textarea rows={2} value={onwardReason} onChange={e => setOnwardReason(e.target.value)} className={input} placeholder={tx('refd.onwardReason')} />
                                     <select value={onwardPriority} onChange={e => setOnwardPriority(e.target.value as TriagePriority)} className={input}>
                                         <option value="EMERGENCY">Emergency</option>
                                         <option value="URGENT">Urgent</option>
@@ -589,14 +593,14 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                                                 return;
                                             }
                                             if (result.warning) toast.error(result.warning);
-                                            else toast.success(`Escalated to ${f.name}`);
+                                            else toast.success(tx('refd.toastEscalated', { facility: f.name }));
                                             setPanel(null);
                                             onOpenReferral?.(result.value.id);
                                         }}
                                     >
-                                        Raise onward referral
+                                        {tx('refd.raiseOnward')}
                                     </button>
-                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>Cancel</button>
+                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>{tx('common.cancel')}</button>
                                 </div>
                             </div>
                         )}
@@ -607,16 +611,16 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
 
                 {/* The sender sees where else to go once a referral is rejected */}
                 {ref.status === 'REJECTED' && !may('REROUTE') && session.facilityId === ref.fromFacilityId && (
-                    <p className="text-[11px] text-slate-600">Only staff who can raise referrals at {ref.fromFacilityName} can re-route this.</p>
+                    <p className="text-[11px] text-slate-600">{tx('refd.onlyRaisers', { facility: ref.fromFacilityName })}</p>
                 )}
                 {ref.status === 'REJECTED' && receiverSide && (
-                    <p className="text-[11px] text-slate-600">Waiting for {ref.fromFacilityName} to re-route this patient.</p>
+                    <p className="text-[11px] text-slate-600">{tx('refd.waitingReroute', { facility: ref.fromFacilityName })}</p>
                 )}
 
                 {/* Treatment notes */}
                 {(ref.treatmentNotes?.length ?? 0) > 0 && (
                     <section className="space-y-1">
-                        <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Treatment notes</h3>
+                        <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-600">{tx('refd.treatmentNotes')}</h3>
                         <ul className="space-y-1.5">
                             {ref.treatmentNotes!.map(n => (
                                 <li key={n.id} className="text-[12px] border-l-2 border-emerald-500 pl-2">
@@ -630,21 +634,21 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
 
                 {/* Timeline */}
                 <section className="space-y-1">
-                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Timeline</h3>
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-600">{tx('refd.timeline')}</h3>
                     <ol className="border-l-2 border-[#B9C5D6] ml-1 space-y-2">
                         {ref.timeline.map(e => (
                             <li key={e.id} className="relative pl-3">
                                 <span className={`absolute -left-[5px] top-1 w-2 h-2 rounded-full ${e.action === 'EMERGENCY_ESCALATION' || e.action === 'REJECT' ? 'bg-red-600' : e.actor.role === 'SYSTEM' ? 'bg-slate-400' : 'bg-[#1F3A6E]'}`} />
                                 <div className="text-[11px] text-slate-600">{dateTime(e.at)}</div>
                                 <div className="text-[12px] text-slate-900">
-                                    <strong>{wf.ACTION_LABELS[e.action]}</strong>
+                                    <strong>{tx.label('refAction', e.action, wf.ACTION_LABELS[e.action])}</strong>
                                     {e.fromStatus && e.fromStatus !== e.toStatus && (
-                                        <span className="text-slate-600"> · {wf.STATUS_LABELS[e.fromStatus]} → {wf.STATUS_LABELS[e.toStatus]}</span>
+                                        <span className="text-slate-600"> · {tx.label('refStatus', e.fromStatus, wf.STATUS_LABELS[e.fromStatus])} → {tx.label('refStatus', e.toStatus, wf.STATUS_LABELS[e.toStatus])}</span>
                                     )}
                                 </div>
                                 <div className="text-[11px] text-slate-700">
                                     {e.actor.name}
-                                    {e.actor.role !== 'SYSTEM' ? ` (${ROLE_LABELS[e.actor.role]}${e.actor.facilityName ? `, ${e.actor.facilityName}` : ''})` : ''}
+                                    {e.actor.role !== 'SYSTEM' ? ` (${tx.label('role', e.actor.role, ROLE_LABELS[e.actor.role])}${e.actor.facilityName ? `, ${e.actor.facilityName}` : ''})` : ''}
                                 </div>
                                 {e.note && <div className="text-[11px] text-slate-600 italic">{e.note}</div>}
                             </li>
@@ -654,8 +658,8 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
 
                 {/* Comments between the two facilities */}
                 <section className="space-y-1.5">
-                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Messages between facilities</h3>
-                    {ref.comments.length === 0 && <p className="text-[11px] text-slate-600">No messages yet.</p>}
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-600">{tx('refd.messages')}</h3>
+                    {ref.comments.length === 0 && <p className="text-[11px] text-slate-600">{tx('refd.noMessages')}</p>}
                     <ul className="space-y-1.5">
                         {ref.comments.map(c => {
                             const mine = c.actor.userId === session.userId;
@@ -680,8 +684,8 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                                 else setCommentText('');
                             }}
                         >
-                            <input value={commentText} onChange={e => setCommentText(e.target.value)} className={input} placeholder={`Message ${receiverSide ? ref.fromFacilityName : ref.toFacilityName}…`} />
-                            <button type="submit" className={primary} disabled={!commentText.trim()}>Send</button>
+                            <input value={commentText} onChange={e => setCommentText(e.target.value)} className={input} placeholder={tx('refd.messageTo', { facility: receiverSide ? ref.fromFacilityName : ref.toFacilityName })} />
+                            <button type="submit" className={primary} disabled={!commentText.trim()}>{tx('common.send')}</button>
                         </form>
                     )}
                 </section>

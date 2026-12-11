@@ -1,6 +1,6 @@
 /**
  * PWAInstall — Service Worker registration + "Install App" prompt
- * Government of Maharashtra • Public Health Department • NHM
+ * Deploying government • Public Health Department • NHM (config/district.json)
  *
  * This component is the ONLY place navigator.serviceWorker.register() is called.
  * It must stay mounted in app/layout.tsx or offline support silently stops working. */

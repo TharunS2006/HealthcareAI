@@ -19,7 +19,7 @@ import { useSession } from '@/lib/auth/session';
 import { isDistrictWide } from '@/lib/auth/permissions';
 import Link from 'next/link';
 import { recallTasksFrom, recordFollowUpVisit, type RecallTask } from '@/lib/followup/recall';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { facilityById, useFacilities } from '@/lib/facilities/directory';
 
 
 export default function FollowUpPage() {
@@ -82,6 +82,7 @@ export default function FollowUpPage() {
     // A task whose patient is not on this device is kept out rather than shown
     // to everyone.
     const session = useSession();
+    const facilities = useFacilities();
     const scopedTasks = tasks.filter(t => {
         if (isDistrictWide(session?.role ?? null)) return true;
         const patient = patients.find(p => p.id === t.patientId);
@@ -122,7 +123,7 @@ export default function FollowUpPage() {
     const handleOpenSMSModal = (task: RecallTask) => {
         setSmsModalPatient(task);
         // The patient's own facility, in Marathi where the directory has it.
-        const facility = FACILITY_NETWORK.find(f => f.id === task.registeredAtFacilityId);
+        const facility = facilityById(task.registeredAtFacilityId, facilities);
         const place = facility?.nameMarathi || facility?.name || 'आपल्या आरोग्य केंद्रात';
         const template = task.cohort === 'MATERNAL'
             ? `[आरोग्य संदेश] श्रीमती ${task.patientName}, आपली पुढील ANC तपासणी ${place} येथे नियोजित आहे. कृपया आशा ताईंशी संपर्क साधा. मोफत रुग्णवाहिका: 102.`

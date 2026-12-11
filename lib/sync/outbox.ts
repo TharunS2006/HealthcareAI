@@ -21,13 +21,18 @@
 
 import {
     addToSyncQueue,
+    getCurrentActor,
     getPatient,
+    facilityRecordKey,
+    onFacilityRecordSaved,
+    type FacilityRecordKind,
+    type FacilityWorkingRecord,
     getSyncQueue,
     getSyncQueueDepth,
-    removeFromSyncQueue,
+    settleSyncQueueItem,
 } from '@/lib/db';
 import type { Patient, ReferralRecord, SyncQueueItem } from '@/types/patient';
-import { hasCloudIdentity, uploadCareReferral, uploadPatientRecord } from './cloudRecords';
+import { hasCloudIdentity, uploadCareReferral, uploadFacilityRecord, uploadPatientRecord } from './cloudRecords';
 
 /** Backoff: 5s, 15s, 45s, … capped at 5 min so a long outage stays cheap but responsive. */
 const BASE_DELAY_MS = 5000;
@@ -132,6 +137,59 @@ export async function queueReferral(referral: ReferralRecord): Promise<void> {
     }
 }
 
+const FACILITY_ENTITY: Record<FacilityRecordKind, NonNullable<SyncQueueItem['entityType']>> = {
+    queue: 'QUEUE',
+    appointment: 'APPOINTMENT',
+    stock: 'MEDICINE',
+    diagnostic: 'DIAGNOSTIC',
+    ticket: 'MAINTENANCE',
+    resource: 'RESOURCES',
+};
+const FACILITY_KIND: Partial<Record<NonNullable<SyncQueueItem['entityType']>, FacilityRecordKind>> = {
+    QUEUE: 'queue',
+    APPOINTMENT: 'appointment',
+    MEDICINE: 'stock',
+    DIAGNOSTIC: 'diagnostic',
+    MAINTENANCE: 'ticket',
+    RESOURCES: 'resource',
+};
+
+/** Roles whose records the district service takes for any facility (lib/auth/permissions.ts). */
+const DISTRICT_WIDE_ROLES = new Set(['DHO', 'SUPER_ADMIN']);
+
+/**
+ * Whether the person at this device is someone the district service would take
+ * this facility's record from. A citizen booking from their own phone has no
+ * staff session, and a worker posted elsewhere would be refused; queueing either
+ * would only leave an upload waiting that can never be sent. The booking is not
+ * lost: it uploads when the facility's own staff next confirm or check it in.
+ */
+export function mayUploadFor(actor: { actorRole: string; actorFacilityId?: string | null }, facilityId: string): boolean {
+    if (!actor.actorRole || actor.actorRole === 'SYSTEM' || actor.actorRole === 'CITIZEN') return false;
+    if (DISTRICT_WIDE_ROLES.has(actor.actorRole)) return true;
+    return Boolean(actor.actorFacilityId) && actor.actorFacilityId === facilityId;
+}
+
+/**
+ * Queue a facility working record — a queue token, an appointment, a stock
+ * line, a diagnostic order, a maintenance ticket or the facility's bed and
+ * equipment report — for the district service. Keyed by kind and id (the
+ * facility's id for its bed report, of which there is one), so a token called
+ * and then completed is one pending upload carrying its latest state.
+ */
+export function queueFacilityRecord(kind: FacilityRecordKind, record: FacilityWorkingRecord): Promise<void> {
+    const key = facilityRecordKey(kind, record);
+    if (!key || !mayUploadFor(getCurrentActor(), record.facilityId)) return Promise.resolve();
+    return enqueue({
+        id: `${kind}:${key}`,
+        patientId: 'patientId' in record ? record.patientId : '',
+        entityType: FACILITY_ENTITY[kind],
+        data: record,
+        retryCount: 0,
+        createdAt: new Date().toISOString(),
+    });
+}
+
 /** Where a record has got to on its way to the district cloud. */
 export type UploadStatus =
     /** Still on this device, waiting for connectivity or its next retry. */
@@ -206,13 +264,21 @@ export async function flushOutbox(): Promise<number> {
 
         for (const item of due) {
             const changedAt = new Date(item.createdAt).toISOString();
-            const outcome =
-                item.entityType === 'REFERRAL'
+            const facilityKind = item.entityType ? FACILITY_KIND[item.entityType] : undefined;
+            const outcome = facilityKind
+                ? await uploadFacilityRecord(
+                    facilityKind,
+                    facilityRecordKey(facilityKind, item.data as FacilityWorkingRecord),
+                    item.data as FacilityWorkingRecord,
+                    changedAt,
+                )
+                : item.entityType === 'REFERRAL'
                     ? await uploadCareReferral(item.data as ReferralRecord, changedAt)
                     : await uploadPatientRecord(item.data as Patient, changedAt);
 
             if (outcome.ok) {
-                await removeFromSyncQueue(item.id);
+                // A newer change saved while this one was in flight stays queued.
+                if (!(await settleSyncQueueItem(item, null))) flushAgain = true;
                 sent += 1;
                 continue;
             }
@@ -224,7 +290,7 @@ export async function flushOutbox(): Promise<number> {
                 // throwing the record away would destroy both the evidence and the
                 // patient's hand-off. It is retried on the next app start, which is
                 // when a corrected build would reach the device.
-                await addToSyncQueue({
+                await settleSyncQueueItem(item, {
                     ...item,
                     retryCount: item.retryCount + 1,
                     blockedReason: outcome.detail,
@@ -239,7 +305,7 @@ export async function flushOutbox(): Promise<number> {
 
             // Retryable. Stop the whole pass on a connectivity failure rather than
             // hammering a dead endpoint once per queued record.
-            await addToSyncQueue({
+            await settleSyncQueueItem(item, {
                 ...item,
                 retryCount: item.retryCount + 1,
                 nextAttemptAt: new Date(now + backoffMs(item.retryCount)).toISOString(),
@@ -268,11 +334,24 @@ export async function flushOutbox(): Promise<number> {
  * not see this case and to phone ahead instead.
  */
 function reportRejection(item: SyncQueueItem, detail: string): void {
-    const what = item.entityType === 'REFERRAL' ? 'Referral' : 'Patient record';
+    const facilityKind = item.entityType ? FACILITY_KIND[item.entityType] : undefined;
+    const what = facilityKind
+        ? {
+            queue: 'Queue token',
+            appointment: 'Appointment',
+            stock: 'Stock entry',
+            diagnostic: 'Diagnostic order',
+            ticket: 'Maintenance ticket',
+            resource: 'Bed and equipment report',
+        }[facilityKind]
+        : item.entityType === 'REFERRAL' ? 'Referral' : 'Patient record';
+    // A refused facility working record endangers no hand-off, so it does not
+    // tell the worker to phone anyone — only that this device holds the one copy.
+    const advice = facilityKind ? '' : ' Inform the receiving facility directly.';
     void import('react-hot-toast')
         .then(({ default: toast }) => {
             toast.error(
-                `${what} could not be uploaded to the district cloud — it is saved on this device only. Inform the receiving facility directly.`,
+                `${what} could not be uploaded to the district cloud — it is saved on this device only.${advice}`,
                 { duration: 8000 }
             );
         })
@@ -317,6 +396,7 @@ export function startOutbox(): () => void {
     started = true;
 
     const onOnline = () => void flushOutbox();
+    const stopListening = onFacilityRecordSaved((kind, record) => void queueFacilityRecord(kind, record));
     const sweep = window.setInterval(() => void flushOutbox(), SWEEP_INTERVAL_MS);
     window.addEventListener('online', onOnline);
 
@@ -325,6 +405,7 @@ export function startOutbox(): () => void {
     return () => {
         window.removeEventListener('online', onOnline);
         window.clearInterval(sweep);
+        stopListening();
         started = false;
     };
 }

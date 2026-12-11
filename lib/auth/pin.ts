@@ -13,16 +13,39 @@
  *                   token: nothing it does reaches the network until the user
  *                   re-enters their PIN while connected.
  *
- * Hashes travel with the staff directory so offline sign-in works on every
- * device. A 4–6 digit PIN behind PBKDF2 slows guessing but does not stop a
- * determined attacker holding a device's copy — the online lockout and the
- * token are what the network relies on.
+ * Hashes travel with the staff directory (to the user's own facility's
+ * devices) so offline sign-in works. A new PIN is 6 to 8 digits and may not be
+ * a pattern (pinProblem); PINs set under the earlier 4–6 digit rule still sign
+ * in until they are next changed. A numeric PIN behind PBKDF2 slows guessing
+ * but does not stop a determined attacker who has copied a device's storage —
+ * a million six-digit PINs can be tried offline. The online lockout and the
+ * token are what the network relies on; a device needs its own screen lock.
  *
  * @module lib/auth/pin
  */
 
-export const PIN_PATTERN = /^\d{4,6}$/;
-const ITERATIONS = 120_000;
+/** What may be typed at sign-in: every PIN ever valid. */
+export const PIN_PATTERN = /^\d{4,8}$/;
+/** What may be set from now on. */
+export const NEW_PIN_PATTERN = /^\d{6,8}$/;
+/** OWASP's 2023 figure for PBKDF2-HMAC-SHA256. Older hashes carry their own count and still verify. */
+export const PIN_ITERATIONS = 600_000;
+const ITERATIONS = PIN_ITERATIONS;
+
+/**
+ * Why this may not be set as a new PIN, or null when it may: the handful of
+ * PINs an attacker tries first (one digit repeated, a run up or down the
+ * keypad, a short block repeated) are refused.
+ */
+export function pinProblem(pin: string): string | null {
+    if (!NEW_PIN_PATTERN.test(pin)) return 'A new PIN is 6 to 8 digits';
+    if (/^(\d)\1+$/.test(pin)) return 'A PIN cannot be one digit repeated';
+    const digits = [...pin].map(Number);
+    const run = (step: number) => digits.every((d, i) => i === 0 || d === (digits[i - 1] + step + 10) % 10);
+    if (run(1) || run(-1)) return 'A PIN cannot be a run of digits such as 123456';
+    if (/^(\d{1,4})\1+$/.test(pin)) return 'A PIN cannot be a short pattern repeated, such as 121212';
+    return null;
+}
 const PREFIX = 'pbkdf2-sha256';
 
 function toB64url(bytes: Uint8Array): string {
@@ -46,9 +69,9 @@ async function derive(pin: string, salt: Uint8Array, iterations: number): Promis
     return new Uint8Array(bits);
 }
 
-/** Hash a PIN for storage. Throws if the PIN is not 4–6 digits. */
+/** Hash a PIN for storage. Throws if it is not digits; the caller applies pinProblem to a new PIN. */
 export async function hashPin(pin: string, iterations = ITERATIONS): Promise<string> {
-    if (!PIN_PATTERN.test(pin)) throw new Error('A PIN is 4 to 6 digits');
+    if (!PIN_PATTERN.test(pin)) throw new Error('A PIN is 4 to 8 digits');
     const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
     return `${PREFIX}$${iterations}$${toB64url(salt)}$${toB64url(await derive(pin, salt, iterations))}`;
 }

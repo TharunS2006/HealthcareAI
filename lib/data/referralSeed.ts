@@ -11,7 +11,7 @@
  * quietly showing a state the app forbids.
  */
 
-import { FACILITY_NETWORK, SEED_PATIENTS } from '@/lib/data/facilities';
+import { FACILITY_NETWORK, seedPatients } from '@/lib/data/facilities';
 import { SEED_USERS } from '@/lib/auth/users';
 import {
     actorFromUser,
@@ -26,8 +26,6 @@ import type { ReferralRecord } from '@/types/patient';
 import type { NotificationRecord, RejectReasonCode } from '@/types/referral';
 import type { WardType } from '@/types/resources';
 
-const NOW = Date.now();
-const iso = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
 
 function facilityRef(id: string) {
     const f = FACILITY_NETWORK.find(x => x.id === id);
@@ -268,8 +266,9 @@ const SCENARIOS: Scenario[] = [
     },
 ];
 
-function build(s: Scenario): { referral: ReferralRecord; notifications: NotificationRecord[] } {
-    const patient = SEED_PATIENTS.find(p => p.id === s.patientId);
+function build(s: Scenario, now: number): { referral: ReferralRecord; notifications: NotificationRecord[] } {
+    const iso = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+    const patient = seedPatients().find(p => p.id === s.patientId);
     if (!patient) throw new Error(`Seed referral ${s.id} names unknown patient ${s.patientId}`);
 
     const created = createReferral(
@@ -325,14 +324,38 @@ function build(s: Scenario): { referral: ReferralRecord; notifications: Notifica
     return { referral, notifications };
 }
 
-const built = SCENARIOS.map(build);
+/** The seeded referrals' ids, known without building them (the relay's evaluation clean-up keeps these). */
+export const SEED_REFERRAL_IDS: readonly string[] = SCENARIOS.map(s => s.id);
 
-export const SEED_REFERRALS: ReferralRecord[] = built.map(b => b.referral);
+let seeded: { referrals: ReferralRecord[]; notifications: NotificationRecord[] } | null = null;
 
 /**
- * Notifications the seeded history would have produced. Anything older than
- * 20 minutes is marked read, so the bell opens on what is actually recent.
+ * Built on the first call, not at import: another district's facility list
+ * does not have the demo facilities, and an import that throws would stop
+ * every page and the relay from loading. Callers check demoSeedProblem()
+ * (lib/data/facilities.ts) first; a production build never calls these.
  */
-export const SEED_NOTIFICATIONS: NotificationRecord[] = built
-    .flatMap(b => b.notifications)
-    .map(n => ({ ...n, is_read: NOW - Date.parse(n.created_at) > 20 * 60_000 }));
+function seed() {
+    if (!seeded) {
+        const now = Date.now();
+        const built = SCENARIOS.map(s => build(s, now));
+        seeded = {
+            referrals: built.map(b => b.referral),
+            // Anything older than 20 minutes is marked read, so the bell opens on what is actually recent.
+            notifications: built
+                .flatMap(b => b.notifications)
+                .map(n => ({ ...n, is_read: now - Date.parse(n.created_at) > 20 * 60_000 })),
+        };
+    }
+    return seeded;
+}
+
+/** The demo referrals, one or more in every lifecycle state — the same array on every call. */
+export function seedReferrals(): ReferralRecord[] {
+    return seed().referrals;
+}
+
+/** Notifications the seeded history would have produced — the same array on every call. */
+export function seedNotifications(): NotificationRecord[] {
+    return seed().notifications;
+}

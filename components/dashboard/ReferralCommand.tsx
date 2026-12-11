@@ -16,8 +16,7 @@ import { useMemo } from 'react';
 import Link from 'next/link';
 import GovPanel from '@/components/gov/GovPanel';
 import { useReferralStore } from '@/stores/referralStore';
-import { useFacilityStore } from '@/stores/facilityStore';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { useFacilities } from '@/lib/facilities/directory';
 import { useAvailability, useNow } from '@/lib/capacity/useAvailability';
 import { equipmentDown, occupancyPct } from '@/lib/capacity/availability';
 import * as wf from '@/lib/referrals/workflow';
@@ -39,8 +38,7 @@ function occupancyColour(pct: number | null): string {
 
 export default function ReferralCommand({ scopeFacilityId }: { scopeFacilityId?: string }) {
     const allReferrals = useReferralStore(s => s.referrals);
-    const stored = useFacilityStore(s => s.facilities);
-    const facilities = stored.length ? stored : FACILITY_NETWORK;
+    const facilities = useFacilities();
     const availabilityOf = useAvailability();
     const now = useNow(30_000);
 
@@ -230,7 +228,7 @@ export default function ReferralCommand({ scopeFacilityId }: { scopeFacilityId?:
                 </div>
             </div>
 
-            <div className="grid lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-3">
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-3">
                 <GovPanel title="Bed occupancy by facility" flush>
                     <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Facility network table">
                         <table className="gov-table w-full text-[12px]">

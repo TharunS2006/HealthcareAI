@@ -4,10 +4,13 @@
  *
  *   NALAMMESH_DEPLOYMENT_MODE      "production", or anything else for an
  *                                  evaluation relay (the default)
- *   NALAMMESH_BOOTSTRAP_ADMIN_PIN  production: six digits, the first Super
+ *   NALAMMESH_BOOTSTRAP_ADMIN_PIN  production: 6-8 digits, the first Super
  *                                  Admin's PIN; used only while no Super
  *                                  Admin exists
  *   NALAMMESH_BOOTSTRAP_ADMIN_NAME production, optional
+ *   NALAMMESH_BOOTSTRAP_ADMIN_STAFF_ID  production, optional: the Staff ID the
+ *                                  first Super Admin signs in with, in place
+ *                                  of the published default ADMIN-01
  *
  * An evaluation relay signs in the seeded demo roster on the public PIN. A
  * production relay never does, and will not start without the bootstrap PIN
@@ -15,10 +18,12 @@
  * with nowhere durable to keep its state (durabilityProblem below).
  */
 
+import { pinProblem } from '../../lib/auth/pin';
+
 export interface RelayMode {
     production: boolean;
     demoAccounts: boolean;
-    bootstrapAdmin: { pin: string; name?: string } | null;
+    bootstrapAdmin: { pin: string; name?: string; staffId?: string } | null;
     /** What stops a production relay from serving; empty when it can. */
     problems: string[];
 }
@@ -27,11 +32,19 @@ export function relayModeFromEnv(env: Record<string, string | undefined>): Relay
     const production = env.NALAMMESH_DEPLOYMENT_MODE?.trim().toLowerCase() === 'production';
     if (!production) return { production, demoAccounts: true, bootstrapAdmin: null, problems: [] };
     const pin = env.NALAMMESH_BOOTSTRAP_ADMIN_PIN?.trim() ?? '';
-    const problems = /^\d{6}$/.test(pin) ? [] : ['NALAMMESH_BOOTSTRAP_ADMIN_PIN (exactly 6 digits) — a production relay has no demo accounts, so it needs the first Super Admin\'s PIN'];
+    const weak = pinProblem(pin);
+    const problems = weak === null ? [] : [`NALAMMESH_BOOTSTRAP_ADMIN_PIN (6 to 8 digits, not a pattern such as 123456 — ${weak}) — a production relay has no demo accounts, so it needs the first Super Admin's PIN`];
+    const staffId = env.NALAMMESH_BOOTSTRAP_ADMIN_STAFF_ID?.trim().toUpperCase() ?? '';
+    if (staffId && !/^[A-Z0-9][A-Z0-9-]{3,23}$/.test(staffId)) problems.push('NALAMMESH_BOOTSTRAP_ADMIN_STAFF_ID must be 4–24 letters, digits or hyphens');
+    // Tokens must be signed with a key the department set, never the developer secret file.
+    const hasKeyPair = Boolean(env.NALAMMESH_AUTH_PRIVATE_KEY?.trim() || env.NALAMMESH_AUTH_PRIVATE_KEY_FILE?.trim());
+    if (!hasKeyPair && (env.NALAMMESH_AUTH_SECRET?.trim().length ?? 0) < 32) {
+        problems.push('NALAMMESH_AUTH_PRIVATE_KEY_FILE (npm run auth:keygen), or NALAMMESH_AUTH_SECRET of 32+ characters — a production relay never signs with the developer secret file');
+    }
     return {
         production,
         demoAccounts: false,
-        bootstrapAdmin: problems.length === 0 ? { pin, name: env.NALAMMESH_BOOTSTRAP_ADMIN_NAME } : null,
+        bootstrapAdmin: problems.length === 0 ? { pin, name: env.NALAMMESH_BOOTSTRAP_ADMIN_NAME, ...(staffId ? { staffId } : {}) } : null,
         problems,
     };
 }

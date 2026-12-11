@@ -15,7 +15,7 @@ import type { NotificationRecord, ReferralEvent } from '@/types/referral';
 import type { FacilityResources, MaintenanceTicket, WardType } from '@/types/resources';
 import type { StaffUser } from '@/lib/auth/users';
 import { SEED_USERS } from '@/lib/auth/users';
-import { SEED_REFERRALS, SEED_NOTIFICATIONS } from '@/lib/data/referralSeed';
+import { seedReferrals, seedNotifications } from '@/lib/data/referralSeed';
 import { SEED_RESOURCES, SEED_MAINTENANCE } from '@/lib/data/resources';
 import { RETIRED_FACILITY_IDS, remapRetiredFacilityIds } from '@/lib/data/facilityIds';
 import { PLACE_NAME_STORES, restorePlaceNames } from '@/lib/data/placeNames';
@@ -39,7 +39,8 @@ import { v4 as uuidv4 } from 'uuid';
 import { logger } from '@/lib/logger';
 import { retry } from '@/lib/utils/retry';
 import {
-    SEED_PATIENTS,
+    seedPatients,
+    demoSeedProblem,
     SEED_QUEUE,
     SEED_MEDICINES,
     SEED_DIAGNOSTICS,
@@ -401,9 +402,13 @@ async function upgradeDatabase(
             cursor = await cursor.continue();
         }
         const patientStore = tx.objectStore('patients');
-        for (const seed of SEED_PATIENTS) {
-            const existing = await patientStore.get(seed.id);
-            await patientStore.put(existing ? { ...existing, registeredAtFacilityId: existing.registeredAtFacilityId ?? seed.registeredAtFacilityId } : seed);
+        // The demo patients only where this build carries the demo — never in
+        // production, where they would join real records.
+        if (demoRecordsFit()) {
+            for (const seed of seedPatients()) {
+                const existing = await patientStore.get(seed.id);
+                await patientStore.put(existing ? { ...existing, registeredAtFacilityId: existing.registeredAtFacilityId ?? seed.registeredAtFacilityId } : seed);
+            }
         }
         // Other pre-v5 patients: from their first referral, else
         // their latest visit. With neither, left unset rather than
@@ -420,9 +425,9 @@ async function upgradeDatabase(
             }
             pc = await pc.continue();
         }
-        if (!PRODUCTION) {
-            for (const r of SEED_REFERRALS) await refStore.put(r);
-            for (const n of SEED_NOTIFICATIONS) await tx.objectStore('notifications').put(n);
+        if (demoRecordsFit()) {
+            for (const r of seedReferrals()) await refStore.put(r);
+            for (const n of seedNotifications()) await tx.objectStore('notifications').put(n);
         }
     }
 
@@ -467,36 +472,69 @@ async function retireFacilityIds(tx: UpgradeTransaction, replaceFacilityList: bo
     }
 }
 
+/** This page has said once why it seeds no demonstration records. */
+let demoSkipLogged = false;
+
+/**
+ * Whether this build seeds the demonstration records. Never in production.
+ * In an evaluation build whose facility list lacks the demo facilities (another
+ * district's config), the device gets its facility list and the demo accounts,
+ * no demo patients or referrals, and one warning — not a database that throws
+ * on every open.
+ */
+function demoRecordsFit(): boolean {
+    if (PRODUCTION) return false;
+    const problem = demoSeedProblem();
+    if (problem && !demoSkipLogged) {
+        demoSkipLogged = true;
+        logger.warn('Evaluation build: demonstration records not seeded', {
+            reason: problem,
+            seeded: 'the facility list and the demo accounts; accounts posted at the missing facilities name a facility this list does not have',
+        });
+    }
+    return !problem;
+}
+
+/**
+ * Put each facility in this build's list that the device does not hold yet,
+ * on every open — so a rebuild that adds a facility reaches devices already
+ * installed. A stored entry is never overwritten: it may carry the Super
+ * Admin's edit. Needs no version change.
+ */
+async function addMissingFacilities(db: IDBPDatabase<NalamMeshDB>): Promise<void> {
+    const tx = db.transaction('facilities', 'readwrite');
+    const stored = new Set(await tx.store.getAllKeys());
+    const missing = FACILITY_NETWORK.filter(f => !stored.has(f.id));
+    await Promise.all(missing.map(f => tx.store.put(f)));
+    await tx.done;
+    if (missing.length > 0 && stored.size > 0) logger.info('Facilities added from this build', { ids: missing.map(f => f.id) });
+}
+
 /** Seed what is missing: everything on a fresh device, reference data on an upgraded one. */
 async function seedDatabase(db: IDBPDatabase<NalamMeshDB>): Promise<void> {
+    await addMissingFacilities(db);
+
     // A production build starts with the facility list and nothing else: no
     // fictional patients, referrals or stock, and no demo accounts on the
     // public PIN (lib/config/mode.ts). Staff come from the relay's directory.
-    if (PRODUCTION) {
-        if ((await db.count('facilities')) === 0) {
-            const tx = db.transaction('facilities', 'readwrite');
-            await Promise.all(FACILITY_NETWORK.map(f => tx.store.put(f)));
-            await tx.done;
-        }
-        return;
-    }
+    if (PRODUCTION) return;
 
     // Auto-seed if empty
+    const demo = demoRecordsFit();
     const patientCount = await db.count('patients');
-    if (patientCount === 0) {
+    if (demo && patientCount === 0) {
         const tx = db.transaction(
-            ['patients', 'referrals', 'queue', 'facilities', 'medicineStock', 'diagnostics', 'notifications'],
+            ['patients', 'referrals', 'queue', 'medicineStock', 'diagnostics', 'notifications'],
             'readwrite'
         );
 
         await Promise.all([
-            ...SEED_PATIENTS.map(p => tx.objectStore('patients').put(p)),
-            ...SEED_REFERRALS.map(r => tx.objectStore('referrals').put(r)),
+            ...seedPatients().map(p => tx.objectStore('patients').put(p)),
+            ...seedReferrals().map(r => tx.objectStore('referrals').put(r)),
             ...SEED_QUEUE.map(q => tx.objectStore('queue').put(q)),
-            ...FACILITY_NETWORK.map(f => tx.objectStore('facilities').put(f)),
             ...SEED_MEDICINES.map(m => tx.objectStore('medicineStock').put(m)),
             ...SEED_DIAGNOSTICS.map(d => tx.objectStore('diagnostics').put(d)),
-            ...SEED_NOTIFICATIONS.map(n => tx.objectStore('notifications').put(n)),
+            ...seedNotifications().map(n => tx.objectStore('notifications').put(n)),
         ]);
         await tx.done;
         logger.info('Database seeded with authentic Maharashtra healthcare dataset');
@@ -528,7 +566,7 @@ async function seedDatabase(db: IDBPDatabase<NalamMeshDB>): Promise<void> {
         }
         await tx.done;
     }
-    if ((await db.count('facilityResources')) === 0) {
+    if (demo && (await db.count('facilityResources')) === 0) {
         const tx = db.transaction(['facilityResources', 'maintenanceLog'], 'readwrite');
         await Promise.all([
             ...SEED_RESOURCES.map(r => tx.objectStore('facilityResources').put(r)),
@@ -716,7 +754,9 @@ function auditReferralEvent(ref: ReferralRecord, event: ReferralEvent): Promise<
                 from: ref.fromFacilityId,
                 to: ref.toFacilityId,
                 priority: ref.priority,
-                ...(event.note ? { note: event.note.slice(0, 140) } : {}),
+                // The length only, as for comments: a note is free text — rejection
+                // detail, onward-referral reasons — and can name or describe the patient.
+                ...(event.note ? { noteLength: event.note.length } : {}),
             },
         },
         {
@@ -820,8 +860,8 @@ export async function getUsers(): Promise<StaffUser[]> {
  * the exception (see saveReferral), because each one carries its own actor.
  */
 export async function storeFromMesh(
-    store: 'users' | 'facilityResources' | 'maintenanceLog',
-    row: StaffUser | FacilityResources | MaintenanceTicket
+    store: 'users' | 'facilityResources' | 'maintenanceLog' | 'facilities',
+    row: StaffUser | FacilityResources | MaintenanceTicket | Facility
 ): Promise<void> {
     const db = await getDB();
     // The union is narrowed by the store name at every call site.
@@ -852,6 +892,7 @@ export async function saveResources(resources: FacilityResources, change: string
     const db = await getDB();
     const existing = await db.get('facilityResources', resources.facilityId);
     await db.put('facilityResources', resources);
+    facilityRecordSaved('resource', resources);
     await logAudit('RESOURCES', resources.facilityId, change, {
         ...(existing ? { before: summariseResources(existing) } : {}),
         after: summariseResources(resources),
@@ -894,6 +935,7 @@ export async function adjustOccupancy(
         updatedBy: actor.actorName ?? actor.actorId,
     };
     await db.put('facilityResources', next);
+    facilityRecordSaved('resource', next);
     await logAudit('RESOURCES', facilityId, delta > 0 ? 'ADMISSION → BED OCCUPIED' : 'DISCHARGE → BED FREED', {
         before: { ward, occupied: before },
         after: { ward, occupied: Math.max(0, before + delta), referral: referralId },
@@ -911,6 +953,7 @@ export async function saveMaintenanceTicket(ticket: MaintenanceTicket, change: s
     const db = await getDB();
     const existing = await db.get('maintenanceLog', ticket.id);
     await db.put('maintenanceLog', ticket);
+    facilityRecordSaved('ticket', ticket);
     await logAudit('MAINTENANCE', ticket.id, change, {
         ...(existing ? { before: { status: existing.status } } : {}),
         after: {
@@ -920,6 +963,89 @@ export async function saveMaintenanceTicket(ticket: MaintenanceTicket, change: s
             status: ticket.status,
         },
     });
+}
+
+// -------------------------------------------------------------
+// Facility working records: queue tokens, appointments, stock lines,
+// diagnostic orders, maintenance tickets and the facility's bed/equipment report
+// -------------------------------------------------------------
+// These used to exist on one device only, so a lost phone took the day's queue,
+// the stock register, the lab orders and the bed report with it. Each save
+// (here and in the resource/maintenance and diagnostics sections) reports the record to a
+// listener — the upload outbox (lib/sync/outbox.ts), which registers itself at
+// app start. A listener rather than an import, so this module keeps no
+// dependency on the network code and a save can never wait on, or fail with, it.
+
+export type FacilityRecordKind = 'queue' | 'appointment' | 'stock' | 'diagnostic' | 'ticket' | 'resource';
+export type FacilityWorkingRecord =
+    | QueueEntry
+    | Appointment
+    | MedicineStockItem
+    | DiagnosticOrder
+    | MaintenanceTicket
+    | FacilityResources;
+type FacilityRecordListener = (kind: FacilityRecordKind, record: FacilityWorkingRecord) => void;
+
+let facilityRecordListener: FacilityRecordListener | null = null;
+
+/** Register the one listener told of every saved facility record. Returns an unregister function. */
+export function onFacilityRecordSaved(listener: FacilityRecordListener): () => void {
+    facilityRecordListener = listener;
+    return () => {
+        if (facilityRecordListener === listener) facilityRecordListener = null;
+    };
+}
+
+function facilityRecordSaved(kind: FacilityRecordKind, record: FacilityWorkingRecord): void {
+    try {
+        facilityRecordListener?.(kind, record);
+    } catch (err) {
+        // The record is saved; only its upload was not queued.
+        console.warn('[db] facility record listener failed:', err);
+    }
+}
+
+const FACILITY_RECORD_STORE = {
+    queue: 'queue',
+    appointment: 'appointments',
+    stock: 'medicineStock',
+    diagnostic: 'diagnostics',
+    ticket: 'maintenanceLog',
+    resource: 'facilityResources',
+} as const;
+
+/**
+ * The id a facility record is known by on this device, in the outbox and at
+ * the district service. A facility's bed/equipment report has no id of its own:
+ * there is one per facility, stored under the facility's id.
+ */
+export function facilityRecordKey(kind: FacilityRecordKind, record: FacilityWorkingRecord): string {
+    if (!record || typeof record !== 'object') return '';
+    const key = kind === 'resource' ? record.facilityId : (record as { id?: unknown }).id;
+    return typeof key === 'string' ? key : '';
+}
+
+/** The ids of the facility records of one kind this device holds. */
+export async function facilityRecordIds(kind: FacilityRecordKind): Promise<string[]> {
+    const db = await getDB();
+    return (await db.getAllKeys(FACILITY_RECORD_STORE[kind])) as string[];
+}
+
+/**
+ * Save a record that came back from the district service, only if this device
+ * does not hold it. Not reported to the listener (it came from the service, so
+ * uploading it again would be a loop) and not audited as a local action.
+ * Resolves to whether it was saved.
+ */
+export async function restoreFacilityRecord(kind: FacilityRecordKind, record: FacilityWorkingRecord): Promise<boolean> {
+    const key = facilityRecordKey(kind, record);
+    if (!key) return false;
+    const db = await getDB();
+    const tx = db.transaction(FACILITY_RECORD_STORE[kind], 'readwrite');
+    const held = await tx.store.get(key);
+    if (!held) await tx.store.put(record as never);
+    await tx.done;
+    return !held;
 }
 
 // -------------------------------------------------------------
@@ -936,6 +1062,7 @@ export async function getAppointments(facilityId?: string): Promise<Appointment[
 export async function saveAppointment(appt: Appointment): Promise<void> {
     const db = await getDB();
     await db.put('appointments', appt);
+    facilityRecordSaved('appointment', appt);
     await logAudit('APPOINTMENT', appt.id, 'BOOK', {
         after: { facility: appt.facilityName, date: appt.requestedDate, slot: appt.slot, dept: appt.department },
     });
@@ -961,6 +1088,7 @@ export async function updateAppointmentStatus(
     appt.status = status;
     if (patch?.tokenId) appt.tokenId = patch.tokenId;
     await db.put('appointments', appt);
+    facilityRecordSaved('appointment', appt);
     await logAudit('APPOINTMENT', id, `STATUS → ${status}`, {
         before: { status: previousStatus },
         after: { status, ...(patch?.tokenId ? { token: patch.tokenId } : {}) },
@@ -983,6 +1111,7 @@ export async function getQueueEntries(facilityId?: string): Promise<QueueEntry[]
 export async function saveQueueEntry(entry: QueueEntry): Promise<void> {
     const db = await getDB();
     await db.put('queue', entry);
+    facilityRecordSaved('queue', entry);
 }
 
 /**
@@ -1010,6 +1139,7 @@ export async function updateQueueStatus(
     if (status === 'IN_CONSULTATION') q.calledAt = new Date().toISOString();
     if (status === 'COMPLETED') q.completedAt = new Date().toISOString();
     await db.put('queue', q);
+    facilityRecordSaved('queue', q);
     // Token number only, never the patient's name: the audit store is a separate,
     // DHO-readable surface, and entityId already resolves to the queue record that
     // holds the identity. Copying PII across widens exposure for no added traceability.
@@ -1039,6 +1169,7 @@ export async function saveMedicine(medicine: MedicineStockItem): Promise<void> {
     const db = await getDB();
     const existing = await db.get('medicineStock', medicine.id);
     await db.put('medicineStock', medicine);
+    facilityRecordSaved('stock', medicine);
     await logAudit('MEDICINE', medicine.id, existing ? 'STOCK_UPDATE' : 'STOCK_CREATE', {
         ...(existing ? { before: { stock: existing.currentStock, status: existing.status } } : {}),
         after: { name: medicine.name, stock: medicine.currentStock, status: medicine.status },
@@ -1056,6 +1187,7 @@ export async function getAllDiagnostics(): Promise<DiagnosticOrder[]> {
 export async function saveDiagnostic(diagnostic: DiagnosticOrder): Promise<void> {
     const db = await getDB();
     await db.put('diagnostics', diagnostic);
+    facilityRecordSaved('diagnostic', diagnostic);
 }
 
 // -------------------------------------------------------------
@@ -1068,14 +1200,19 @@ export async function getAllFacilities(): Promise<Facility[]> {
     return facs.length > 0 ? facs : FACILITY_NETWORK;
 }
 
-/** Super Admin edits to a facility's directory entry. */
+/**
+ * This device's copy of a facility entry the Super Admin changed here and the
+ * relay accepted (stores/facilityStore.ts) — audited here, because this
+ * device's user made the change. Entries changed elsewhere arrive through
+ * storeFromMesh and are not.
+ */
 export async function saveFacility(facility: Facility): Promise<void> {
     const db = await getDB();
     const existing = await db.get('facilities', facility.id);
     await db.put('facilities', facility);
     await logAudit('FACILITY', facility.id, existing ? 'UPDATE' : 'CREATE', {
-        ...(existing ? { before: { name: existing.name, contact: existing.contact, online: existing.isOnline } } : {}),
-        after: { name: facility.name, contact: facility.contact, online: facility.isOnline },
+        ...(existing ? { before: { name: existing.name, contact: existing.contact, online: existing.isOnline, retired: Boolean(existing.retired) } } : {}),
+        after: { name: facility.name, contact: facility.contact, online: facility.isOnline, retired: Boolean(facility.retired) },
     });
 }
 
@@ -1108,6 +1245,29 @@ export async function removeFromSyncQueue(id: string): Promise<void> {
     await db.delete('syncQueue', id);
 }
 
+/**
+ * Settle a queued upload the flush has just tried: remove it (`next` null) or
+ * write back its retry state — but only if the queue still holds the version
+ * that was sent. A save made while the upload was in flight replaces the item
+ * under the same id; settling it blindly would delete that newer change, or put
+ * the older copy back over it, and the newer change would never reach the
+ * district service. Resolves to whether the item was settled.
+ */
+export async function settleSyncQueueItem(sent: SyncQueueItem, next: SyncQueueItem | null): Promise<boolean> {
+    const db = await getDB();
+    const tx = db.transaction('syncQueue', 'readwrite');
+    const held = await tx.store.get(sent.id);
+    const same = Boolean(held)
+        && held!.createdAt === sent.createdAt
+        && JSON.stringify(held!.data) === JSON.stringify(sent.data);
+    if (same) {
+        if (next) await tx.store.put(next);
+        else await tx.store.delete(sent.id);
+    }
+    await tx.done;
+    return same;
+}
+
 /** How many records are still waiting on connectivity. Shown to the worker. */
 export async function getSyncQueueDepth(): Promise<number> {
     const db = await getDB();
@@ -1134,13 +1294,16 @@ export async function clearAllPatients(): Promise<void> {
  * Restore every store to its seeded state in a single transaction.
  *
  * Wired to the mesh `data:reset` broadcast so a demo can be returned to a known
- * starting point across all connected devices at once.
+ * starting point across all connected devices at once. Where this build's
+ * facility list lacks the demo facilities, the seeded state is the facility
+ * list and the demo accounts only (demoRecordsFit).
  */
 export async function resetToDefaultSeed(): Promise<void> {
     // Replaces everything on the device with the demonstration data — never in
     // a production build, where it would destroy real records.
     if (PRODUCTION) throw new Error('Resetting to demonstration data is not available in a production build');
     const db = await getDB();
+    const demo = demoRecordsFit();
     const stores = [
         'patients', 'referrals', 'queue', 'facilities', 'medicineStock', 'diagnostics',
         'notifications', 'users', 'facilityResources', 'maintenanceLog',
@@ -1148,16 +1311,18 @@ export async function resetToDefaultSeed(): Promise<void> {
     const tx = db.transaction([...stores], 'readwrite');
     await Promise.all(stores.map(name => tx.objectStore(name).clear()));
     await Promise.all([
-        ...SEED_PATIENTS.map(p => tx.objectStore('patients').put(p)),
-        ...SEED_REFERRALS.map(r => tx.objectStore('referrals').put(r)),
-        ...SEED_QUEUE.map(q => tx.objectStore('queue').put(q)),
         ...FACILITY_NETWORK.map(f => tx.objectStore('facilities').put(f)),
-        ...SEED_MEDICINES.map(m => tx.objectStore('medicineStock').put(m)),
-        ...SEED_DIAGNOSTICS.map(d => tx.objectStore('diagnostics').put(d)),
-        ...SEED_NOTIFICATIONS.map(n => tx.objectStore('notifications').put(n)),
         ...SEED_USERS.map(u => tx.objectStore('users').put(u)),
-        ...SEED_RESOURCES.map(r => tx.objectStore('facilityResources').put(r)),
-        ...SEED_MAINTENANCE.map(m => tx.objectStore('maintenanceLog').put(m)),
+        ...(demo ? [
+            ...seedPatients().map(p => tx.objectStore('patients').put(p)),
+            ...seedReferrals().map(r => tx.objectStore('referrals').put(r)),
+            ...SEED_QUEUE.map(q => tx.objectStore('queue').put(q)),
+            ...SEED_MEDICINES.map(m => tx.objectStore('medicineStock').put(m)),
+            ...SEED_DIAGNOSTICS.map(d => tx.objectStore('diagnostics').put(d)),
+            ...seedNotifications().map(n => tx.objectStore('notifications').put(n)),
+            ...SEED_RESOURCES.map(r => tx.objectStore('facilityResources').put(r)),
+            ...SEED_MAINTENANCE.map(m => tx.objectStore('maintenanceLog').put(m)),
+        ] : []),
     ]);
     await tx.done;
 }

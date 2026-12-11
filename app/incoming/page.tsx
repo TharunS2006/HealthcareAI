@@ -22,13 +22,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Sidebar from '@/components/shared/Sidebar';
 import MobileMenu from '@/components/shared/MobileMenu';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { firstFacilityId, useFacilities } from '@/lib/facilities/directory';
 import { fetchIncoming, type IncomingCase } from '@/lib/sync/cloudRecords';
 import { prepareFor, type ReadinessItem, type ReadinessReport } from '@/lib/care/equipment';
 import { colourForPatient, colourForPriority, COLOUR_RANK } from '@/lib/care/priority';
 import type { TriageStatus } from '@/types/patient';
 import { useSession } from '@/lib/auth/session';
 import { isDistrictWide } from '@/lib/auth/permissions';
+import { STATUS_LABELS } from '@/lib/referrals/workflow';
+import { arrivalEstimate, dispatchedAt } from '@/lib/referrals/eta';
+import { useStaffText } from '@/components/shared/useStaffText';
+import type { StaffTranslator } from '@/lib/i18n.staff';
 
 /** How often the board re-asks the district service. */
 const POLL_MS = 20_000;
@@ -38,15 +42,17 @@ type LoadState =
     | { kind: 'ok'; cases: IncomingCase[]; at: number }
     | { kind: 'error'; reason: 'offline' | 'unreachable' | 'timeout' | 'error' | 'forbidden' | 'no-session'; at: number };
 
-const REASON_TEXT: Record<'offline' | 'unreachable' | 'timeout' | 'error' | 'forbidden' | 'no-session', string> = {
-    offline: 'This device is offline, so the board cannot be refreshed.',
-    forbidden: 'The district record service refused this request for your role or facility.',
-    'no-session': 'You are signed in on this device only, so the district record service cannot confirm who is asking. Sign in again with your PIN while the relay is reachable.',
-    unreachable: 'The district record service is not responding.',
-    timeout: 'The district record service took too long to answer.',
-    error: 'The district record service returned an unexpected response.',
-};
+/** Why the board is not live — text in lib/i18n.staff.ts under inc.reason.*. */
+const REASON_KEY = {
+    offline: 'inc.reason.offline',
+    forbidden: 'inc.reason.forbidden',
+    'no-session': 'inc.reason.no-session',
+    unreachable: 'inc.reason.unreachable',
+    timeout: 'inc.reason.timeout',
+    error: 'inc.reason.error',
+} as const;
 
+/** Triage colour labels stay in English on every language: clinicians act on them. */
 const COLOUR_STYLE: Record<TriageStatus, { bar: string; chip: string; label: string }> = {
     RED: { bar: 'bg-gov-red', chip: 'bg-gov-red-bg text-gov-red border-gov-red', label: 'RED — Emergency' },
     YELLOW: { bar: 'bg-gov-saffron-dark', chip: 'bg-gov-amber-bg text-gov-amber border-gov-amber', label: 'YELLOW — Urgent' },
@@ -55,9 +61,12 @@ const COLOUR_STYLE: Record<TriageStatus, { bar: string; chip: string; label: str
 
 export default function IncomingPage() {
     const session = useSession();
+    const tx = useStaffText();
     // A facility sees what is coming to it; only district roles pick another facility.
     const pinned = session?.facilityId && !isDistrictWide(session.role) ? session.facilityId : null;
-    const [facilityId, setFacilityId] = useState(pinned ?? 'dh-district');
+    const facilities = useFacilities();
+    // District roles start on the district hospital, where most referrals arrive.
+    const [facilityId, setFacilityId] = useState(() => pinned ?? firstFacilityId('DH', facilities));
     useEffect(() => {
         if (pinned) setFacilityId(pinned);
     }, [pinned]);
@@ -66,8 +75,8 @@ export default function IncomingPage() {
     const [now, setNow] = useState(() => Date.now());
 
     const facility = useMemo(
-        () => FACILITY_NETWORK.find((f) => f.id === facilityId) ?? null,
-        [facilityId]
+        () => facilities.find((f) => f.id === facilityId) ?? null,
+        [facilities, facilityId]
     );
 
     const load = useCallback(async () => {
@@ -105,33 +114,31 @@ export default function IncomingPage() {
                             <div className="flex items-center gap-2 mb-1">
                                 <span className="w-2.5 h-2.5 rounded-full bg-gov-red animate-pulse" />
                                 <span className="text-xs font-bold text-gov-red uppercase tracking-wider">
-                                    Incoming from the district record cloud
+                                    {tx('inc.kicker')}
                                 </span>
                             </div>
                             <h1 className="text-2xl md:text-3xl font-extrabold text-emerald-deep tracking-tight">
-                                Pre-Arrival Preparation Board
+                                {tx('inc.title')}
                             </h1>
                             <p className="text-xs text-txt-secondary mt-1 max-w-3xl">
-                                Records captured offline on field devices upload as soon as connectivity returns.
-                                This board shows what each arriving patient needs so equipment, beds and teams are
-                                ready before the ambulance reaches the gate.
+                                {tx('inc.intro')}
                             </p>
                         </div>
 
                         <div className="flex items-end gap-3">
                             <label className="block">
                                 <span className="block text-[10px] font-bold uppercase tracking-wider text-txt-muted mb-1">
-                                    Receiving facility
+                                    {tx('inc.receiving')}
                                 </span>
                                 <select
                                     id="incoming-facility"
                                     value={facilityId}
                                     onChange={(e) => setFacilityId(e.target.value)}
                                     disabled={Boolean(pinned)}
-                                    title={pinned ? 'Your own facility — other facilities are visible to district roles only' : undefined}
+                                    title={pinned ? tx('inc.ownFacility') : undefined}
                                     className="border border-border-subtle bg-white px-3 py-2 text-sm min-w-[230px] disabled:bg-slate-50"
                                 >
-                                    {FACILITY_NETWORK.map((f) => (
+                                    {facilities.map((f) => (
                                         <option key={f.id} value={f.id}>
                                             {f.name} ({f.type})
                                         </option>
@@ -139,7 +146,7 @@ export default function IncomingPage() {
                                 </select>
                             </label>
                             <button onClick={() => void load()} className="gov-btn gov-btn-secondary text-sm">
-                                Refresh
+                                {tx('common.refresh')}
                             </button>
                         </div>
                     </div>
@@ -151,17 +158,15 @@ export default function IncomingPage() {
 
                     {state.kind === 'loading' && (
                         <div className="surface-card p-8 text-center text-sm text-txt-secondary">
-                            Contacting the district record service…
+                            {tx('inc.contacting')}
                         </div>
                     )}
 
                     {state.kind === 'ok' && cases.length === 0 && (
                         <div className="surface-card p-8 text-center">
-                            <p className="text-sm font-bold text-emerald-deep">No patients currently en route</p>
+                            <p className="text-sm font-bold text-emerald-deep">{tx('inc.noneEnRoute')}</p>
                             <p className="text-xs text-txt-secondary mt-1 max-w-xl mx-auto">
-                                The district service has no open referral to {facility?.name ?? 'this facility'}.
-                                Referrals raised on a device with no connectivity appear here once that device
-                                reconnects.
+                                {tx('inc.noneExplain', { facility: facility?.name ?? tx('inc.thisFacility') })}
                             </p>
                         </div>
                     )}
@@ -184,6 +189,7 @@ export default function IncomingPage() {
 function ConnectionLine({ state, count }: { state: LoadState; count: number }) {
     const stamp = state.kind === 'loading' ? null : new Date(state.at).toLocaleTimeString();
     const ok = state.kind === 'ok';
+    const tx = useStaffText();
 
     return (
         <div
@@ -193,31 +199,29 @@ function ConnectionLine({ state, count }: { state: LoadState; count: number }) {
         >
             <span className="font-bold">
                 {state.kind === 'loading'
-                    ? 'Checking the district record service…'
+                    ? tx('inc.checking')
                     : ok
-                      ? `${count} patient${count === 1 ? '' : 's'} en route`
-                      : 'Board not updating'}
+                      ? tx('inc.enRoute', { n: count })
+                      : tx('inc.notUpdating')}
             </span>
-            {stamp && <span>Last checked {stamp}</span>}
-            <span className="text-txt-muted">Auto-refreshes every 20 seconds</span>
+            {stamp && <span>{tx('inc.lastChecked', { time: stamp })}</span>}
+            <span className="text-txt-muted">{tx('inc.autoRefresh')}</span>
         </div>
     );
 }
 
 function CloudUnavailable({ reason }: { reason: 'offline' | 'unreachable' | 'timeout' | 'error' | 'forbidden' | 'no-session' }) {
+    const tx = useStaffText();
     return (
         <div className="border border-gov-red bg-gov-red-bg p-4">
             <p className="text-sm font-extrabold text-gov-red">
-                This board is not showing live data
+                {tx('inc.notLive')}
             </p>
             <p className="text-xs text-txt-primary mt-1">
-                {REASON_TEXT[reason]} Any patient dispatched in the last few minutes may not appear here.
+                {tx(REASON_KEY[reason])} {tx('inc.mayMiss')}
             </p>
             <p className="text-xs text-txt-primary mt-2">
-                <span className="font-bold">What to do:</span> treat the board as out of date, and confirm
-                incoming cases with the referring facility by phone (108 / 102 control room) until it recovers.
-                Referring devices keep their records queued, so nothing is lost — it arrives once the
-                connection is restored.
+                <span className="font-bold">{tx('inc.whatToDo')}</span> {tx('inc.whatToDoText')}
             </p>
         </div>
     );
@@ -235,13 +239,14 @@ function CaseCard({
     now: number;
 }) {
     const { referral, patient } = incoming;
+    const tx = useStaffText();
     const colour: TriageStatus = patient
         ? worstOf(colourForPatient(patient), colourForPriority(referral.priority))
         : colourForPriority(referral.priority);
     const style = COLOUR_STYLE[colour];
 
     const report = prepareFor(referral, patient, facility);
-    const eta = etaLabel(incoming, now);
+    const eta = etaLabel(incoming, now, tx);
 
     return (
         <article className="surface-card overflow-hidden">
@@ -253,25 +258,25 @@ function CaseCard({
                     <div>
                         <div className="flex flex-wrap items-center gap-2">
                             <h2 className="text-lg font-extrabold text-emerald-deep">
-                                {referral.patientName || patient?.name || 'Name not received'}
+                                {referral.patientName || patient?.name || tx('inc.nameMissing')}
                             </h2>
                             <span className={`border px-2 py-0.5 text-[10px] font-extrabold ${style.chip}`}>
                                 {style.label}
                             </span>
                             <span className="border border-border-subtle px-2 py-0.5 text-[10px] font-bold text-txt-secondary">
-                                {referral.status}
+                                {tx.label('refStatus', referral.status, STATUS_LABELS[referral.status as keyof typeof STATUS_LABELS] ?? referral.status)}
                             </span>
                         </div>
                         <p className="text-xs text-txt-secondary mt-1">
-                            {referral.patientAge ?? patient?.age ?? '—'} yrs · {genderLabel(referral.patientGender ?? patient?.gender)}
-                            {' · '}from {referral.fromFacilityName || referral.fromFacilityId}
-                            {referral.transportMode ? ` · ${referral.transportMode.replace('_', ' ')}` : ''}
+                            {tx('inc.yrs', { age: referral.patientAge ?? patient?.age ?? '—' })} · {genderLabel(referral.patientGender ?? patient?.gender, tx)}
+                            {' · '}{tx('inc.from', { facility: referral.fromFacilityName || referral.fromFacilityId })}
+                            {referral.transportMode ? ` · ${tx.label('transport', referral.transportMode, referral.transportMode.replace('_', ' '))}` : ''}
                             {referral.ambulanceVehicleNo ? ` · ${referral.ambulanceVehicleNo}` : ''}
                         </p>
                     </div>
 
                     <div className="text-right">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-txt-muted">Arrival</div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-txt-muted">{tx('inc.arrival')}</div>
                         <div className="text-xl font-extrabold text-emerald-deep font-mono">{eta.headline}</div>
                         <div className="text-[10px] text-txt-muted">{eta.detail}</div>
                     </div>
@@ -294,10 +299,8 @@ function CaseCard({
                     <PatientSnapshot patient={patient} />
                 ) : (
                     <div className="border border-gov-amber bg-gov-amber-bg px-3 py-2 text-xs text-gov-amber">
-                        <span className="font-extrabold">Patient record not received yet.</span>{' '}
-                        The referral has arrived but the full record — vitals, history, risk flags — is still
-                        queued on the referring device. The preparation list below is derived from the referral
-                        text alone and is likely incomplete.
+                        <span className="font-extrabold">{tx('inc.recordMissingTitle')}</span>{' '}
+                        {tx('inc.recordMissingText')}
                     </div>
                 )}
 
@@ -311,49 +314,63 @@ function worstOf(a: TriageStatus, b: TriageStatus): TriageStatus {
     return COLOUR_RANK[b] < COLOUR_RANK[a] ? b : a;
 }
 
-function genderLabel(g?: string): string {
-    if (g === 'F') return 'Female';
-    if (g === 'M') return 'Male';
-    if (g === 'O') return 'Other';
-    return 'Sex not recorded';
+function genderLabel(g: string | undefined, tx: StaffTranslator): string {
+    if (g === 'F') return tx('common.female');
+    if (g === 'M') return tx('common.male');
+    if (g === 'O') return tx('common.other');
+    return tx('inc.sexMissing');
 }
 
 /**
  * When the patient is expected.
  *
- * `eta_minutes` is a dispatcher's estimate made at the moment of dispatch, so it
- * is counted down from `raised_at` rather than shown as a constant — a card that
- * still says "35 min" an hour later is worse than one that says the estimate has
- * passed.
+ * The estimate is the sender's, entered at dispatch, so it counts down from the
+ * dispatch time (lib/referrals/eta.ts) — not from when the referral was raised,
+ * which would show "Due now" while the patient is still being loaded. With no
+ * dispatch time on record the card says the ETA is not recorded rather than
+ * showing a countdown it cannot know.
  */
-function etaLabel(incoming: IncomingCase, now: number): { headline: string; detail: string } {
-    const raisedAt = incoming.raised_at ? new Date(incoming.raised_at).getTime() : NaN;
-    const elapsedMin = Number.isFinite(raisedAt) ? Math.floor((now - raisedAt) / 60_000) : null;
-    const elapsedText = elapsedMin === null
-        ? 'referral time not recorded'
-        : elapsedMin < 60
-          ? `referred ${Math.max(0, elapsedMin)} min ago`
-          : `referred ${Math.floor(elapsedMin / 60)}h ${elapsedMin % 60}m ago`;
+function etaLabel(incoming: IncomingCase, now: number, tx: StaffTranslator): { headline: string; detail: string } {
+    const { referral } = incoming;
+    const estimate = arrivalEstimate(dispatchedAt(referral), referral.etaMinutes ?? incoming.eta_minutes, now);
 
-    if (typeof incoming.eta_minutes !== 'number') {
-        return { headline: 'ETA —', detail: `no estimate given · ${elapsedText}` };
+    if (estimate.kind === 'NOT_DISPATCHED') {
+        const raisedAt = incoming.raised_at ? new Date(incoming.raised_at).getTime() : NaN;
+        const raisedMin = Number.isFinite(raisedAt) ? Math.max(0, Math.floor((now - raisedAt) / 60_000)) : null;
+        const referred = raisedMin === null
+            ? tx('inc.refTimeMissing')
+            : raisedMin < 60
+              ? tx('inc.referredMinAgo', { n: raisedMin })
+              : tx('inc.referredHmAgo', { h: Math.floor(raisedMin / 60), m: raisedMin % 60 });
+        return {
+            headline: tx('inc.etaNotRecorded'),
+            detail: estimate.estimateMin === null
+                ? tx('inc.notDispatched', { elapsed: referred })
+                : tx('inc.estimateNoDispatchTime', { n: estimate.estimateMin, elapsed: referred }),
+        };
     }
-    if (elapsedMin === null) {
-        return { headline: `${incoming.eta_minutes} min`, detail: `estimated at dispatch · ${elapsedText}` };
+
+    const since = estimate.sinceDispatchMin;
+    const dispatched = since < 60
+        ? tx('inc.dispatchedMinAgo', { n: since })
+        : tx('inc.dispatchedHmAgo', { h: Math.floor(since / 60), m: since % 60 });
+    if (estimate.kind === 'NO_ESTIMATE') {
+        return { headline: tx('inc.etaNotRecorded'), detail: tx('inc.noEstimate', { elapsed: dispatched }) };
     }
-    const remaining = incoming.eta_minutes - elapsedMin;
-    if (remaining <= 0) {
-        return { headline: 'Due now', detail: `estimate passed ${Math.abs(remaining)} min ago · ${elapsedText}` };
+    if (estimate.kind === 'PASSED') {
+        return { headline: tx('inc.dueNow'), detail: tx('inc.estimatePassed', { n: estimate.overByMin, elapsed: dispatched }) };
     }
-    return { headline: `${remaining} min`, detail: `of a ${incoming.eta_minutes} min estimate · ${elapsedText}` };
+    return { headline: tx('inc.minShort', { n: estimate.remainingMin }), detail: tx('inc.ofEstimate', { n: estimate.estimateMin, elapsed: dispatched }) };
 }
 
 // ── the record, at a glance ──────────────────────────────────────────────────
 
 function PatientSnapshot({ patient }: { patient: NonNullable<IncomingCase['patient']> }) {
     const v = patient.vitals ?? ({} as NonNullable<IncomingCase['patient']>['vitals']);
+    const tx = useStaffText();
     const bp = v.bloodPressure ? `${v.bloodPressure.systolic}/${v.bloodPressure.diastolic}` : null;
 
+    // Vital-sign labels stay in English on every language (clinical readings).
     const fields: Array<[string, string | null]> = [
         // 0 is how a reading that was not taken is stored — show it as missing.
         ['SpO₂', typeof v.spo2 === 'number' && v.spo2 > 0 ? `${v.spo2}%` : null],
@@ -371,7 +388,7 @@ function PatientSnapshot({ patient }: { patient: NonNullable<IncomingCase['patie
         <div className="space-y-2">
             <div className="flex items-baseline gap-2">
                 <h3 className="text-[10px] font-extrabold uppercase tracking-wider text-txt-muted">
-                    Record received from the field device
+                    {tx('inc.recordReceived')}
                 </h3>
                 {patient.abhaId && (
                     <span className="font-mono text-[10px] text-txt-muted">ABHA {patient.abhaId}</span>
@@ -379,7 +396,7 @@ function PatientSnapshot({ patient }: { patient: NonNullable<IncomingCase['patie
             </div>
 
             {recorded.length === 0 ? (
-                <p className="text-xs text-gov-amber">No vitals were recorded on this record.</p>
+                <p className="text-xs text-gov-amber">{tx('inc.noVitals')}</p>
             ) : (
                 <dl className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2">
                     {recorded.map(([label, value]) => (
@@ -394,7 +411,7 @@ function PatientSnapshot({ patient }: { patient: NonNullable<IncomingCase['patie
             {(patient.highRiskFlags?.length ?? 0) > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-txt-muted">
-                        Registered risk
+                        {tx('inc.registeredRisk')}
                     </span>
                     {patient.highRiskFlags!.map((flag, i) => (
                         <span
@@ -409,7 +426,7 @@ function PatientSnapshot({ patient }: { patient: NonNullable<IncomingCase['patie
 
             {v.injuryType && (
                 <p className="text-xs text-txt-secondary">
-                    <span className="font-bold text-txt-primary">Recorded complaint: </span>
+                    <span className="font-bold text-txt-primary">{tx('inc.recordedComplaint')}</span>
                     {v.injuryType}
                 </p>
             )}
@@ -419,16 +436,18 @@ function PatientSnapshot({ patient }: { patient: NonNullable<IncomingCase['patie
 
 // ── readiness checklist ──────────────────────────────────────────────────────
 
-const STATE_STYLE: Record<ReadinessItem['state'], { chip: string; text: string }> = {
-    READY: { chip: 'bg-gov-green-bg text-gov-green border-gov-green-border', text: 'Available here' },
-    GAP: { chip: 'bg-gov-red-bg text-gov-red border-gov-red', text: 'Not in this facility’s list' },
-    UNKNOWN: { chip: 'bg-gov-amber-bg text-gov-amber border-gov-amber', text: 'Cannot verify' },
-};
+const STATE_STYLE = {
+    READY: { chip: 'bg-gov-green-bg text-gov-green border-gov-green-border', text: 'inc.state.READY' },
+    GAP: { chip: 'bg-gov-red-bg text-gov-red border-gov-red', text: 'inc.state.GAP' },
+    UNKNOWN: { chip: 'bg-gov-amber-bg text-gov-amber border-gov-amber', text: 'inc.state.UNKNOWN' },
+} as const satisfies Record<ReadinessItem['state'], { chip: string; text: string }>;
 
 function ReadinessList({ report, facilityName }: { report: ReadinessReport; facilityName?: string }) {
+    const tx = useStaffText();
     if (report.items.length === 0) {
         return (
             <div className="border border-border-subtle bg-bg-surface-hover px-3 py-2 text-xs text-txt-secondary">
+                {/* Clinical guidance — stays in English on every language. */}
                 <span className="font-bold text-txt-primary">No special preparation indicated.</span>{' '}
                 Nothing in this referral or record meets a readiness threshold. Receive as a routine arrival.
             </div>
@@ -442,17 +461,17 @@ function ReadinessList({ report, facilityName }: { report: ReadinessReport; faci
         <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-[10px] font-extrabold uppercase tracking-wider text-txt-muted">
-                    Prepare before arrival
+                    {tx('inc.prepareBefore')}
                 </h3>
                 <div className="flex flex-wrap gap-2 text-[10px] font-bold">
                     {report.gaps > 0 && (
                         <span className="border border-gov-red bg-gov-red-bg px-2 py-0.5 text-gov-red">
-                            {report.gaps} not available at {facilityName ?? 'this facility'}
+                            {tx('inc.gapsAt', { n: report.gaps, facility: facilityName ?? tx('inc.thisFacility') })}
                         </span>
                     )}
                     {report.unknowns > 0 && (
                         <span className="border border-gov-amber bg-gov-amber-bg px-2 py-0.5 text-gov-amber">
-                            {report.unknowns} could not be verified
+                            {tx('inc.unknowns', { n: report.unknowns })}
                         </span>
                     )}
                 </div>
@@ -460,19 +479,16 @@ function ReadinessList({ report, facilityName }: { report: ReadinessReport; faci
 
             {report.fromReferralOnly && (
                 <p className="text-[11px] text-gov-amber">
-                    Derived from the referral text only — the patient record has not arrived, so this list
-                    may be shorter than what the patient actually needs.
+                    {tx('inc.fromReferralOnly')}
                 </p>
             )}
 
-            <NeedGroup title="Immediately — before the doors open" items={immediate} />
-            <NeedGroup title="On arrival" items={onArrival} />
+            <NeedGroup title={tx('inc.immediately')} items={immediate} />
+            <NeedGroup title={tx('inc.onArrival')} items={onArrival} />
 
             {report.gaps > 0 && (
                 <p className="text-[11px] text-txt-secondary">
-                    Items marked not available are checked against this facility’s recorded equipment and
-                    service list. Confirm locally before diverting — the list may be out of date, and a
-                    diversion costs the patient time.
+                    {tx('inc.gapNote')}
                 </p>
             )}
         </div>
@@ -480,22 +496,24 @@ function ReadinessList({ report, facilityName }: { report: ReadinessReport; faci
 }
 
 function NeedGroup({ title, items }: { title: string; items: ReadinessItem[] }) {
+    const tx = useStaffText();
     if (items.length === 0) return null;
     return (
         <div>
             <p className="text-[10px] font-bold uppercase tracking-wider text-txt-muted mb-1">{title}</p>
             <ul className="divide-y divide-border-subtle border border-border-subtle">
                 {items.map(({ need, state, matchedOn }) => (
+                    // need.label and need.reason come from lib/care/equipment — clinical, English on every language.
                     <li key={need.id} className="flex flex-wrap items-start justify-between gap-2 px-3 py-2">
                         <div className="min-w-0">
                             <p className="text-sm font-bold text-txt-primary">{need.label}</p>
                             <p className="text-[11px] text-txt-secondary">{need.reason}</p>
                             {matchedOn && (
-                                <p className="text-[10px] text-txt-muted font-mono mt-0.5">on record: {matchedOn}</p>
+                                <p className="text-[10px] text-txt-muted font-mono mt-0.5">{tx('inc.onRecord', { text: matchedOn })}</p>
                             )}
                         </div>
                         <span className={`shrink-0 border px-2 py-0.5 text-[10px] font-extrabold ${STATE_STYLE[state].chip}`}>
-                            {STATE_STYLE[state].text}
+                            {tx(STATE_STYLE[state].text)}
                         </span>
                     </li>
                 ))}

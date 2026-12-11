@@ -7,6 +7,7 @@
 
 import Link from 'next/link';
 import { POLICIES } from '@/lib/data/policies';
+import { DEPLOYMENT } from '@/lib/config/deployment';
 
 export default function PolicyPage({ slug }: { slug: string }) {
     const doc = POLICIES[slug];
@@ -14,7 +15,7 @@ export default function PolicyPage({ slug }: { slug: string }) {
     // Defensive: a mistyped slug renders a real message rather than crashing on undefined.
     if (!doc) {
         return (
-            <main id="main-content" className="max-w-3xl mx-auto px-4 py-12">
+            <main id="main-content" lang="en" className="max-w-3xl mx-auto px-4 py-12">
                 <h1 className="text-2xl font-bold text-[#1F3A6E]">Policy not found</h1>
                 <p className="text-sm text-txt-secondary mt-2">
                     The policy page you requested does not exist.{' '}
@@ -25,7 +26,9 @@ export default function PolicyPage({ slug }: { slug: string }) {
     }
 
     return (
-        <main id="main-content" className="max-w-3xl mx-auto px-4 py-10 md:py-14">
+        // English on every language for now: lang="en" so a screen reader set to Hindi
+        // or Marathi still reads it in an English voice (WCAG 2.1 SC 3.1.2).
+        <main id="main-content" lang="en" className="max-w-3xl mx-auto px-4 py-10 md:py-14">
             <nav aria-label="Breadcrumb" className="text-[11px] text-txt-muted mb-4">
                 <Link href="/" className="text-[#1F3A6E] underline hover:no-underline">Home</Link>
                 <span aria-hidden="true"> / </span>
@@ -34,7 +37,7 @@ export default function PolicyPage({ slug }: { slug: string }) {
 
             <div className="border-b-2 border-[#1F3A6E] pb-4 mb-6">
                 <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider block mb-1">
-                    Government of Maharashtra • Department of Public Health
+                    {DEPLOYMENT.government.en} • {DEPLOYMENT.authority.en}
                 </span>
                 <h1 className="text-2xl md:text-3xl font-extrabold text-[#1F3A6E] tracking-tight">
                     {doc.title}

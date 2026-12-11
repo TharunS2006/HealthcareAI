@@ -20,14 +20,20 @@
  *                  threshold (not before), idempotently; a held bed is
  *                  released when the patient does not come.
  *   7. SYNC        merging two copies keeps every comment and event.
- *   8. RELAY       a forged event is refused by the same rules.
+ *   8. RELAY       a forged event is refused by the same rules; nothing
+ *                  raises or sends a referral automatically, and every event
+ *                  of a referral new to the relay is judged.
  *   9. SEED        every seeded referral is a legal history.
+ *  10. ETA         the pre-arrival countdown runs from the dispatch time, and
+ *                  there is none without one.
  */
 
 const wf = await import('../lib/referrals/workflow');
 const { SEED_USERS } = await import('../lib/auth/users');
 const { REFERRAL_TIMING } = await import('../lib/referrals/config');
-const { SEED_REFERRALS, SEED_NOTIFICATIONS } = await import('../lib/data/referralSeed');
+const { seedReferrals, seedNotifications } = await import('../lib/data/referralSeed');
+const SEED_REFERRALS = seedReferrals();
+const SEED_NOTIFICATIONS = seedNotifications();
 const { FACILITY_NETWORK } = await import('../lib/data/facilities');
 
 let failures = 0;
@@ -276,6 +282,55 @@ const wrongFac = { ...forged, timeline: [...opened.timeline, { ...forged.timelin
 check('the relay refuses an MO answering another PHC\'s referral', wf.verifyPublishedReferral(opened, wrongFac as any).ok === false);
 check('the relay passes a legitimate acceptance', wf.verifyPublishedReferral(opened, acc).ok === true);
 
+// Nothing raises or sends a referral automatically — there is no 108 / 102
+// link — so the automatic actor may do only the clock's own steps.
+const autoInput = { id: 'ref-auto', eventId: 'auto-c', at: at(0), patient: { id: 'p-a', name: 'Auto', age: 30, gender: 'F' as const }, from: fac('sc-kothi'), to: fac('phc-bhamragad'), reason: 'Forged emergency', priority: 'EMERGENCY' as const, transportMode: 'AMBULANCE_108' as const };
+const autoCreate = wf.createReferral(autoInput, wf.SYSTEM_ACTOR);
+check('the automatic actor cannot raise a referral', !autoCreate.ok && autoCreate.code === 'FORBIDDEN', autoCreate.ok ? 'raised' : autoCreate.code);
+check('…nor send one', act(newReferral(), 'SEND', 'system', 0).ok === false);
+const ownCreate = mustOk(wf.createReferral(autoInput, actor('u-anm-kothi')), 'own');
+const autoAuthored = { ...ownCreate.referral, timeline: ownCreate.referral.timeline.map(ev => ({ ...ev, actor: wf.SYSTEM_ACTOR })) };
+const autoSent = { ...autoAuthored, status: 'SENT', timeline: [...autoAuthored.timeline, { id: 'auto-s', action: 'SEND', fromStatus: 'CREATED', toStatus: 'SENT', at: at(0), actor: wf.SYSTEM_ACTOR }] };
+check('the relay refuses an "automatic" CREATE + SEND it has not seen', wf.verifyPublishedReferral(undefined, autoSent as any).ok === false);
+const hiddenCreate = { ...autoAuthored, timeline: [...autoAuthored.timeline, { id: 'auto-e', action: 'EMERGENCY_ESCALATION', fromStatus: 'SENT', toStatus: 'SENT', at: at(1), actor: wf.SYSTEM_ACTOR }] };
+check('…and judges every event of a new referral, not only the last', wf.verifyPublishedReferral(undefined, hiddenCreate as any).ok === false);
+const unseenForgedAccept = { ...forged, id: 'ref-unseen' };
+check('…so a forged acceptance is refused even when the relay has never seen the referral', wf.verifyPublishedReferral(undefined, unseenForgedAccept as any).ok === false);
+check('a whole legitimate history the relay has never seen passes', wf.verifyPublishedReferral(undefined, r).ok === true);
+const escalated = s1[0].referral;
+check('…including the clock\'s own escalation step', wf.verifyPublishedReferral(undefined, escalated).ok === true);
+// Every step must follow from the history, and so must the status.
+const clockOnly = { ...ownCreate.referral, status: 'SENT', timeline: [{ id: 'co-e', action: 'EMERGENCY_ESCALATION', fromStatus: 'SENT', toStatus: 'SENT', at: at(1), actor: wf.SYSTEM_ACTOR }] };
+const clockOnlyVerdict = wf.verifyPublishedReferral(undefined, clockOnly as any);
+check('a referral the relay has not seen that is only a clock step (no CREATE) is refused', !clockOnlyVerdict.ok && /CREATE/.test(clockOnlyVerdict.message), clockOnlyVerdict.ok ? 'passed' : clockOnlyVerdict.message);
+const ownSent = mustOk(wf.applyAction(ownCreate.referral, { action: 'SEND', actor: actor('u-anm-kothi'), at: at(0), eventId: 'own-s' }), 'own send').referral;
+const expiryFromNowhere = { ...ownSent, status: 'ACCEPTED', timeline: [...ownSent.timeline, { id: 'own-x', action: 'RESERVATION_EXPIRED', fromStatus: 'ACCEPTED', toStatus: 'ACCEPTED', at: at(1), actor: wf.SYSTEM_ACTOR }] };
+const expiryVerdict = wf.verifyPublishedReferral(undefined, expiryFromNowhere as any);
+check('…nor a clock step "from ACCEPTED" on a referral no step accepted', !expiryVerdict.ok && expiryVerdict.code === 'ILLEGAL_TRANSITION', expiryVerdict.ok ? 'passed' : expiryVerdict.message);
+const statusFromNowhere = wf.verifyPublishedReferral(undefined, { ...ownSent, status: 'DISCHARGED' } as any);
+check('…nor a status no step reached (SENT steps, status DISCHARGED)', !statusFromNowhere.ok && /DISCHARGED/.test(statusFromNowhere.message), statusFromNowhere.ok ? 'passed' : statusFromNowhere.message);
+const nullFrom = wf.verifyPublishedReferral(ownSent, { ...ownSent, timeline: [...ownSent.timeline, { id: 'own-d', action: 'DISPATCH', fromStatus: null, toStatus: 'SENT', at: at(1), actor: actor('u-anm-kothi') }] } as any);
+check('…nor a step other than CREATE that starts from nothing', !nullFrom.ok, nullFrom.ok ? 'passed' : nullFrom.message);
+const handBuilt = { ...ownCreate.referral, id: 'ref-hand', status: 'DISCHARGED', timeline: [
+    { id: 'ref-hand:legacy:create', action: 'CREATE', fromStatus: null, toStatus: 'CREATED', at: at(0), actor: { userId: 'legacy', name: 'Old', role: 'SYSTEM', facilityId: 'sc-kothi' } },
+    { id: 'ref-hand:legacy:zz', action: 'DISCHARGE', fromStatus: 'CREATED', toStatus: 'DISCHARGED', at: at(1), actor: { userId: 'legacy', name: 'Old', role: 'SYSTEM', facilityId: 'phc-bhamragad' } },
+] };
+check('a step only dressed as rebuilt (a made-up :legacy: id) is not taken for one', !wf.isRebuiltLegacyEvent(handBuilt as any, handBuilt.timeline[1] as any));
+const handVerdict = wf.verifyPublishedReferral(undefined, handBuilt as any);
+check('…so it is judged like any other step — an automatic DISCHARGE, refused', !handVerdict.ok, handVerdict.ok ? 'passed' : handVerdict.message);
+const rebuilt = wf.normalizeReferral({ id: 'old-acc', status: 'ACCEPTED', referredAt: at(0), fromFacilityId: 'sc-kothi', toFacilityId: 'phc-bhamragad', referredBy: 'X' } as any);
+check('every step normalizeReferral rebuilds is recognised as rebuilt', rebuilt.timeline.length === 3 && rebuilt.timeline.every(e => wf.isRebuiltLegacyEvent(rebuilt, e)), rebuilt.timeline.map(e => e.id).join(', '));
+check('…but not when it names another facility than the one the record names', !wf.isRebuiltLegacyEvent(rebuilt, { ...rebuilt.timeline[0], actor: { ...rebuilt.timeline[0].actor, facilityId: 'phc-perimili' } }));
+const withAccept = mustOk(wf.applyAction(d, { action: 'ACCEPT', actor: actor('u-mo-bhamragad'), at: at(5), eventId: 'sft-a', override: { reason: 'Kept a bed free' } }), 'accept').referral;
+const arrivedMo = mustOk(wf.applyAction(withAccept, { action: 'MARK_ARRIVED', actor: actor('u-mo-bhamragad'), at: at(6), eventId: 'sft-m' }), 'arrive').referral;
+const lateAnm = mustOk(wf.applyAction(withAccept, { action: 'DISPATCH', actor: actor('u-anm-kothi'), at: at(7), eventId: 'sft-d', dispatch: { vehicleNo: 'MH-33-1' } }), 'dispatch').referral;
+check('statusFromTimeline follows the steps: a late dispatch does not undo an arrival', wf.statusFromTimeline(wf.mergeReferral(arrivedMo, lateAnm).timeline) === 'PATIENT_ARRIVED');
+const skewed = { ...d, timeline: d.timeline.map(e => (e.action === 'OPEN' ? { ...e, at: at(-30) } : e)) };
+check('…and is not misled by a receiving phone whose clock is behind', wf.statusFromTimeline(skewed.timeline) === 'DELIVERED');
+check('…and has no answer for a timeline with no CREATE', wf.statusFromTimeline(clockOnly.timeline as any) === null);
+const badSeeds = SEED_REFERRALS.filter(x => !wf.verifyPublishedReferral(undefined, x).ok).map(x => x.id);
+check('every shipped demo referral passes as a whole history (any device may push them)', badSeeds.length === 0, badSeeds.join(', '));
+
 // ---------------------------------------------------------------------------
 console.log('\n9. SEED');
 // ---------------------------------------------------------------------------
@@ -288,6 +343,38 @@ check('every seeded notification is addressed to a seeded user', SEED_NOTIFICATI
 check('seed notification ids are unique', new Set(SEED_NOTIFICATIONS.map(x => x.id)).size === SEED_NOTIFICATIONS.length);
 const seedEsc = wf.sweepReferrals(SEED_REFERRALS, Date.now(), SEED_USERS);
 check('the seeded unanswered Emergency escalates on first sweep', seedEsc.some(u => u.event.action === 'EMERGENCY_ESCALATION'));
+
+// ---------------------------------------------------------------------------
+console.log('\n10. PRE-ARRIVAL ETA');
+// ---------------------------------------------------------------------------
+// The estimate is entered at DISPATCH, so the board counts from the dispatch
+// time — never from when the referral was raised.
+{
+    const { arrivalEstimate, dispatchedAt } = await import('../lib/referrals/eta');
+    const raisedAt = T0;
+    const dispatchMs = T0 + 50 * 60_000; // dispatched 50 min after the referral was raised
+    const tenAfterDispatch = dispatchMs + 10 * 60_000;
+    const e1 = arrivalEstimate(dispatchMs, 30, tenAfterDispatch);
+    check('10 min after a 30 min estimate was given, 20 min remain (counting from the referral would say due now)',
+        e1.kind === 'COUNTDOWN' && e1.remainingMin === 20 && e1.estimateMin === 30 && e1.sinceDispatchMin === 10, JSON.stringify(e1));
+    check('…which is what the old arithmetic got wrong: 60 min since the referral, past a 30 min estimate', (tenAfterDispatch - raisedAt) / 60_000 === 60);
+    const e2 = arrivalEstimate(dispatchMs, 30, dispatchMs + 45 * 60_000);
+    check('45 min after dispatch the 30 min estimate has passed by 15', e2.kind === 'PASSED' && e2.overByMin === 15, JSON.stringify(e2));
+    check('exactly at the estimate it is due, not "0 min"', arrivalEstimate(dispatchMs, 30, dispatchMs + 30 * 60_000).kind === 'PASSED');
+    const e3 = arrivalEstimate(null, 30, tenAfterDispatch);
+    check('no dispatch time: no countdown, even with an estimate', e3.kind === 'NOT_DISPATCHED' && e3.estimateMin === 30, JSON.stringify(e3));
+    check('no dispatch time and no estimate: not dispatched', JSON.stringify(arrivalEstimate(null, null, T0)) === JSON.stringify({ kind: 'NOT_DISPATCHED', estimateMin: null }));
+    check('dispatched with no estimate: says so, with the time since dispatch',
+        JSON.stringify(arrivalEstimate(dispatchMs, undefined, tenAfterDispatch)) === JSON.stringify({ kind: 'NO_ESTIMATE', sinceDispatchMin: 10 }));
+    check('a dispatch stamp ahead of this device\'s clock counts as just dispatched, never negative',
+        (x => x.kind === 'COUNTDOWN' && x.remainingMin === 30 && x.sinceDispatchMin === 0)(arrivalEstimate(dispatchMs + 5 * 60_000, 30, dispatchMs)));
+    check('a nonsense estimate is treated as none', arrivalEstimate(dispatchMs, -5, tenAfterDispatch).kind === 'NO_ESTIMATE' && arrivalEstimate(dispatchMs, Number.NaN, tenAfterDispatch).kind === 'NO_ESTIMATE');
+    check('the dispatch time is the DISPATCH step\'s (inTransitAt) on a dispatched referral', dispatchedAt(r) === Date.parse(at(5)), String(dispatchedAt(r)));
+    check('…and none on a referral not dispatched yet', dispatchedAt(acc) === null && dispatchedAt(undefined) === null);
+    const { inTransitAt: _dropped, ...noStamp } = r;
+    check('…falling back to the DISPATCH event when the stamp is missing', dispatchedAt(noStamp as typeof r) === Date.parse(at(5)));
+    check('…and a garbled stamp is no dispatch time, not NaN', dispatchedAt({ inTransitAt: 'soon', timeline: [] } as never) === null);
+}
 
 console.log(failures === 0 ? '\nAll referral-flow checks passed.\n' : `\n${failures} check(s) FAILED.\n`);
 process.exit(failures === 0 ? 0 : 1);

@@ -3,15 +3,16 @@
  *
  * `output: 'export'` means ONLY the ids returned below get an HTML file. Patients
  * created at runtime must use /record?id=<patientId>, which is statically exportable
- * and works for any id. These entries exist so seeded demo deep links keep working.
+ * and works for any id. These entries exist so seeded demo deep links keep working
+ * (none in a production build, or for a district without the demo facilities).
  */
 
 import { Suspense } from 'react';
 import PatientDetailClient from '@/components/dashboard/PatientDetailClient';
-import { SEED_PATIENTS } from '@/lib/data/facilities';
+import { demoPatientRouteIds } from '@/lib/data/facilities';
 
 export function generateStaticParams() {
-    return [{ id: 'demo' }, ...SEED_PATIENTS.map((p) => ({ id: p.id }))];
+    return [{ id: 'demo' }, ...demoPatientRouteIds().map(id => ({ id }))];
 }
 
 export default function PatientDetailPage() {

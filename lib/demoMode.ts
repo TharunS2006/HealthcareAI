@@ -1,6 +1,7 @@
 /**
- * Live Demo Mode Controller — NalamMesh (Maharashtra Rural Public Health)
- * Auto-generates simulated patient flow (RED, YELLOW, GREEN) in Ahilyanagar
+ * Live Demo Mode Controller — NalamMesh (evaluation builds only)
+ * Auto-generates simulated patient flow (RED, YELLOW, GREEN) around the
+ * demonstration district's sub-division (evaluation-only demo geography)
  * Triggers live socket sync, real-time map updates, and audio alerts for RED patients
  */
 
@@ -8,6 +9,8 @@ import { v4 as uuidv4 } from 'uuid';
 import { Patient, TriageStatus, TriagePriority } from '@/types/patient';
 import { usePatientStore } from '@/stores/patientStore';
 import { PRODUCTION } from '@/lib/config/mode';
+import { DEPLOYMENT } from '@/lib/config/deployment';
+import { facilityById, firstFacilityId, getFacilities } from '@/lib/facilities/directory';
 import toast from 'react-hot-toast';
 
 let demoInterval: NodeJS.Timeout | null = null;
@@ -107,7 +110,7 @@ export function startDemoMode(onPatientGenerated?: (p: Patient) => void) {
         return;
     }
 
-    toast('Maharashtra Rural Public Health Live Demo Mode Activated', {
+    toast(`${DEPLOYMENT.state.en ? `${DEPLOYMENT.state.en} ` : ''}Rural Public Health Live Demo Mode Activated`, {
         duration: 4000,
         style: { background: '#0E7D6B', color: '#fff', fontWeight: 'bold' },
     });
@@ -116,9 +119,12 @@ export function startDemoMode(onPatientGenerated?: (p: Patient) => void) {
         const preset = DEMO_PRESETS[presetIndex % DEMO_PRESETS.length];
         presetIndex++;
 
-        // Base location: Ahilyanagar, Maharashtra
-        const baseLat = 19.5600;
-        const baseLng = 74.1500;
+        // Around the district's first PHC, in its tehsil and district, as the
+        // seeded patients are — not a hard-coded place another district lacks.
+        const facilities = getFacilities();
+        const home = facilityById(firstFacilityId('PHC', facilities), facilities);
+        const baseLat = home?.location.lat ?? 0;
+        const baseLng = home?.location.lng ?? 0;
 
         const patient: Patient = {
             id: `p-demo-${uuidv4().slice(0, 6)}`,
@@ -127,9 +133,9 @@ export function startDemoMode(onPatientGenerated?: (p: Patient) => void) {
             age: preset.age,
             gender: preset.gender,
             village: preset.village,
-            tehsil: 'Sangamner',
-            district: 'Ahilyanagar',
-            state: 'Maharashtra',
+            tehsil: home?.tehsil ?? '',
+            district: home?.district ?? DEPLOYMENT.district.en,
+            state: DEPLOYMENT.state.en,
             vitals: preset.vitals,
             triageStatus: preset.triageStatus,
             triagePriority: preset.triagePriority,
@@ -141,7 +147,7 @@ export function startDemoMode(onPatientGenerated?: (p: Patient) => void) {
             timestamp: new Date().toISOString(),
             isSynced: true,
             chw_name: 'Lakshmi Kale (ASHA)',
-            notes: 'Auto-generated via NalamMesh Maharashtra Demonstration Engine',
+            notes: 'Auto-generated via NalamMesh Demonstration Engine',
         };
 
         await usePatientStore.getState().addPatient(patient);

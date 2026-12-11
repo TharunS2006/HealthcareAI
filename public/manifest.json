@@ -1,7 +1,7 @@
 {
-    "name": "NalamMesh — Rural Public Healthcare Platform | Govt of Maharashtra",
+    "name": "NalamMesh — Rural Public Healthcare Platform",
     "short_name": "NalamMesh",
-    "description": "Offline-capable rural public healthcare platform for OPD triage, high-risk follow-up, essential medicine stock and 108/102 emergency referrals. Public Health Department, Government of Maharashtra & National Health Mission (NHM).",
+    "description": "Offline-capable rural public healthcare platform for OPD triage, high-risk follow-up, essential medicine stock and 108/102 emergency referrals, for the State's Public Health Department and the National Health Mission (NHM).",
     "lang": "mr",
     "dir": "ltr",
     "theme_color": "#1F3A6E",
@@ -11,7 +11,11 @@
     "scope": "/",
     "start_url": "/",
     "id": "/",
-    "categories": ["medical", "health", "government"],
+    "categories": [
+        "medical",
+        "health",
+        "government"
+    ],
     "icons": [
         {
             "src": "/icon-192.png",
@@ -56,7 +60,7 @@
             "name": "Emergency SOS (108 / 102)",
             "short_name": "SOS",
             "url": "/emergency",
-            "description": "Emergency escalation and ambulance dispatch"
+            "description": "Call 108 / 102 and raise an emergency referral"
         },
         {
             "name": "OPD Queue",

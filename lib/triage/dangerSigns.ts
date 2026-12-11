@@ -19,7 +19,11 @@
  * danger sign can send a sick mother home, a spurious one costs a second look.
  *
  * The lists follow the danger signs taught to ANMs and ASHAs (MoHFW maternal
- * danger signs; WHO/IMNCI general danger signs for under-fives). They are
+ * danger signs; WHO/IMNCI general danger signs for under-fives), plus the
+ * emergencies any patient can walk in with — chest pain, signs of a stroke,
+ * heavy bleeding, a bite or poisoning, self-harm, a stiff neck with fever,
+ * difficulty in breathing — so an adult with normal readings and one of
+ * those is not sent home as routine. They are
  * decision support and need clinical validation before real use.
  *
  * scripts/verify-danger-signs.mts checks this file.
@@ -29,13 +33,19 @@ export type DangerSignId =
     // Any patient
     | 'CONVULSION'
     | 'UNCONSCIOUS'
+    | 'CHEST_PAIN'
+    | 'STROKE_SIGNS'
+    | 'SEVERE_BLEEDING'
+    | 'SNAKEBITE_POISONING'
+    | 'SELF_HARM'
+    | 'NECK_STIFFNESS'
+    | 'BREATHLESSNESS'
     // Pregnancy
     | 'PV_BLEEDING'
     | 'SEVERE_HEADACHE_BLURRED_VISION'
     | 'SEVERE_ABDOMINAL_PAIN'
     | 'REDUCED_FETAL_MOVEMENT'
     | 'LEAKING_FLUID'
-    | 'BREATHLESSNESS'
     | 'FACE_HAND_SWELLING'
     // Under-fives
     | 'UNABLE_TO_DRINK'
@@ -86,6 +96,68 @@ export const DANGER_SIGNS: DangerSignDef[] = [
             'unconscious*', 'unresponsive*', 'not responding',
             'behosh*', 'beshuddh*',
             'बेहोश*', 'होश नहीं', 'बेशुद्ध*', 'शुद्ध नाही', 'शुद्धीवर नाही',
+        ],
+    },
+    {
+        id: 'CHEST_PAIN', cohort: 'ANY', level: 'critical',
+        label: { en: 'Chest pain or tightness', hi: 'सीने में दर्द या जकड़न', mr: 'छातीत दुखणे किंवा दाब' },
+        terms: [
+            'chest pain', 'pain in chest', 'pain in the chest', 'chest tightness', 'tightness in chest', 'tightness in the chest',
+            'chest discomfort', 'chest heaviness', 'heaviness in chest',
+            'seene me dard', 'seene mein dard', 'sine me dard', 'chhati me dard', 'chhati mein dard', 'chhatit dukh*',
+            'सीने में दर्द*', 'सीने में जकड़न*', 'छाती में दर्द*', 'छातीत दुख*', 'छातीत वेदना*', 'छातीत कळ*', 'छातीत दाब*',
+        ],
+    },
+    {
+        id: 'STROKE_SIGNS', cohort: 'ANY', level: 'critical',
+        label: { en: 'Face drooping, weakness of one side, or slurred speech', hi: 'मुंह टेढ़ा, एक तरफ कमजोरी, या लड़खड़ाती बोली', mr: 'तोंड वाकडे, एका बाजूला अशक्तपणा, किंवा अडखळत बोलणे' },
+        terms: [
+            'face droop*', 'facial droop*', 'drooping face', 'drooping of face', 'mouth deviat*', 'deviation of mouth',
+            'slurred speech', 'slurring', 'one sided weakness', 'weakness of one side', 'weakness on one side',
+            'hemipar*', 'hemipleg*', 'paralys*', 'stroke', 'cva', 'lakwa', 'lakva',
+            'लकवा*', 'पक्षाघात*', 'अर्धांगवायू*', 'मुंह टेढ़ा*', 'तोंड वाकड*', 'एक तरफ कमजोरी*', 'एका बाजूला अशक्तपणा*',
+        ],
+        excludes: ['heat stroke', 'sun stroke', 'heatstroke', 'sunstroke'],
+    },
+    {
+        id: 'SEVERE_BLEEDING', cohort: 'ANY', level: 'critical',
+        label: { en: 'Heavy bleeding, or vomiting / coughing blood', hi: 'बहुत खून बहना, या खून की उल्टी / खांसी में खून', mr: 'खूप रक्तस्त्राव, किंवा रक्ताची उलटी / खोकल्यात रक्त' },
+        // Specific phrases only: a bare "bleeding" is the pregnancy sign's word.
+        terms: [
+            'vomiting blood', 'vomited blood', 'vomits blood', 'blood in vomit', 'coughing blood', 'coughing up blood', 'coughed up blood',
+            'haematemesis', 'hematemesis', 'haemoptysis', 'hemoptysis', 'malaena', 'melena',
+            'heavy bleeding', 'profuse bleeding', 'uncontrolled bleeding', 'severe bleeding', 'bleeding heavily', 'bleeding profusely',
+            'khoon ki ulti', 'khun ki ulti',
+            'खून की उल्टी*', 'खून की उलटी*', 'खांसी में खून*', 'बहुत खून', 'रक्ताची उलटी*', 'खोकल्यात रक्त*', 'खूप रक्तस्त्राव*', 'खूप रक्त',
+        ],
+    },
+    {
+        id: 'SNAKEBITE_POISONING', cohort: 'ANY', level: 'critical',
+        label: { en: 'Snake bite, scorpion sting or poisoning', hi: 'सांप का काटना, बिच्छू का डंक या जहर', mr: 'सर्पदंश, विंचूदंश किंवा विषबाधा' },
+        terms: [
+            'snake bite', 'snakebite', 'snake bitten', 'bitten by snake', 'bitten by a snake', 'scorpion', 'poison*', 'pesticide*', 'insecticide*',
+            'organophosph*', 'kerosene', 'overdose',
+            'saap', 'sanp', 'saanp', 'zeher', 'zahar', 'jahar', 'vish', 'vinchu', 'bichhu',
+            'सांप*', 'साप', 'सापाने*', 'सर्पदंश*', 'बिच्छू*', 'विंचू*', 'जहर*', 'विष', 'विषबाधा*', 'कीटनाशक*',
+        ],
+        excludes: ['food poison*'],
+    },
+    {
+        id: 'SELF_HARM', cohort: 'ANY', level: 'critical',
+        label: { en: 'Self-harm or talk of suicide', hi: 'खुद को नुकसान या आत्महत्या की बात', mr: 'स्वतःला इजा किंवा आत्महत्येचा विचार' },
+        terms: [
+            'suicid*', 'self harm', 'self harmed', 'self inflicted', 'attempted hanging', 'hanging attempt',
+            'atmahatya', 'aatmahatya', 'khudkushi',
+            'आत्महत्या*', 'आत्महत्ये*', 'खुदकुशी*',
+        ],
+    },
+    {
+        id: 'NECK_STIFFNESS', cohort: 'ANY', level: 'critical',
+        label: { en: 'Stiff neck with fever', hi: 'बुखार के साथ गर्दन में अकड़न', mr: 'तापासह मान ताठ होणे' },
+        terms: [
+            'neck stiff*', 'stiff neck', 'neck rigidity', 'nuchal rigidity', 'meningitis',
+            'gardan akad*',
+            'गर्दन अकड़*', 'गर्दन में अकड़न*', 'मान ताठ*', 'मान आखड*',
         ],
     },
     {
@@ -151,7 +223,7 @@ export const DANGER_SIGNS: DangerSignDef[] = [
         ],
     },
     {
-        id: 'BREATHLESSNESS', cohort: 'PREGNANT', level: 'critical',
+        id: 'BREATHLESSNESS', cohort: 'ANY', level: 'critical',
         label: { en: 'Difficulty in breathing', hi: 'सांस लेने में तकलीफ', mr: 'श्वास घेण्यास त्रास' },
         terms: [
             'breathless*', 'difficulty breathing', 'difficulty in breathing', 'breathing difficulty', 'difficult breathing',

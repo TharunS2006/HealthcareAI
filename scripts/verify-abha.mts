@@ -14,6 +14,8 @@
  *   3. REFUSALS     wrong OTP, malformed ABHA number, bad input — clear 400s
  *   4. ABUSE        OTP requests and attempts are capped (429)
  *   5. FAILURE      ABDM unreachable → 502; no credentials → 503, nothing faked
+ *   6. CITIZEN'S TAB the page's client (lib/abha/client.ts) verifies end to end
+ *                   and keeps nothing about the citizen in sessionStorage
  *
  * What this cannot check is ABDM itself: with real sandbox credentials the same
  * client talks to https://abhasbx.abdm.gov.in unchanged.
@@ -159,7 +161,33 @@ check('/health says whether ABHA is configured',
     ((await (await fetch(`${configured.base}/health`)).json()) as { abha: string }).abha === 'configured'
     && ((await (await fetch(`${unconfigured.base}/health`)).json()) as { abha: string }).abha === 'not configured');
 
-[configured, unconfigured, unreachable].forEach(s => s.server.close());
+// ---------------------------------------------------------------------------
+console.log('\n6. THE CITIZEN\'S TAB');
+// ---------------------------------------------------------------------------
+// The page's own client (lib/abha/client.ts), against a fresh relay: section 4
+// used up this number's OTP allowance on the first one.
+const fresh = await serve(createAbdmClient({ ...CLIENT, sessionUrl: `${ABDM_BASE}/gateway/v3/sessions`, abhaBaseUrl: `${ABDM_BASE}/abha/api` }));
+const tab = new Map<string, string>([['nalammesh-citizen', JSON.stringify({ name: 'Left by an earlier build', abhaNumber: '91-4819-7073-XXXX' })]]);
+Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+        getItem: (k: string) => tab.get(k) ?? null,
+        setItem: (k: string, v: string) => void tab.set(k, String(v)),
+        removeItem: (k: string) => void tab.delete(k),
+        clear: () => tab.clear(),
+        key: (i: number) => [...tab.keys()][i] ?? null,
+        get length() { return tab.size; },
+    },
+});
+process.env.NEXT_PUBLIC_MESH_URL = fresh.base;
+const citizenClient = await import('../lib/abha/client');
+check('loading the client clears the citizen record an earlier build left in the tab', !tab.has('nalammesh-citizen'));
+const asked = await citizenClient.requestAbhaOtp(ABHA);
+const verified = asked.ok ? await citizenClient.verifyAbhaOtp(asked.value.txnId, OTP) : asked;
+check('the client verifies a citizen end to end', verified.ok && verified.value.name === 'Test Citizen', JSON.stringify(verified));
+check('…and writes nothing about them to the tab\'s storage (no name, ABHA number or address at rest)', tab.size === 0, [...tab.keys()].join(', '));
+
+[configured, unconfigured, unreachable, fresh].forEach(s => s.server.close());
 abdm.close();
 console.log(failures === 0 ? '\nAll ABHA verification checks passed.\n' : `\n${failures} check(s) FAILED.\n`);
 process.exit(failures === 0 ? 0 : 1);

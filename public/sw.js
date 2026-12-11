@@ -5,6 +5,7 @@
  * Strategy:
  *   • Static export routes (HTML) → network-first, cache fallback (fresh when online, works offline)
  *   • /_next/static/* (content-hashed, immutable) → cache-first (instant + offline safe)
+ *   • API calls and anything sent with credentials → network only, never cached
  *   • Everything else GET → network-first, cache fallback
  *   • Navigation miss → cached shell for that route, else '/' , else offline response
  *
@@ -21,7 +22,7 @@
 // Bump on every change to PRECACHE_URLS — the activate handler deletes caches whose
 // key doesn't match, so a stale client would otherwise keep serving the old app shell
 // and never pick up newly added routes.
-const CACHE_VERSION = 'v4.1.0';
+const CACHE_VERSION = 'v4.2.0';
 
 // Filled in after `next build` by scripts/stamp-service-worker.mjs (npm run build runs
 // it): this build's id, so every deploy installs afresh and caches its own files, and
@@ -223,6 +224,11 @@ self.addEventListener('fetch', (event) => {
 
     // Same-origin only — leave CDN fonts/tiles to the browser HTTP cache
     if (url.origin !== self.location.origin) return;
+
+    // Patient records and staff data come from the APIs, in plain JSON. An API
+    // proxied onto this origin, or any request carrying a token, goes to the
+    // network and is never written to Cache Storage, where it would sit unencrypted.
+    if (url.pathname.startsWith('/api/') || request.headers.has('Authorization')) return;
 
     // Next.js dev HMR + build manifests must always hit the network
     if (url.pathname.includes('/_next/webpack-hmr') || url.pathname.includes('hot-update')) return;

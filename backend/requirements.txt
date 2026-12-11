@@ -16,5 +16,13 @@ python-dotenv>=1.0
 # import without this line.
 httpx>=0.27,<1
 
+# Schema migrations: the service brings its database to the newest revision in
+# backend/migrations at startup (app/migrate.py).
+alembic>=1.13
+
+# Encryption at rest for names, referral text and record payloads when
+# NALAMMESH_RECORD_KEY is set (app/vault.py); also verifies EdDSA session tokens (NALAMMESH_AUTH_PUBLIC_KEY).
+cryptography>=42
+
 # PostgreSQL (production): install requirements-postgres.txt instead, which
 # adds the psycopg driver to everything here.

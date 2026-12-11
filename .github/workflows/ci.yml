@@ -18,7 +18,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     # Production runs the district service on PostgreSQL; verify:postgres
     # drives it against this one (every other suite uses SQLite).
     services:
@@ -101,3 +101,30 @@ jobs:
         run: |
           python -m pip install pip-audit
           pip-audit -r backend/requirements-postgres.txt --progress-spinner off
+
+  # Every exported page, as a visitor and in every role: every control clicked,
+  # Hindi and Marathi, and a 375px phone. Fails on any uncaught error, error
+  # screen, missing file, wrong <html lang>, or a page wider than the phone.
+  # Its own job, so it runs beside the checks above rather than after them.
+  ui-sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      # The evaluation build: the sweep signs in with its demonstration accounts.
+      - name: Build
+        run: npm run build
+
+      - name: Whole-app UI sweep
+        run: npm run check:ui

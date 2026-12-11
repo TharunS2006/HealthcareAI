@@ -60,7 +60,7 @@ export default function NetworkSignIn() {
                     inputMode="numeric"
                     autoComplete="current-password"
                     aria-label="PIN"
-                    maxLength={6}
+                    maxLength={8}
                     value={pin}
                     onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
                     className="w-24 px-2 py-1 border border-amber-400 rounded bg-white font-mono"

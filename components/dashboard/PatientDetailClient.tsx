@@ -27,6 +27,8 @@ import { useSession } from '@/lib/auth/session';
 import { isDistrictWide, ROLE_HOME } from '@/lib/auth/permissions';
 import { useReferralStore } from '@/stores/referralStore';
 import PatientConsentPanel from '@/components/shared/PatientConsentPanel';
+import { useStaffText } from '@/components/shared/useStaffText';
+import DraftTranslationNotice from '@/components/shared/DraftTranslationNotice';
 
 export default function PatientDetailClient() {
     const params = useParams();
@@ -42,6 +44,7 @@ export default function PatientDetailClient() {
     const diagnostics = useFacilityStore(s => s.diagnostics);
     const loadFacilityData = useFacilityStore(s => s.loadAll);
     const home = session ? ROLE_HOME[session.role] : '/';
+    const tx = useStaffText();
 
     // /dashboard/[id] takes precedence; /record?id=… is the runtime-safe route.
     const patientId = (params?.id as string | undefined) || searchParams.get('id') || '';
@@ -98,7 +101,7 @@ export default function PatientDetailClient() {
                 <main className="flex-1 p-8 flex items-center justify-center">
                     <div className="text-center space-y-4">
                         <div className="w-16 h-16 border-4 border-teal-accent border-t-transparent rounded-full animate-spin mx-auto" />
-                        <p className="text-txt-secondary">Loading patient record…</p>
+                        <p className="text-txt-secondary">{tx('rec.loading')}</p>
                     </div>
                 </main>
             </div>
@@ -117,20 +120,12 @@ export default function PatientDetailClient() {
                             </svg>
                         </div>
                         <div>
-                            <h1 className="text-lg font-bold text-[#1F3A6E]">Patient record not found</h1>
+                            <h1 className="text-lg font-bold text-[#1F3A6E]">{tx('rec.notFound')}</h1>
                             <p className="text-sm text-txt-secondary mt-1">
-                                रुग्ण नोंद सापडली नाही.{' '}
-                                {patientId ? (
-                                    <>
-                                        No record matches ID <span className="font-mono font-bold">{patientId}</span> on this device.
-                                    </>
-                                ) : (
-                                    <>No patient ID was supplied.</>
-                                )}
+                                {patientId ? tx('rec.noMatch', { id: patientId }) : tx('rec.noId')}
                             </p>
                             <p className="text-xs text-txt-muted mt-2">
-                                Records are stored locally per device. If this patient was registered on another
-                                device, sync the mesh relay first.
+                                {tx('rec.storedLocally')}
                             </p>
                         </div>
                         <div className="flex gap-2 justify-center pt-1">
@@ -138,13 +133,13 @@ export default function PatientDetailClient() {
                                 href={home}
                                 className="px-4 py-2 bg-[#1F3A6E] hover:bg-[#16294E] text-white font-bold text-sm rounded transition-colors"
                             >
-                                Back to my workspace
+                                {tx('rec.backToWorkspace')}
                             </Link>
                             <Link
                                 href="/opd"
                                 className="px-4 py-2 bg-white border border-[#1F3A6E] text-[#1F3A6E] hover:bg-slate-50 font-bold text-sm rounded transition-colors"
                             >
-                                Register Patient
+                                {tx('rec.registerPatient')}
                             </Link>
                         </div>
                     </div>
@@ -168,13 +163,12 @@ export default function PatientDetailClient() {
                 <Sidebar />
                 <main className="flex-1 p-8 flex items-center justify-center">
                     <div className="surface-card max-w-md w-full p-8 text-center space-y-3">
-                        <h1 className="text-lg font-bold text-[#1F3A6E]">Not permitted</h1>
+                        <h1 className="text-lg font-bold text-[#1F3A6E]">{tx('common.notPermitted')}</h1>
                         <p className="text-sm text-txt-secondary">
-                            This patient is not registered at, or referred to or from, {session?.facilityName ?? 'your facility'}.
-                            Records are shown only to the facilities caring for the patient and to district officers.
+                            {tx('rec.notInvolved', { facility: session?.facilityName ?? tx('rec.yourFacility') })}
                         </p>
                         <Link href={home} className="inline-block px-4 py-2 bg-[#1F3A6E] hover:bg-[#16294E] text-white font-bold text-sm rounded">
-                            Back to my workspace
+                            {tx('rec.backToWorkspace')}
                         </Link>
                     </div>
                 </main>
@@ -196,8 +190,11 @@ export default function PatientDetailClient() {
     const patientReferrals = referrals
         .filter(r => r.patientId === patient.id)
         .sort((a, b) => new Date(b.referredAt).getTime() - new Date(a.referredAt).getTime());
-    const kindLabel: Record<string, string> = {
-        REGISTERED: 'Registration', VISIT: 'Visit', REFERRAL: 'Referral', LAB_ORDER: 'Lab', LAB_RESULT: 'Lab result',
+    const kindLabel = (kind: string) => {
+        const key = `rec.kind.${kind}`;
+        return key === 'rec.kind.REGISTERED' || key === 'rec.kind.VISIT' || key === 'rec.kind.REFERRAL' || key === 'rec.kind.LAB_ORDER' || key === 'rec.kind.LAB_RESULT'
+            ? tx(key)
+            : kind;
     };
 
     return (
@@ -206,13 +203,15 @@ export default function PatientDetailClient() {
 
             <main className="flex-1 p-4 md:p-6 overflow-y-auto min-w-0">
                 <div className="absolute top-0 right-0 w-96 h-96 bg-teal-accent/5 rounded-full blur-3xl -z-10" />
+                {/* This screen has no MobileMenu, where the notice is mounted for the others. */}
+                <DraftTranslationNotice className="max-w-5xl mx-auto mb-4" />
 
                 <div className="max-w-5xl mx-auto">
                     {/* Back Button & Header */}
                     <div className="flex items-center gap-4 mb-6">
                         <button
                             onClick={() => router.push(home)}
-                            aria-label="Back to my workspace"
+                            aria-label={tx('rec.backToWorkspace')}
                             className="p-2 bg-white border border-border-subtle rounded-xl hover:bg-gray-50 transition-colors"
                         >
                             <svg className="w-5 h-5 text-txt-secondary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -233,10 +232,11 @@ export default function PatientDetailClient() {
                             <p className="text-sm text-txt-secondary">
                                 <span className="font-mono">{patient.id}</span>
                                 {patient.abhaId ? <span className="font-mono"> • {patient.abhaId}</span> : null}
-                                {' • '}Registered: {new Date(patient.timestamp).toLocaleString()}
+                                {' • '}{tx('rec.registered', { when: new Date(patient.timestamp).toLocaleString() })}
                             </p>
                         </div>
                         <span className={`px-4 py-2 rounded-full text-sm font-bold ${colors.badge}`}>
+                            {/* Triage colour stays in English on every language. */}
                             {patient.triageStatus} PRIORITY
                         </span>
                     </div>
@@ -254,12 +254,12 @@ export default function PatientDetailClient() {
                                 animate={{ opacity: 1, y: 0 }}
                                 className={`surface-card p-6 border-t-4 ${colors.border}`}
                             >
-                                <h2 className="text-lg font-bold text-emerald-deep mb-4">Vital Signs</h2>
+                                <h2 className="text-lg font-bold text-emerald-deep mb-4">{tx('rec.vitalSigns')}</h2>
                                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                                     <div className="bg-gray-50 p-4 rounded-xl text-center">
                                         <span className="text-xs font-bold text-txt-muted uppercase block">SpO2</span>
-                                        <span className={`text-3xl font-bold font-mono ${patient.vitals.spo2 < 90 ? 'text-status-red' : 'text-emerald-deep'}`}>
-                                            {patient.vitals.spo2}%
+                                        <span className={`font-bold font-mono ${!(patient.vitals.spo2 > 0) ? 'text-sm text-amber-800' : patient.vitals.spo2 < 90 ? 'text-3xl text-status-red' : 'text-3xl text-emerald-deep'}`}>
+                                            {patient.vitals.spo2 > 0 ? `${patient.vitals.spo2}%` : tx('rec.notMeasured')}
                                         </span>
                                     </div>
                                     <div className="bg-gray-50 p-4 rounded-xl text-center">
@@ -287,7 +287,7 @@ export default function PatientDetailClient() {
                                 </div>
                                 {patient.vitals.injuryType && (
                                     <div className="mt-4 p-3 bg-gray-50 rounded-xl">
-                                        <span className="text-xs font-bold text-txt-muted uppercase">Clinical Notes</span>
+                                        <span className="text-xs font-bold text-txt-muted uppercase">{tx('rec.clinicalNotes')}</span>
                                         <p className="text-sm text-emerald-deep font-medium mt-1">{patient.vitals.injuryType}</p>
                                     </div>
                                 )}
@@ -300,12 +300,12 @@ export default function PatientDetailClient() {
                                 transition={{ delay: 0.1 }}
                                 className="surface-card p-6"
                             >
-                                <h2 className="text-lg font-bold text-emerald-deep mb-1">Patient Journey</h2>
+                                <h2 className="text-lg font-bold text-emerald-deep mb-1">{tx('rec.journey')}</h2>
                                 <p className="text-xs text-txt-muted mb-5">
-                                    As recorded on this device{patient.isSynced ? '' : ' — not yet uploaded to the district service'}.
+                                    {patient.isSynced ? tx('rec.asRecorded') : tx('rec.asRecordedNotUploaded')}
                                 </p>
                                 {timeline.length === 0 ? (
-                                    <p className="text-sm text-txt-muted">Nothing has been recorded for this patient yet.</p>
+                                    <p className="text-sm text-txt-muted">{tx('rec.nothingYet')}</p>
                                 ) : (
                                     <ol className="relative border-l-2 border-gray-200 ml-2 space-y-5">
                                         {timeline.map((event, i) => (
@@ -314,7 +314,7 @@ export default function PatientDetailClient() {
                                                 <p className="text-sm font-semibold text-emerald-deep">{event.title}</p>
                                                 {event.detail && <p className="text-xs text-txt-secondary mt-0.5">{event.detail}</p>}
                                                 <p className="text-[11px] text-txt-muted mt-0.5">
-                                                    <span className="font-semibold uppercase tracking-wide">{kindLabel[event.kind]}</span>
+                                                    <span className="font-semibold uppercase tracking-wide">{kindLabel(event.kind)}</span>
                                                     {' · '}{event.at.toLocaleString()}
                                                     {event.actor ? ` · ${event.actor}` : ''}
                                                 </p>
@@ -334,11 +334,11 @@ export default function PatientDetailClient() {
                                 transition={{ delay: 0.2 }}
                                 className="surface-card p-6"
                             >
-                                <h3 className="text-sm font-bold text-emerald-deep mb-3 uppercase tracking-wide">GPS Location</h3>
+                                <h3 className="text-sm font-bold text-emerald-deep mb-3 uppercase tracking-wide">{tx('rec.gps')}</h3>
                                 <div className="bg-gray-50 p-3 rounded-xl font-mono text-sm text-emerald-deep">
                                     <div>Lat: {patient.gps.lat.toFixed(6)}</div>
                                     <div>Lng: {patient.gps.lng.toFixed(6)}</div>
-                                    {patient.gps.accuracy && <div className="text-xs text-txt-muted mt-1">Accuracy: ±{patient.gps.accuracy.toFixed(0)}m</div>}
+                                    {patient.gps.accuracy && <div className="text-xs text-txt-muted mt-1">{tx('rec.accuracy', { m: patient.gps.accuracy.toFixed(0) })}</div>}
                                 </div>
                             </motion.div>
 
@@ -349,21 +349,21 @@ export default function PatientDetailClient() {
                                 transition={{ delay: 0.3 }}
                                 className="surface-card p-6"
                             >
-                                <h3 className="text-sm font-bold text-emerald-deep mb-3 uppercase tracking-wide">Referrals</h3>
+                                <h3 className="text-sm font-bold text-emerald-deep mb-3 uppercase tracking-wide">{tx('rec.referrals')}</h3>
                                 {patientReferrals.length === 0 ? (
-                                    <p className="text-xs text-txt-muted">No referral has been raised for this patient.</p>
+                                    <p className="text-xs text-txt-muted">{tx('rec.noReferral')}</p>
                                 ) : (
                                     <ul className="space-y-2">
                                         {patientReferrals.map(r => (
                                             <li key={r.id} className="text-xs border border-slate-200 rounded p-2.5">
                                                 <p className="font-bold text-emerald-deep">{r.fromFacilityName} → {r.toFacilityName}</p>
-                                                <p className="text-txt-secondary mt-0.5">{STATUS_LABELS[r.status]} · {r.priority} · {new Date(r.referredAt).toLocaleString()}</p>
+                                                <p className="text-txt-secondary mt-0.5">{tx.label('refStatus', r.status, STATUS_LABELS[r.status])} · {r.priority} · {new Date(r.referredAt).toLocaleString()}</p>
                                                 {r.reason && <p className="text-txt-muted mt-0.5 line-clamp-2">{r.reason}</p>}
                                             </li>
                                         ))}
                                     </ul>
                                 )}
-                                <Link href="/referrals" className="mt-3 inline-block text-xs font-bold text-[#1F3A6E] hover:underline">Open the referral board →</Link>
+                                <Link href="/referrals" className="mt-3 inline-block text-xs font-bold text-[#1F3A6E] hover:underline">{tx('rec.openBoard')}</Link>
                             </motion.div>
 
                             {/* Action Buttons */}
@@ -373,7 +373,7 @@ export default function PatientDetailClient() {
                                     className="gov-btn gov-btn-primary w-full py-3"
                                 >
                                     <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" /></svg>
-                                    <span>{showQR ? 'Hide QR Wristband' : 'Generate QR Wristband'}</span>
+                                    <span>{showQR ? tx('rec.hideQr') : tx('rec.showQr')}</span>
                                 </button>
 
                                 <button
@@ -381,7 +381,7 @@ export default function PatientDetailClient() {
                                     className="w-full py-3 bg-white border-2 border-indigo-600 text-indigo-700 font-bold rounded-xl shadow-sm hover:bg-indigo-50 transition-all flex items-center justify-center gap-2"
                                 >
                                     <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
-                                    Inspect ABDM / FHIR R4 Bundle
+                                    {tx('rec.inspectFhir')}
                                 </button>
                             </div>
 

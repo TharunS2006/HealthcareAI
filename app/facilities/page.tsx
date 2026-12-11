@@ -1,6 +1,6 @@
 /**
  * Facility Hierarchy & Service Discovery Directory — NalamMesh
- * Exact 4-Tier Maharashtra Model: Sub-Centre -> PHC -> CHC/SDH -> District Hospital
+ * IPHS 4-Tier Model: Sub-Centre -> PHC -> CHC/SDH -> District Hospital
  * Service locator ("What is available where") with beds, staff and equipment as each
  * facility's record states them — the device's facility list, which the Super Admin
  * maintains, not the demonstration seed the page used to read directly.
@@ -13,13 +13,14 @@ import { motion } from 'framer-motion';
 import Sidebar from '@/components/shared/Sidebar';
 import MobileMenu from '@/components/shared/MobileMenu';
 import Icon from '@/components/gov/Icon';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { facilitiesInUse, useFacilities } from '@/lib/facilities/directory';
+import FacilityListStamp from '@/components/facilities/FacilityListStamp';
 import { FacilityType } from '@/types/facility';
 import { useLanguageStore } from '@/stores/languageStore';
 import { useFacilityStore } from '@/stores/facilityStore';
 import { useSession } from '@/lib/auth/session';
 import { canAccessRoute } from '@/lib/auth/permissions';
-import { districtSuffix } from '@/lib/config/deployment';
+import { districtSuffix, governmentLine } from '@/lib/config/deployment';
 import Link from 'next/link';
 
 export default function FacilitiesPage() {
@@ -30,13 +31,14 @@ export default function FacilitiesPage() {
     const [selectedTier, setSelectedTier] = useState<FacilityType | 'ALL'>('ALL');
     const [serviceFilter, setServiceFilter] = useState<string>('ALL');
     const [searchQuery, setSearchQuery] = useState('');
-    const { facilities: stored, loadAll } = useFacilityStore();
+    const loadAll = useFacilityStore(s => s.loadAll);
     useEffect(() => {
         void loadAll();
     }, [loadAll]);
     // The seed list only until the device's own facility records have loaded.
-    const network = stored.length > 0 ? stored : FACILITY_NETWORK;
-    const [selectedId, setSelectedId] = useState(FACILITY_NETWORK[0]?.id ?? '');
+    // A retired facility offers nothing to find, so it is not listed.
+    const network = facilitiesInUse(useFacilities());
+    const [selectedId, setSelectedId] = useState(() => network[0]?.id ?? '');
     const selectedFacility = network.find(f => f.id === selectedId) ?? network[0];
     const session = useSession();
     const mayRefer = canAccessRoute(session?.role ?? null, '/referrals');
@@ -110,7 +112,7 @@ export default function FacilitiesPage() {
     };
 
     const txt = {
-        deptTag: isEn ? 'Government of Maharashtra • Public Health Facility Hierarchy & Directory' : isHi ? 'महाराष्ट्र सरकार • स्वास्थ्य केंद्र पदानुक्रम एवं निर्देशिका' : 'महाराष्ट्र शासन • सार्वजनिक आरोग्य केंद्र रचना व निर्देशिका',
+        deptTag: governmentLine(language, isEn ? 'Public Health Facility Hierarchy & Directory' : isHi ? 'स्वास्थ्य केंद्र पदानुक्रम एवं निर्देशिका' : 'सार्वजनिक आरोग्य केंद्र रचना व निर्देशिका'),
         title: isEn ? '4-Tier Facility Hierarchy & Service Directory' : isHi ? '४-स्तरीय स्वास्थ्य केंद्र निर्देशिका एवं सेवा खोज' : '४-स्तरीय आरोग्य केंद्र निर्देशिका व सेवा शोधक',
         subTitle: isEn
             ? 'Sub-Centre (SC) → Primary Health Centre (PHC) → CHC/SDH → District Hospital (DH)'
@@ -153,6 +155,7 @@ export default function FacilitiesPage() {
                             <p className="text-xs text-txt-secondary mt-0.5">
                                 {txt.subTitle}
                             </p>
+                            <FacilityListStamp className="mt-1" />
                         </div>
 
                         <div className="flex items-center gap-2 text-xs">

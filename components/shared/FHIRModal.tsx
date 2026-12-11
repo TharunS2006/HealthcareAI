@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Patient } from '@/types/patient';
 import { generateFHIRBundle } from '@/lib/fhir';
+import { useFacilities } from '@/lib/facilities/directory';
 import Icon from '@/components/gov/Icon';
 import toast from 'react-hot-toast';
 
@@ -22,6 +23,7 @@ interface FHIRModalProps {
 export default function FHIRModal({ patient, isOpen, onClose }: FHIRModalProps) {
     const [copied, setCopied] = useState(false);
     const [selectedTab, setSelectedTab] = useState<'RESOURCES' | 'RAW_JSON' | 'ABDM_MILESTONES'>('RESOURCES');
+    const districtHospital = useFacilities().find(f => f.type === 'DH');
 
     if (!isOpen || !patient) return null;
 
@@ -260,7 +262,7 @@ export default function FHIRModal({ patient, isOpen, onClose }: FHIRModalProps) 
                                                 Milestone 3 (M3): Health Information User (HIU)
                                             </strong>
                                             <p className="mt-0.5">
-                                                Roadmap: will let apex specialists at District Hospital Ahilyanagar pull previous care records across facilities with cryptographic consent verification once ABDM HIU integration is enabled — not yet live.
+                                                Roadmap: will let apex specialists at {districtHospital?.name ?? 'the District Hospital'} pull previous care records across facilities with cryptographic consent verification once ABDM HIU integration is enabled — not yet live.
                                             </p>
                                         </div>
                                     </div>

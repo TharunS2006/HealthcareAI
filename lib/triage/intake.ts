@@ -8,6 +8,12 @@
  * (SpO2, pulse, both blood-pressure numbers, respiratory rate, AVPU) must be
  * entered; temperature and glucose are recorded only if measured.
  *
+ * A sub-centre does not always have a working oximeter or a cuff that fits.
+ * SpO2, blood pressure and respiratory rate can each be marked "could not be
+ * measured": the patient is still registered and triaged, the reading stays
+ * absent, and triage then never rates them routine (lib/triage/model.ts).
+ * Pulse and AVPU need no equipment and are always required.
+ *
  * scripts/verify-intake.mts checks this.
  */
 
@@ -33,12 +39,16 @@ export interface IntakeDraft {
     complaint: string;
     /** Danger signs ticked on the form; only those that apply to the patient's cohort are kept. */
     dangerSigns: DangerSignId[];
+    /** Readings the worker marked "could not be measured". */
+    unmeasured?: Unmeasurable[];
 }
+
+export type Unmeasurable = NonNullable<Vitals['notMeasured']>[number];
 
 export const EMPTY_INTAKE: IntakeDraft = {
     spo2: '', pulse: '', systolic: '', diastolic: '', respiratoryRate: '',
     temperature: '', glucose: '', avpu: '',
-    pregnant: false, gestationalWeeks: '', child: false, childAgeMonths: '', complaint: '', dangerSigns: [],
+    pregnant: false, gestationalWeeks: '', child: false, childAgeMonths: '', complaint: '', dangerSigns: [], unmeasured: [],
 };
 
 /** What a field needs to be — the key names the field for the form. */
@@ -80,14 +90,19 @@ function read(draft: IntakeDraft, field: RangedField, required: boolean, problem
     return value;
 }
 
-/** Parse and check the intake. Vitals only when there is nothing to fix. */
-export function readIntake(draft: IntakeDraft): { vitals: Vitals | null; problems: IntakeProblem[] } {
+/**
+ * Parse and check the intake. Vitals only when there is nothing to fix.
+ * `ageYears` is the age from the registration form; with it the vitals are
+ * judged against limits for that age.
+ */
+export function readIntake(draft: IntakeDraft, ageYears?: number): { vitals: Vitals | null; problems: IntakeProblem[] } {
     const problems: IntakeProblem[] = [];
-    const spo2 = read(draft, 'spo2', true, problems);
+    const skip = new Set(draft.unmeasured ?? []);
+    const spo2 = skip.has('spo2') ? undefined : read(draft, 'spo2', true, problems);
     const heartRate = read(draft, 'pulse', true, problems);
-    const systolic = read(draft, 'systolic', true, problems);
-    const diastolic = read(draft, 'diastolic', true, problems);
-    const respiratoryRate = read(draft, 'respiratoryRate', true, problems);
+    const systolic = skip.has('bloodPressure') ? undefined : read(draft, 'systolic', true, problems);
+    const diastolic = skip.has('bloodPressure') ? undefined : read(draft, 'diastolic', true, problems);
+    const respiratoryRate = skip.has('respiratoryRate') ? undefined : read(draft, 'respiratoryRate', true, problems);
     const temperature = read(draft, 'temperature', false, problems);
     const bloodGlucose = read(draft, 'glucose', false, problems);
     const gestationalWeeks = draft.pregnant ? read(draft, 'gestationalWeeks', false, problems) : undefined;
@@ -99,18 +114,35 @@ export function readIntake(draft: IntakeDraft): { vitals: Vitals | null; problem
     if (!draft.avpu) problems.push({ field: 'avpu', message: 'Consciousness (AVPU) — not chosen' });
     if (draft.pregnant && draft.child) problems.push({ field: 'child', message: 'A patient cannot be both pregnant and an under-five child' });
 
-    if (problems.length > 0 || spo2 === undefined || heartRate === undefined || systolic === undefined || diastolic === undefined || respiratoryRate === undefined || !draft.avpu) {
+    // The age and the under-five box must agree, or the child is judged on the
+    // wrong limits: a two-year-old on a schoolchild's, or a nine-year-old on a toddler's.
+    const age = typeof ageYears === 'number' && Number.isFinite(ageYears) && ageYears >= 0 ? ageYears : undefined;
+    if (age !== undefined && draft.child && age > 5) {
+        problems.push({ field: 'child', message: `Age is ${age} years — untick "child under five", or correct the age` });
+    }
+    if (age !== undefined && !draft.child && age < 5) {
+        problems.push({ field: 'child', message: `Age is ${age} years — tick "child under five" and enter the age in months` });
+    }
+
+    if (problems.length > 0 || heartRate === undefined || !draft.avpu) {
         return { vitals: null, problems };
     }
+    const notMeasured: Unmeasurable[] = [];
+    if (spo2 === undefined) notMeasured.push('spo2');
+    if (systolic === undefined || diastolic === undefined) notMeasured.push('bloodPressure');
+    if (respiratoryRate === undefined) notMeasured.push('respiratoryRate');
 
     const applicable = new Set(dangerSignsFor({ pregnant: draft.pregnant, child: draft.child }).map(d => d.id));
     const ticked = (draft.dangerSigns ?? []).filter(id => applicable.has(id));
 
     const vitals: Vitals = {
-        spo2,
+        // 0 is "not recorded" throughout the app; see Vitals.notMeasured.
+        spo2: spo2 ?? 0,
         heartRate,
-        bloodPressure: { systolic, diastolic },
-        respiratoryRate,
+        ...(systolic !== undefined && diastolic !== undefined ? { bloodPressure: { systolic, diastolic } } : {}),
+        ...(respiratoryRate !== undefined ? { respiratoryRate } : {}),
+        ...(age !== undefined ? { ageYears: age } : {}),
+        ...(notMeasured.length ? { notMeasured } : {}),
         consciousness: draft.avpu,
         injuryType: draft.complaint.trim(),
         ...(temperature !== undefined ? { temperature } : {}),

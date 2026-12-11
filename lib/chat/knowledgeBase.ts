@@ -14,7 +14,7 @@
  * directly — run it after touching either file.
  */
 
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { getFacilities } from '@/lib/facilities/directory';
 import { getEntitlements, TIER_SERVICE_SCHEDULE, nextOccurrence } from '@/lib/data/patientServices';
 import type { FacilityType } from '@/types/facility';
 import type { Language } from '@/stores/languageStore';
@@ -63,9 +63,9 @@ export interface FacilitySummary {
     contact: string;
 }
 
-/** Every facility, reduced to what the assistant is allowed to state. */
+/** Every facility on this device's list, reduced to what the assistant is allowed to state. */
 export function listFacilities(): FacilitySummary[] {
-    return FACILITY_NETWORK.map((f) => ({
+    return getFacilities().map((f) => ({
         id: f.id,
         name: f.name,
         tier: f.type,

@@ -24,6 +24,7 @@ function reachable(url: string): string {
 }
 import { colourForPatient, colourForPriority } from '@/lib/care/priority';
 import type { Patient, ReferralRecord } from '@/types/patient';
+import type { FacilityRecordKind } from '@/lib/db';
 
 export type UploadOutcome =
     | { ok: true; duplicate: boolean; updated: boolean }
@@ -493,4 +494,123 @@ export async function fetchAllStoreRecords<T>(table: 'patient_records' | 'care_r
     }
     // More than MAX_STORE_PAGES pages: say so rather than pretend this is all.
     return { ok: false, reason: 'error' };
+}
+
+// ── a facility's working records ────────────────────────────────────────────
+// Queue tokens, appointments, stock lines, diagnostic orders, maintenance
+// tickets and the facility's bed/equipment report.
+
+// One definition, in lib/db.ts, so the two cannot drift apart.
+export type { FacilityRecordKind };
+
+/**
+ * Send one facility working record to the district service, so it outlives the
+ * device it was made on. `id` is the record's key (lib/db.ts facilityRecordKey:
+ * the facility's id for its bed report). `changedAt` is when the worker made the
+ * change; the service keeps whichever copy is newer.
+ */
+export function uploadFacilityRecord(
+    kind: FacilityRecordKind,
+    id: string,
+    record: { facilityId: string },
+    changedAt: string,
+): Promise<UploadOutcome> {
+    return post('/api/v1/records/facility', {
+        kind,
+        id,
+        facility_id: record.facilityId,
+        updated_at: changedAt,
+        payload: record,
+    });
+}
+
+type ReadFailure = { ok: false; reason: 'offline' | 'unreachable' | 'timeout' | 'error' | 'forbidden' | 'no-session' };
+
+async function getJson<T>(path: string, valid: (data: unknown) => boolean): Promise<{ ok: true; data: T } | ReadFailure> {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return { ok: false, reason: 'offline' };
+    if (!hasCloudIdentity()) return { ok: false, reason: 'no-session' };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+        const response = await fetch(reachable(`${reportingBaseUrl()}${path}`), {
+            signal: controller.signal,
+            headers: identityProvider(),
+        });
+        if (response.status === 401 || response.status === 403) return { ok: false, reason: 'forbidden' };
+        if (!response.ok) return { ok: false, reason: 'error' };
+        const data: unknown = await response.json();
+        return valid(data) ? { ok: true, data: data as T } : { ok: false, reason: 'error' };
+    } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return { ok: false, reason: 'timeout' };
+        return { ok: false, reason: 'unreachable' };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+export type FacilityRecordsResult<T> = { ok: true; records: T[] } | ReadFailure;
+
+/**
+ * The working records of one kind the district service holds for a facility,
+ * changed in the last `sinceDays` days — what a replacement device restores.
+ */
+export async function fetchFacilityRecords<T>(
+    facilityId: string,
+    kind: FacilityRecordKind,
+    sinceDays = 30,
+): Promise<FacilityRecordsResult<T>> {
+    const query = new URLSearchParams({ facility_id: facilityId, kind, since_days: String(sinceDays) });
+    const result = await getJson<{ records: T[] }>(
+        `/api/v1/records/facility?${query}`,
+        data => Array.isArray((data as { records?: unknown } | null)?.records),
+    );
+    return result.ok ? { ok: true, records: result.data.records } : result;
+}
+
+// ── district totals, counted by the service ─────────────────────────────────
+
+export interface FacilityLoad {
+    facility_id: string;
+    patients: number;
+    red: number;
+    yellow: number;
+    green: number;
+    referrals_out: number;
+    referrals_in: number;
+    queue_tokens: number;
+    appointments: number;
+    stock_lines: number;
+    last_received_at: string | null;
+}
+
+export interface RecordsSummary {
+    window_days: number;
+    generated_at: string;
+    facilities_reporting: number;
+    patients: number;
+    triage: { red: number; yellow: number; green: number };
+    untriaged: number;
+    referrals_raised: number;
+    referrals_open: number;
+    referrals_completed: number;
+    referrals_cancelled: number;
+    facilities: FacilityLoad[];
+}
+
+export type RecordsSummaryResult = { ok: true; summary: RecordsSummary } | ReadFailure;
+
+/**
+ * District totals counted by the district service from every facility's
+ * uploaded records — not from whatever happens to be on the asking device.
+ * Counts only; the answer names no patient.
+ */
+export async function fetchRecordsSummary(days = 30): Promise<RecordsSummaryResult> {
+    const result = await getJson<RecordsSummary>(
+        `/api/v1/district/records-summary?days=${days}`,
+        data => {
+            const d = data as Partial<RecordsSummary> | null;
+            return Boolean(d) && typeof d!.patients === 'number' && Array.isArray(d!.facilities) && typeof d!.triage === 'object';
+        },
+    );
+    return result.ok ? { ok: true, summary: result.data } : result;
 }

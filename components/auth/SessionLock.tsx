@@ -202,7 +202,7 @@ export default function SessionLock() {
                     type="password"
                     inputMode="numeric"
                     autoComplete="current-password"
-                    maxLength={6}
+                    maxLength={8}
                     value={pin}
                     // Read-only while a PIN is being checked: the field is cleared
                     // when the answer comes, so typing meanwhile would be lost.

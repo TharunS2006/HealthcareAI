@@ -1,6 +1,6 @@
 /**
  * GovPortalFooter — Government portal footer, laid out to GIGW 3.0
- * Standard Indian Government & Maharashtra Public Health Department Attribution
+ * Standard Indian Government & deploying Public Health Department attribution (config/district.json)
  * Full Trilingual Localization: English, Marathi, Hindi
  */
 
@@ -10,7 +10,7 @@ import Link from 'next/link';
 import StateEmblem from '@/components/gov/StateEmblem';
 import { PRODUCTION } from '@/lib/config/mode';
 import { useLanguageStore } from '@/stores/languageStore';
-import { dep } from '@/lib/config/deployment';
+import { DEPLOYMENT, dep } from '@/lib/config/deployment';
 
 export default function GovPortalFooter() {
     const { language } = useLanguageStore();
@@ -34,12 +34,10 @@ export default function GovPortalFooter() {
         maternal: isEn ? 'Janani Shishu:' : isHi ? 'मातृ व शिशु:' : 'जननी शिशु:',
         healthAdvise: isEn ? 'Health Advice:' : isHi ? 'स्वास्थ्य सलाह:' : 'आरोग्य सल्ला:',
         childLine: isEn ? 'Child Helpline:' : isHi ? 'बाल हेल्पलाइन:' : 'बाल हेल्पलाइन:',
-        stateGov: isEn ? 'Government of Maharashtra' : isHi ? 'महाराष्ट्र सरकार' : 'महाराष्ट्र शासन',
-        address: isEn
-            ? 'Department of Public Health, Mantralaya, Mumbai 400 032. National Health Mission (NHM) Maharashtra.'
-            : isHi
-            ? 'सार्वजनिक स्वास्थ्य विभाग, मंत्रालय, मुंबई ४०० ०३२. राष्ट्रीय स्वास्थ्य मिशन (NHM) महाराष्ट्र।'
-            : 'सार्वजनिक आरोग्य विभाग, मंत्रालय, मुंबई ४०० ०३२. राष्ट्रीय आरोग्य अभियान (NHM) महाराष्ट्र.',
+        stateGov: dep('government', language),
+        // "<department>, <address>. <programme> (<tag>)." — the address is left
+        // out when config/district.json gives none.
+        address: `${dep('authority', language)}${dep('authorityAddress', language) ? `, ${dep('authorityAddress', language)}` : ''}${isHi ? '।' : '.'} ${dep('programme', language)} (${DEPLOYMENT.programmeShort})${isHi ? '।' : '.'}`,
         importantPortals: isEn ? 'Important Portals' : isHi ? 'महत्वपूर्ण पोर्टल्स' : 'महत्वाच्या लिंक्स (Important Portals)',
         p1: isEn ? 'Ministry of Health & Family Welfare' : isHi ? 'स्वास्थ्य एवं परिवार कल्याण मंत्रालय' : 'आरोग्य व कुटुंब कल्याण मंत्रालय',
         p2: isEn ? 'Ayushman Bharat Digital Mission (ABDM)' : isHi ? 'आयुष्मान भारत डिजिटल मिशन (ABDM)' : 'आयुष्मान भारत डिजिटल मिशन (ABDM)',
@@ -58,15 +56,15 @@ export default function GovPortalFooter() {
         // Only a build the department itself deploys may speak in its name.
         rights: PRODUCTION
             ? (isEn
-                ? `© ${currentYear} NalamMesh • Department of Public Health, Government of Maharashtra. All rights reserved.`
+                ? `© ${currentYear} NalamMesh • ${dep('authority', language)}, ${dep('government', language)}. All rights reserved.`
                 : isHi
-                ? `© ${currentYear} नलममेश • सार्वजनिक स्वास्थ्य विभाग, महाराष्ट्र सरकार। सर्वाधिकार सुरक्षित।`
-                : `© ${currentYear} नलममेश • सार्वजनिक आरोग्य विभाग, महाराष्ट्र शासन. सर्व हक्क राखीव.`)
+                ? `© ${currentYear} नलममेश • ${dep('authority', language)}, ${dep('government', language)}। सर्वाधिकार सुरक्षित।`
+                : `© ${currentYear} नलममेश • ${dep('authority', language)}, ${dep('government', language)}. सर्व हक्क राखीव.`)
             : (isEn
-                ? `© ${currentYear} NalamMesh team (SIH 2026, Team TechDevs_6). A prototype — not an official Government of Maharashtra website.`
+                ? `© ${currentYear} NalamMesh team (SIH 2026, Team TechDevs_6). A prototype — not an official ${dep('government', language)} website.`
                 : isHi
-                ? `© ${currentYear} नलममेश टीम (SIH 2026, टीम TechDevs_6)। एक प्रोटोटाइप — महाराष्ट्र सरकार की आधिकारिक वेबसाइट नहीं।`
-                : `© ${currentYear} नलममेश टीम (SIH 2026, टीम TechDevs_6). एक प्रोटोटाइप — महाराष्ट्र शासनाचे अधिकृत संकेतस्थळ नाही.`),
+                ? `© ${currentYear} नलममेश टीम (SIH 2026, टीम TechDevs_6)। एक प्रोटोटाइप — ${dep('government', language)} की आधिकारिक वेबसाइट नहीं।`
+                : `© ${currentYear} नलममेश टीम (SIH 2026, टीम TechDevs_6). एक प्रोटोटाइप — ${dep('government', language)} यांचे अधिकृत संकेतस्थळ नाही.`),
         // Say who built it and what it aims for — not an NIC credit or a
         // compliance certificate nobody has issued.
         designedBy: isEn
