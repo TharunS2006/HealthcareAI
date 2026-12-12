@@ -17,7 +17,10 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04, where Playwright 1.56 cannot install
+    # Chromium, so the accessibility, offline and production-flow checks could
+    # not run at all. Move up together with a Playwright release that supports it.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Production runs the district service on PostgreSQL; verify:postgres
     # drives it against this one (every other suite uses SQLite).
