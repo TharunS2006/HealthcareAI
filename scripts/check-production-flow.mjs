@@ -359,6 +359,10 @@ try {
     await anm.page.getByText(/GEN-\d+/).first().waitFor({ timeout: 60000 }).catch(() => {});
     await until(async () => (await patientsOn(anm.page)).waiting === 0, 'the upload to the district service', 30000).catch(() => {});
     check('with the relay down, the new patient still reaches the district service', (await patientsOn(anm.page)).waiting === 0);
+    // The old phone is lost: it must not hand the record over through the relay
+    // once the relay is back, or the replacement already holds it and has
+    // nothing to restore from the district service.
+    await anm.context.close();
     relay = startRelay('999999');
     await until(() => healthy(`${RELAY}/health`), 'the relay, back');
     const replacement = await device('replacement');
