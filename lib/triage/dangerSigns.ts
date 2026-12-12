@@ -15,8 +15,9 @@
  * Text matching is deliberately biased toward finding a sign. A sign is
  * dropped only when it is plainly negated ("no bleeding", "denies headache",
  * "रक्तस्त्राव नाही", "खून नहीं"), and a negation that cannot be tied to the sign
- * ("bleeding not stopping", "खून बंद नहीं हो रहा") leaves it standing: a missed
- * danger sign can send a sick mother home, a spurious one costs a second look.
+ * ("bleeding not stopping", "खून बंद नहीं हो रहा", "khoon nahi ruk raha") leaves it
+ * standing: a missed danger sign can send a sick mother home, a spurious one
+ * costs a second look.
  *
  * The lists follow the danger signs taught to ANMs and ASHAs (MoHFW maternal
  * danger signs; WHO/IMNCI general danger signs for under-fives). They are
@@ -73,11 +74,11 @@ export const DANGER_SIGNS: DangerSignDef[] = [
         id: 'CONVULSION', cohort: 'ANY', level: 'critical',
         label: { en: 'Convulsion / fit (now or since the illness began)', hi: 'दौरा / झटके (अभी या बीमारी में)', mr: 'आकडी / झटके (आता किंवा आजारात)' },
         terms: [
-            'fit', 'fits', 'convuls*', 'seizur*', 'eclampsia', 'eclamptic',
+            'fit', 'fits', 'fitting', 'convuls*', 'seizur*', 'eclampsia', 'eclamptic',
             'jhatke', 'jhatka', 'daura', 'daure', 'mirgi', 'akadi', 'aakadi',
             'दौरा', 'दौरे', 'दौरों*', 'झटके*', 'झटका*', 'मिर्गी*', 'आकडी*', 'फिट', 'फिट्स', 'फेफरे*',
         ],
-        excludes: ['fit and fine', 'fit for', 'physically fit', 'medically fit', 'fit to', 'keep fit'],
+        excludes: ['fit and fine', 'fit and well', 'fit for', 'physically fit', 'medically fit', 'otherwise fit', 'is fit', 'looks fit', 'feels fit', 'feeling fit', 'fit to', 'keep fit'],
     },
     {
         id: 'UNCONSCIOUS', cohort: 'ANY', level: 'critical',
@@ -316,10 +317,20 @@ function negatedBefore(words: string[], start: number): boolean {
     return false;
 }
 
+/**
+ * Verbs that turn a following negator into "the sign goes on": in "खून नहीं रुक
+ * रहा" (bleeding not stopping) and "sir dard nahi ja raha" (headache not going
+ * away) the negation is about the verb, not the sign, and the sign stands.
+ */
+const PERSISTS = new Set([
+    'रुक', 'रुकता', 'रुकती', 'रुका', 'रुकी', 'थम', 'थमता', 'थमती', 'जा', 'जाता', 'जाती', 'कम', 'ठीक', 'बंद', 'सुधर', 'सुधरता', 'सुधरती',
+    'ruk', 'rukta', 'rukti', 'tham', 'thamta', 'ja', 'jata', 'jati', 'kam', 'theek', 'thik', 'band', 'sudhar',
+]);
+
 function negatedAfter(words: string[], end: number): boolean {
     for (let j = end, steps = 0; j < words.length && steps < 3; j++, steps++) {
         const w = words[j];
-        if (NEG_AFTER.has(w)) return true;
+        if (NEG_AFTER.has(w)) return !PERSISTS.has(words[j + 1] ?? '');
         if (!AUX.has(w)) return false;
     }
     return false;

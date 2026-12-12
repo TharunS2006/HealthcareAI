@@ -30,10 +30,15 @@ const textCases: Array<[string, { pregnant: boolean; child: boolean }, string[]]
     ['बच्चा दूध नहीं पी रहा', CHILD, ['UNABLE_TO_DRINK']],
     ['पसली चल रही है', CHILD, ['CHEST_INDRAWING']],
     ['vomits everything, very lethargic', CHILD, ['VOMITS_EVERYTHING', 'LETHARGIC']],
+    ['child fitting since 10 minutes', CHILD, ['CONVULSION']],
     // A negation that is not about the sign leaves it standing
     ['bleeding not stopping', PREG, ['PV_BLEEDING']],
     ['खून बंद नहीं हो रहा', PREG, ['PV_BLEEDING']],
     ['no relief, bleeding continues', PREG, ['PV_BLEEDING']],
+    // Hindi puts the negator before the verb: the bleeding is not stopping, the headache not going.
+    ['खून नहीं रुक रहा', PREG, ['PV_BLEEDING']],
+    ['khoon nahi ruk raha', PREG, ['PV_BLEEDING']],
+    ['sir dard nahi ja raha', PREG, ['SEVERE_HEADACHE_BLURRED_VISION']],
     // Plainly negated
     ['no headache, no bleeding, came for routine ANC', PREG, []],
     ['denies headache or blurred vision', PREG, []],
@@ -41,9 +46,15 @@ const textCases: Array<[string, { pregnant: boolean; child: boolean }, string[]]
     ['रक्तस्त्राव होत नाही', PREG, []],
     ['खून नहीं है', PREG, []],
     ['no h/o fits', ADULT, []],
+    ['खून नहीं आया', PREG, []],
+    ['khoon nahi aaya', PREG, []],
+    ['रक्तस्त्राव नाही आणि डोकेदुखी नाही', PREG, []],
     // Means something else
     ['खून की कमी है', PREG, []],
     ['physically fit, routine check-up', ADULT, []],
+    ['came for BP check, otherwise fit', ADULT, []],
+    ['fit and well', ADULT, []],
+    ['she is fit now', ADULT, []],
     // Pregnancy signs are not read for a man with a headache
     ['severe headache', ADULT, []],
 ];
@@ -70,6 +81,8 @@ const triageCases: Array<[string, any, 'RED' | 'YELLOW' | 'GREEN']> = [
     ['ticked convulsion, empty complaint', { ...normal, isPregnant: true, injuryType: '', dangerSigns: ['CONVULSION'] }, 'RED'],
     ['ticked chest indrawing, child', { ...normal, childAgeMonths: 14, heartRate: 110, respiratoryRate: 30, bloodPressure: { systolic: 95, diastolic: 60 }, injuryType: '', dangerSigns: ['CHEST_INDRAWING'] }, 'RED'],
     ['negated signs, pregnant, normal vitals', { ...normal, isPregnant: true, injuryType: 'no headache, no bleeding' }, 'GREEN'],
+    ['Hindi "bleeding not stopping", pregnant, normal vitals', { ...normal, isPregnant: true, injuryType: 'khoon nahi ruk raha' }, 'RED'],
+    ['"otherwise fit", adult, normal vitals', { ...normal, injuryType: 'came for BP check, otherwise fit' }, 'GREEN'],
     ['face swelling only, pregnant', { ...normal, isPregnant: true, injuryType: 'चेहरे पर सूजन' }, 'YELLOW'],
 ];
 for (const [name, v, want] of triageCases) {
