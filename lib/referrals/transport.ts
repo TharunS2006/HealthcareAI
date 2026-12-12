@@ -67,30 +67,44 @@ export function wireOf(s: StaffSession | null): WireActor | null {
 const CHANNEL_NAME = 'nalammesh-sync';
 const LAST_SEEN_KEY = 'nalammesh-referral-sync-at';
 
-let channel: BroadcastChannel | null = null;
-const handlers = new Set<(message: SyncMessage) => void>();
+/**
+ * A subscriber may return whether the message is now stored on this device:
+ * `false`, or a throw, means it is not. Returning nothing counts as handled.
+ */
+export type SyncHandler = (message: SyncMessage) => void | boolean | Promise<void | boolean>;
 
-function dispatch(message: SyncMessage): void {
-    handlers.forEach(handler => {
+let channel: BroadcastChannel | null = null;
+const handlers = new Set<SyncHandler>();
+
+/**
+ * Hand a message to every subscriber. Each is called at once, as before; the
+ * promise resolves true once every one has stored it, and false if any could
+ * not — or if nobody is listening, since then nothing stored it either.
+ */
+async function dispatch(message: SyncMessage): Promise<boolean> {
+    if (handlers.size === 0) return false;
+    const stored = await Promise.all([...handlers].map(async handler => {
         try {
-            handler(message);
+            return (await handler(message)) !== false;
         } catch (error) {
             console.error('Sync handler failed:', error);
+            return false;
         }
-    });
+    }));
+    return stored.every(Boolean);
 }
 
 function getChannel(): BroadcastChannel | null {
     if (typeof BroadcastChannel === 'undefined') return null;
     if (!channel) {
         channel = new BroadcastChannel(CHANNEL_NAME);
-        channel.onmessage = (event: MessageEvent<SyncMessage>) => dispatch(event.data);
+        channel.onmessage = (event: MessageEvent<SyncMessage>) => void dispatch(event.data);
     }
     return channel;
 }
 
 /** Subscribe to changes arriving from other tabs, other devices or the relay. */
-export function onSyncMessage(handler: (message: SyncMessage) => void): () => void {
+export function onSyncMessage(handler: SyncHandler): () => void {
     handlers.add(handler);
     getChannel();
     return () => {
@@ -245,7 +259,7 @@ export function publishUser(user: StaffUser, actor: WireActor | null): Promise<R
  * hear about it through the relay's existing data:reset broadcast.
  */
 export function announceReset(): void {
-    dispatch({ kind: 'reset' });
+    void dispatch({ kind: 'reset' });
     getChannel()?.postMessage({ kind: 'reset' } satisfies SyncMessage);
 }
 
@@ -257,14 +271,25 @@ interface CatchUpBatch {
     serverTime?: number;
 }
 
-/** Apply what the relay sent; `cursor` is the key of the user who asked, read when they asked. */
-function applyBatch(batch: CatchUpBatch | undefined, cursor: string | null): void {
+/**
+ * Apply what the relay sent; `cursor` is the key of the user who asked, read when they asked.
+ *
+ * The catch-up point moves only once every referral in the batch is stored on
+ * this device. Moving it first lost referrals: a page closed or reloaded in the
+ * moment between (a new phone's first sign-in, then straight to another screen)
+ * left the point past a referral that was never saved, so the relay was never
+ * asked for it again. Capacity, tickets and the directory come whole with every
+ * batch, so they do not hold the point back. Exported for verify:referral-catchup.
+ */
+export async function applyBatch(batch: CatchUpBatch | undefined, cursor: string | null): Promise<void> {
     if (!batch) return;
-    batch.referrals?.forEach(r => dispatch({ kind: 'referral', referral: r.referral, notifications: r.notifications ?? [] }));
-    batch.resources?.forEach(resources => dispatch({ kind: 'resources', resources }));
-    batch.tickets?.forEach(ticket => dispatch({ kind: 'ticket', ticket }));
-    batch.users?.forEach(user => dispatch({ kind: 'user', user }));
-    if (typeof batch.serverTime === 'number') writeLastSeen(cursor, batch.serverTime);
+    const referrals = Promise.all((batch.referrals ?? []).map(r =>
+        dispatch({ kind: 'referral', referral: r.referral, notifications: r.notifications ?? [] })));
+    batch.resources?.forEach(resources => void dispatch({ kind: 'resources', resources }));
+    batch.tickets?.forEach(ticket => void dispatch({ kind: 'ticket', ticket }));
+    batch.users?.forEach(user => void dispatch({ kind: 'user', user }));
+    const stored = await referrals;
+    if (typeof batch.serverTime === 'number' && stored.every(Boolean)) writeLastSeen(cursor, batch.serverTime);
 }
 
 /**
@@ -286,16 +311,16 @@ export function startTransport(onReachable: () => void): () => void {
         identify();
         const cursor = lastSeenKey();
         socket.timeout(8000).emit('referral:catchup', { since: readLastSeen(cursor) }, (err: Error | null, batch?: CatchUpBatch) => {
-            if (!err) applyBatch(batch, cursor);
+            if (!err) void applyBatch(batch, cursor);
         });
         onReachable();
     };
 
     const onReferral = (m: { referral: ReferralRecord; notifications?: NotificationRecord[] }) =>
-        dispatch({ kind: 'referral', referral: m.referral, notifications: m.notifications ?? [] });
-    const onResources = (m: { resources: FacilityResources }) => dispatch({ kind: 'resources', resources: m.resources });
-    const onTicket = (m: { ticket: MaintenanceTicket }) => dispatch({ kind: 'ticket', ticket: m.ticket });
-    const onUser = (m: { user: StaffUser }) => dispatch({ kind: 'user', user: m.user });
+        void dispatch({ kind: 'referral', referral: m.referral, notifications: m.notifications ?? [] });
+    const onResources = (m: { resources: FacilityResources }) => void dispatch({ kind: 'resources', resources: m.resources });
+    const onTicket = (m: { ticket: MaintenanceTicket }) => void dispatch({ kind: 'ticket', ticket: m.ticket });
+    const onUser = (m: { user: StaffUser }) => void dispatch({ kind: 'user', user: m.user });
 
     socket.on('connect', catchUp);
     socket.on('referral:update', onReferral);
@@ -344,7 +369,7 @@ export function startTransport(onReachable: () => void): () => void {
             if (response.status === 401) return tokenRejected(token);
             if (!response.ok) return;
             redial();
-            applyBatch((await response.json()) as CatchUpBatch, cursor);
+            await applyBatch((await response.json()) as CatchUpBatch, cursor);
             onReachable();
         } catch {
             if (!relayUsesSockets()) reportRelayReachable(false);

@@ -363,6 +363,7 @@ npm run verify:official-data   # RHS figures sum to the published totals; ratios
 npm run verify:db-upgrade      # every on-device database version a phone may hold upgrades cleanly
 npm run verify:place-names     # devices seeded by the generic build get the Gadchiroli names back
 npm run verify:outbox          # the pre-arrival record waits for sign-in, is kept on refusal, never lost
+npm run verify:referral-catchup # a device's catch-up point never passes a referral it has not stored
 npm run verify:icons           # every inline SVG icon path parses
 npm run verify:csp             # the Content Security Policy and security headers
 npm run verify:intake          # OPD intake: required vitals, no invented readings
