@@ -29,7 +29,7 @@ The district record service holds identified patient records, so it runs only on
 - **Socket.io** — optional real-time mesh relay between facilities (`server/mesh-server.ts`, `lib/socket.ts`); signs staff in and holds the staff directory; the app runs fully standalone without it
 - **FastAPI** district record service (`backend/`) — the pre-arrival hand-off, the Data Inspector and the access log; SQLite on one machine, PostgreSQL in production ([`backend/README.md`](./backend/README.md))
 - **Service worker** (`public/sw.js`) — pre-caches every screen and the build's own files, so an installed app opens with no network
-- **Capacitor** — Android build wrapper
+- **Capacitor 8** — the Android and iOS apps, for phones and tablets, from the same static build ([`docs/MOBILE.md`](./docs/MOBILE.md))
 
 ## Getting started
 
@@ -258,7 +258,9 @@ loses them. Rebuild the frontend with `NEXT_PUBLIC_MESH_URL=<relay URL>` and
   refused; record responses are never cached ([`backend/README.md`](./backend/README.md)).
 - Idle screens lock behind the PIN. On Android, screenshots and the recent-apps
   thumbnail are blocked (`FLAG_SECURE`) and app data is excluded from cloud
-  backup and device transfer.
+  backup and device transfer. On iPhone and iPad, the app switcher and screen
+  recording show a cover instead of the screen, and app data is excluded from
+  iCloud and computer backups.
 - The assistant strips phone, Aadhaar and ABHA numbers before anything leaves the
   device, and is rate-limited.
 - `npm audit --omit=dev` and `pip-audit` report no known vulnerabilities; CI
@@ -289,16 +291,19 @@ loses them. Rebuild the frontend with `NEXT_PUBLIC_MESH_URL=<relay URL>` and
 All three run through the relay, so no key reaches a browser. Without their
 settings, each says it is not configured rather than pretending.
 
-### Android build
+### Android and iOS apps
 
 ```bash
 export NEXT_PUBLIC_MESH_URL=http://<LAN IP>:3001 NEXT_PUBLIC_REPORTING_URL=http://<LAN IP>:8000
-npm run build && npm run android:network-config && npx cap sync android
-cd android && ./gradlew assembleDebug        # needs a JDK (Android Studio's: Contents/jbr/Contents/Home)
+npm run apk              # Android debug APK (JDK 21 and the Android SDK)
+npm run apk:release      # Android release APK and Play bundle, signed with your key
+npm run ios:simulator    # iOS Simulator build (a Mac with Xcode 26)
+IOS_TEAM_ID=<team> npm run ios:archive   # signed iPhone and iPad archive
 ```
 
-The app runs from `http://localhost` inside the phone and may use plain HTTP only
-to the relay and district hosts above.
+The apps run the same screens on phones and tablets, and may use plain HTTP only
+to the relay and district hosts above. Signing, store release, device
+management and what CI checks on emulators are in [`docs/MOBILE.md`](./docs/MOBILE.md).
 
 ### Working offline
 
@@ -382,8 +387,9 @@ npm run verify:backend-hardening # access log, body limit, no-store, docs switch
 npm run verify:postgres        # the district service on a real PostgreSQL (needs TEST_POSTGRES_URL)
 npm run export:permissions     # regenerate backend/app/permissions.json from lib/auth/permissions.ts
 npm run fetch:rhs              # refresh the official data from data.gov.in
-npm run cap:sync        # build + sync into the Android Capacitor project
+npm run cap:sync        # build + sync into the Android and iOS projects
 npm run cap:open        # open the Android project in Android Studio
+npm run cap:open:ios    # open the iOS project in Xcode
 ```
 
 ## App map

@@ -1,0 +1,191 @@
+# The Android and iOS apps (docs/MOBILE.md): build both, then run them on a
+# phone and a tablet of each kind and keep screenshots of every screen checked.
+#
+#   android            debug APK, plus the release APK and Play bundle
+#                      (unsigned here: signing keys never reach CI)
+#   android-emulator   the debug APK on a Pixel phone and a Pixel Tablet,
+#                      driven through its WebView (scripts/mobile/android-smoke.mjs)
+#   ios                the app for the iOS Simulator and, unsigned, for devices;
+#                      then iPhone and iPad screenshots (scripts/mobile/ios-smoke.mjs)
+#
+# The APK, the simulator app and the screenshots are attached to each run.
+name: Mobile apps
+
+on:
+  pull_request:
+  push:
+    branches: [new]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # 10.0.2.2 is the emulator's name for the machine running it, where the
+      # emulator job starts a relay. A deployment builds with its own addresses.
+      NEXT_PUBLIC_MESH_URL: http://10.0.2.2:3001
+      NEXT_PUBLIC_REPORTING_URL: http://10.0.2.2:8000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Install
+        run: npm ci
+
+      - name: Web app for the emulator
+        run: |
+          npm run build
+          npm run android:network-config
+          npx cap sync android
+
+      - name: Gradle (debug APK; release APK and bundle, unsigned)
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug assembleRelease bundleRelease
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nalammesh-android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  android-emulator:
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - form: phone
+            profile: pixel_7
+          - form: tablet
+            profile: pixel_tablet
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: nalammesh-android-debug-apk
+
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # The relay the app signs in through, on the port the APK was built for.
+      - name: Relay
+        run: |
+          NALAMMESH_AUTH_SECRET="$(openssl rand -hex 32)" nohup npm run server > relay.log 2>&1 &
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:3001/health && exit 0; sleep 1; done
+          cat relay.log; exit 1
+
+      - name: Run on the ${{ matrix.form }} emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: node scripts/mobile/android-smoke.mjs app-debug.apk screenshots/android ${{ matrix.form }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-${{ matrix.form }}-screenshots
+          path: |
+            screenshots/android
+            relay.log
+
+  ios:
+    # Capacitor 8 builds with Xcode 26 or later.
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      # The simulator shares the Mac's network: the relay below is on localhost.
+      NEXT_PUBLIC_MESH_URL: http://localhost:3001
+      NEXT_PUBLIC_REPORTING_URL: http://localhost:8000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: |
+          npm ci
+          xcodebuild -version
+
+      - name: Web app for the simulator
+        run: |
+          npm run build
+          npm run ios:network-config
+          npx cap sync ios
+
+      - name: Build for the iOS Simulator
+        run: >
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug
+          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath build/ios-simulator CODE_SIGNING_ALLOWED=NO build
+
+      # Compiles for iPhone and iPad hardware, as an App Store build would;
+      # signing needs the team's certificate and stays off CI (docs/MOBILE.md).
+      - name: Build for devices (Release, unsigned)
+        run: >
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release
+          -destination 'generic/platform=iOS'
+          -derivedDataPath build/ios-device CODE_SIGNING_ALLOWED=NO build
+
+      - name: Relay
+        run: |
+          NALAMMESH_AUTH_SECRET="$(openssl rand -hex 32)" nohup npm run server > relay.log 2>&1 &
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:3001/health && exit 0; sleep 1; done
+          cat relay.log; exit 1
+
+      - name: Run on iPhone and iPad simulators
+        run: node scripts/mobile/ios-smoke.mjs build/ios-simulator/Build/Products/Debug-iphonesimulator/App.app screenshots/ios
+
+      - name: Package the simulator app
+        if: always()
+        run: |
+          APP=build/ios-simulator/Build/Products/Debug-iphonesimulator/App.app
+          if [ -d "$APP" ]; then ditto -c -k --keepParent "$APP" NalamMesh-simulator.zip; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-screenshots-and-simulator-app
+          path: |
+            screenshots/ios
+            NalamMesh-simulator.zip
+            relay.log
