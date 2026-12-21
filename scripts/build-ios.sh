@@ -43,6 +43,15 @@ esac
 [ "$(uname)" = "Darwin" ] || { echo "The iOS app builds on a Mac with Xcode." >&2; exit 1; }
 command -v xcodebuild >/dev/null || { echo "xcodebuild not found: install Xcode 26 or later." >&2; exit 1; }
 : "${NEXT_PUBLIC_MESH_URL:?Set NEXT_PUBLIC_MESH_URL to the relay this app should use}"
+# The smoke-test probe (lib/native/smokeProbe.ts) reports every screen to a test
+# server: CI's test builds only, never an app to ship.
+if [ -n "${NEXT_PUBLIC_SMOKE_PROBE_URL:-}" ]; then
+    if [ "$KIND" = archive ]; then
+        echo "NEXT_PUBLIC_SMOKE_PROBE_URL is set, so this build would report every screen to $NEXT_PUBLIC_SMOKE_PROBE_URL. Unset it to build an app to ship." >&2
+        exit 1
+    fi
+    echo "▸ Test build: every screen reports to $NEXT_PUBLIC_SMOKE_PROBE_URL (NEXT_PUBLIC_SMOKE_PROBE_URL)"
+fi
 if [ "$KIND" = archive ]; then
     : "${IOS_TEAM_ID:?Set IOS_TEAM_ID to your Apple Developer team ID to sign the archive}"
 fi

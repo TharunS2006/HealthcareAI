@@ -7,7 +7,7 @@
 
 import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
-import { PROBE_ERRORS_KEY, SMOKE_PROBE_URL, fingerprint } from '@/lib/native/smokeProbe';
+import { PROBE_ERRORS_KEY, PROBE_LOADS_KEY, SMOKE_PROBE_URL, fingerprint } from '@/lib/native/smokeProbe';
 import { relayBaseUrl } from '@/lib/socket';
 
 /** The safe areas as the page resolves them (app/globals.css, --sat and the rest). */
@@ -39,7 +39,7 @@ async function report(): Promise<void> {
     const header = document.querySelector('header')?.getBoundingClientRect();
     const heading = document.querySelector('h1')?.textContent?.trim() ?? '';
     const facts = {
-        path: window.location.pathname + window.location.search,
+        path: window.location.pathname,
         platform: document.documentElement.dataset.platform ?? null,
         heading: { fingerprint: fingerprint(heading), length: heading.length },
         safeAreas: safeAreas(),
@@ -48,6 +48,7 @@ async function report(): Promise<void> {
         scrollWidth: document.documentElement.scrollWidth,
         serviceWorkers: (await navigator.serviceWorker?.getRegistrations?.())?.length ?? 0,
         relay: { url: relayBaseUrl(), answer: await relayAnswer() },
+        loads: window[PROBE_LOADS_KEY] ?? null,
         errors: (window[PROBE_ERRORS_KEY] ?? []).slice(0, 10),
     };
     await fetch(SMOKE_PROBE_URL, {

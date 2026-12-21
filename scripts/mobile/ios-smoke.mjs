@@ -4,9 +4,17 @@
  *
  * Installs the simulator build on the newest iPhone and iPad the installed
  * Xcode offers and opens it at several screens. Each screen is opened at its
- * own address (server.appStartPath in the bundle's capacitor.config.json), as
- * iOS does when it reloads the web view after ending its process: Capacitor
- * serves the home screen's HTML there, and the app must still open the screen.
+ * own address (server.appStartPath in the bundle's capacitor.config.json), so
+ * the web view loads that address as a document and Capacitor serves the home
+ * screen's HTML there, as when iOS reloads the web view after ending its
+ * process; the app must still open the screen. One address has no screen: the
+ * app must end on the home screen, not load the page again and again.
+ *
+ * Capacitor quits at launch unless a file exists at the start path, and the
+ * export has staff/login.html, not staff/login, so this puts an empty file
+ * there for the launch (the router still serves index.html for an address
+ * without an extension) and removes it afterwards. The real reload needs no
+ * file: it does not pass that launch check.
  *
  * Nothing can drive WKWebView from here without code signing, so the build
  * under test carries the smoke-test probe (NEXT_PUBLIC_SMOKE_PROBE_URL; see
@@ -26,8 +34,8 @@
 
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 const [APP, OUT = 'screenshots/ios'] = process.argv.slice(2);
 if (!APP) {
@@ -42,6 +50,7 @@ const SCREENS = [
     { name: 'staff-login', path: 'staff/login' },
     { name: 'emergency', path: 'emergency' },
     { name: 'facilities', path: 'facilities' },
+    { name: 'no-such-screen', path: 'no-such-screen', missing: true },
 ];
 
 const simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -77,11 +86,11 @@ const server = createServer((request, response) => {
 // Every interface, IPv4 and IPv6: the simulator may resolve localhost to either.
 await new Promise(resolve => server.listen(Number(PROBE.port || 80), resolve));
 
-/** The first report from index `since` on whose address is `pathname`. */
+/** The first report from index `since` on whose path is `pathname`. */
 async function reportFor(pathname, since, timeout = 90_000) {
     const started = Date.now();
     while (Date.now() - started < timeout) {
-        const found = reports.slice(since).find(r => typeof r?.path === 'string' && r.path.split('?')[0] === pathname);
+        const found = reports.slice(since).find(r => r?.path === pathname);
         if (found) return found;
         await sleep(500);
     }
@@ -114,6 +123,17 @@ const setStartPath = path => {
     writeFileSync(configFile, JSON.stringify({ ...config, server: settings }, null, 2));
 };
 
+// The launch check's stand-ins (see the top of this file), removed at the end.
+const standIns = [];
+for (const { path } of SCREENS) {
+    if (!path) continue;
+    const file = join(APP, 'public', path);
+    if (existsSync(file)) continue;
+    const madeDir = mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, '');
+    standIns.push(madeDir ?? file);
+}
+
 mkdirSync(OUT, { recursive: true });
 console.log(`Probe on ${PROBE.href}; the app was built for the relay at ${RELAY}`);
 const targets = [
@@ -121,55 +141,73 @@ const targets = [
     { form: 'ipad', device: pickDevice(/^iPad Air/) ?? pickDevice(/^iPad/) },
 ];
 
-for (const { form, device } of targets) {
-    check(Boolean(device), `an ${form} simulator is available`);
-    if (!device) continue;
-    console.log(`\n${form}: ${device.name} (${device.runtime}, ${device.udid})`);
-    if (device.state !== 'Booted') simctl('boot', device.udid);
-    simctl('bootstatus', device.udid, '-b');
-    // A fixed status bar, so screenshots differ only where the app does.
-    simctl('status_bar', device.udid, 'override', '--time', '9:41', '--batteryState', 'charged', '--batteryLevel', '100', '--wifiBars', '3', '--cellularBars', '4');
+try {
+    for (const { form, device } of targets) {
+        check(Boolean(device), `an ${form} simulator is available`);
+        if (!device) continue;
+        console.log(`\n${form}: ${device.name} (${device.runtime}, ${device.udid})`);
+        if (device.state !== 'Booted') simctl('boot', device.udid);
+        simctl('bootstatus', device.udid, '-b');
+        // A fixed status bar, so screenshots differ only where the app does.
+        simctl('status_bar', device.udid, 'override', '--time', '9:41', '--batteryState', 'charged', '--batteryLevel', '100', '--wifiBars', '3', '--cellularBars', '4');
 
-    let home = null;
-    for (const screen of SCREENS) {
-        const pathname = `/${screen.path ?? ''}`;
-        const label = `${form} ${pathname}`;
-        setStartPath(screen.path);
-        try { simctl('terminate', device.udid, BUNDLE_ID); } catch { /* not running */ }
-        simctl('install', device.udid, APP);
-        const since = reports.length;
-        simctl('launch', device.udid, BUNDLE_ID);
+        let home = null;
+        for (const screen of SCREENS) {
+            const pathname = `/${screen.path ?? ''}`;
+            const label = `${form} ${pathname}`;
+            setStartPath(screen.path);
+            try { simctl('terminate', device.udid, BUNDLE_ID); } catch { /* not running */ }
+            simctl('install', device.udid, APP);
+            const since = reports.length;
+            simctl('launch', device.udid, BUNDLE_ID);
 
-        const report = await reportFor(pathname, since);
-        check(Boolean(report), `${label}: the screen opened and reported in`);
-        if (report) {
-            const { safeAreas, viewport } = report;
-            console.log(`  viewport ${viewport.width}×${viewport.height}, safe areas ${JSON.stringify(safeAreas)}`);
-            check(report.platform === 'ios', `${label}: the native bridge loaded (html[data-platform="${report.platform}"])`);
-            check(report.errors.length === 0, `${label}: no uncaught errors${report.errors.length ? `: ${report.errors.join(' | ')}` : ''}`);
-            check(report.scrollWidth <= viewport.width, `${label}: nothing scrolls sideways (${report.scrollWidth} px in ${viewport.width} px)`);
-            check(safeAreas.top > 0, `${label}: the page knows the status bar's height (${safeAreas.top} px)`);
-            check(report.headerTop !== null && report.headerTop >= safeAreas.top, `${label}: the header starts below the status bar (${report.headerTop} ≥ ${safeAreas.top})`);
-            check(report.serviceWorkers === 0, `${label}: no service worker in the app (${report.serviceWorkers})`);
-            if (screen.path === null) {
-                home = report.heading;
-                check(report.relay.answer === '200', `${form}: the relay answers over plain HTTP at ${report.relay.url} (${report.relay.answer})`);
+            if (screen.missing) {
+                // Next cannot fetch this screen's data and loads the address in full
+                // (lib/native/openAt.ts): the page must end on the home screen and stay.
+                const report = await reportFor('/', since);
+                check(Boolean(report), `${label}: an address with no screen ends on the home screen`);
+                if (report) {
+                    await sleep(6000); // a page still loading again would report again, with more loads
+                    const loads = Math.max(...reports.slice(since).map(r => Number(r.loads) || 0));
+                    check(loads >= 1 && loads <= 2, `${label}: the page loaded ${loads} time(s), and then stayed`);
+                    check(report.heading.fingerprint === home?.fingerprint, `${label}: it shows the home screen`);
+                    check(report.errors.length === 0, `${label}: no uncaught errors${report.errors.length ? `: ${report.errors.join(' | ')}` : ''}`);
+                }
             } else {
-                check(report.heading.length > 0 && report.heading.fingerprint !== home?.fingerprint,
-                    `${label}: opened at its own address, the screen renders itself, not the home screen`);
+                const report = await reportFor(pathname, since);
+                check(Boolean(report), `${label}: the screen opened and reported in`);
+                if (report) {
+                    const { safeAreas, viewport } = report;
+                    console.log(`  viewport ${viewport.width}×${viewport.height}, safe areas ${JSON.stringify(safeAreas)}, loads ${report.loads}`);
+                    check(report.platform === 'ios', `${label}: the native bridge loaded (html[data-platform="${report.platform}"])`);
+                    check(report.errors.length === 0, `${label}: no uncaught errors${report.errors.length ? `: ${report.errors.join(' | ')}` : ''}`);
+                    check(report.scrollWidth <= viewport.width, `${label}: nothing scrolls sideways (${report.scrollWidth} px in ${viewport.width} px)`);
+                    check(safeAreas.top > 0, `${label}: the page knows the status bar's height (${safeAreas.top} px)`);
+                    check(report.headerTop !== null && report.headerTop >= safeAreas.top, `${label}: the header starts below the status bar (${report.headerTop} ≥ ${safeAreas.top})`);
+                    check(report.serviceWorkers === 0, `${label}: no service worker in the app (${report.serviceWorkers})`);
+                    if (screen.path === null) {
+                        home = report.heading;
+                        check(report.relay.answer === '200', `${form}: the relay answers over plain HTTP at ${report.relay.url} (${report.relay.answer})`);
+                    } else {
+                        check(report.heading.length > 0 && report.heading.fingerprint !== home?.fingerprint,
+                            `${label}: opened at its own address, the screen renders itself, not the home screen`);
+                    }
+                }
             }
+            await sleep(1000);
+            const running = simctl('spawn', device.udid, 'launchctl', 'list').includes(`UIKitApplication:${BUNDLE_ID}`);
+            check(running, `${label}: the app is running`);
+            const file = join(OUT, `${form}-${screen.name}.png`);
+            simctl('io', device.udid, 'screenshot', file);
+            console.log(`  ${file}`);
         }
-        await sleep(1000);
-        const running = simctl('spawn', device.udid, 'launchctl', 'list').includes(`UIKitApplication:${BUNDLE_ID}`);
-        check(running, `${label}: the app is running`);
-        const file = join(OUT, `${form}-${screen.name}.png`);
-        simctl('io', device.udid, 'screenshot', file);
-        console.log(`  ${file}`);
+        simctl('shutdown', device.udid);
     }
-    simctl('shutdown', device.udid);
+} finally {
+    for (const path of standIns) rmSync(path, { recursive: true, force: true });
+    setStartPath(null);
+    server.close();
 }
 
-setStartPath(null);
-server.close();
 console.log(problems.length ? `\n${problems.length} check(s) failed.` : '\nEvery check passed.');
 process.exit(problems.length ? 1 : 0);

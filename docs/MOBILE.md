@@ -21,7 +21,7 @@ Split View each get the layout that fits.
 | Downloads (stock requisition, pilot CSV, a patient's FHIR record) | The system share sheet opens, to save to Files or Drive, print, or send to another app. The file is written to the app's private cache and deleted at the next export and at every start (`lib/native/files.ts`). |
 | Copying a patient's FHIR record | Not offered: the system clipboard keeps the whole record where keyboards keep a history, Android 13 and later show a preview, and iOS passes it to the user's other Apple devices. The share sheet does the same job from app-private storage. |
 | Printing the patient wristband | The system print dialog (Mopria or AirPrint printers, or save as PDF), through the app's `NalamPrint` plugin, with scripts off. Every printout carries its own Content Security Policy, so it loads nothing from the network (`lib/native/print.ts`). The print job is named "NalamMesh wristband", never after the patient. |
-| Opening at a screen's own address | iOS reloads the app's page where it was after the system ends the web view to free memory, often while the app is in the background; the app reopens that screen (`lib/native/openAt.ts`). |
+| Opening at a screen's own address | iOS reloads the app's page where it was after the system ends the web view to free memory, often while the app is in the background; the app reopens that screen. An address the app has no screen for ends on the home screen, rather than reloading again and again (`lib/native/openAt.ts`). |
 | Back | Android's back button and gesture go back a screen; on the first screen they put the app in the background. |
 | Status bar, notch, home indicator, navigation bar | The app draws behind them and keeps its content clear of them (`app/globals.css`, safe areas). |
 | Screenshots and the app switcher | Android: blocked (`FLAG_SECURE`), so no screenshot, recording or recent-apps thumbnail shows a patient. iPhone and iPad: the app switcher shows a NalamMesh cover instead of the screen, and so does screen recording or mirroring. |
@@ -195,27 +195,37 @@ saved at that moment could be lost.
 
 - **Android**: builds the debug APK, and the release APK and bundle (unsigned),
   then runs the debug APK with a relay on the host on three emulators: a
-  Pixel 7 and a Pixel Tablet on Android 15, whose WebView is older than 140, so
-  Capacitor fits the web view inside the system bars; and a Pixel 7 on the
-  newest Android image, whose WebView runs under the bars and tells the page
-  their sizes, as on phones that update their WebView from Google Play. It
-  checks that the native bridge loads, the page clears the system bars that
-  way, nothing scrolls sideways, each screen loaded at its own address renders
-  itself, Android back goes back, the relay answers over plain HTTP, there is
-  no service worker, an ANM and a DHO sign in through the relay, and no page
+  Pixel 7 and a Pixel Tablet on Android 15, and a Pixel 7 on the newest
+  Android image the SDK offers. How the app clears the system bars depends on
+  the WebView: before version 140 Capacitor fits the web view inside them;
+  from 140, as on phones that update their WebView from Google Play, the web
+  view runs under them and the page pads itself by the sizes it is told. An
+  emulator keeps the WebView its image shipped with, and Android 15's (124)
+  and 16's (133) are older than 140. So the Android 15 runs check the first
+  way, the newest image's run checks whichever way its WebView takes and
+  carries a warning while that is still the first, and the second way, the
+  one most phones take, is checked by hand (below). It checks that the native
+  bridge loads, the page clears the system bars, nothing scrolls sideways,
+  each screen loaded at its own address renders itself, an address with no
+  screen ends on the home screen instead of reloading again and again,
+  Android back goes back, the relay answers over plain HTTP, there is no
+  service worker, an ANM and a DHO sign in through the relay, and no page
   throws an error. Screenshots of each screen, and the phone in landscape, are
   attached to the run (`scripts/mobile/android-smoke.mjs`).
 - **iOS**: builds for the simulator and, unsigned, for devices, then opens the
-  app at four screens on an iPhone and an iPad simulator, each at its own
-  address (`scripts/mobile/ios-smoke.mjs`). The build under test is made for a
-  relay at the Mac's IP address, and carries a probe that reports what each
-  screen rendered to the test (`lib/native/smokeProbe.ts`; only this workflow
-  turns it on). For every screen it checks the screen itself (not the home
-  screen), no uncaught error, nothing scrolling sideways, the header below the
-  status bar or Dynamic Island, no service worker, and that the relay answers
-  over plain HTTP at that IP address, which only the App Transport Security
-  exception lets through. Screenshots are attached. Signing in on iOS is not
-  automated; check it by hand.
+  app on an iPhone and an iPad simulator at four screens, each at its own
+  address as when iOS reloads the page, and at an address with no screen
+  (`scripts/mobile/ios-smoke.mjs`). The build under test is made for a relay
+  at the Mac's IP address, and carries a probe that reports what each screen
+  rendered to the test (`lib/native/smokeProbe.ts`; only this workflow turns it
+  on, and the release build scripts refuse it). For every screen it checks the
+  screen itself (not the home screen), no uncaught error, nothing scrolling
+  sideways, the header below the status bar or Dynamic Island, no service
+  worker, and that the relay answers over plain HTTP at that IP address, which
+  only the App Transport Security exception lets through; for the address
+  with no screen, that the app ends on the home screen and stays there.
+  Screenshots are attached. Signing in on iOS is not automated; check it by
+  hand.
 
 None of these runs checks `FLAG_SECURE`, the app-switcher cover or the backup
 exclusions: check those by hand. The run also attaches the debug APK and the
@@ -226,8 +236,10 @@ probe), never for real patients' records.
 By hand on real devices before each release: sign in and register a patient
 with the network off, then on again and watch it sync; print a wristband to a
 real printer; share an export to Files or Drive; voice input in OPD triage;
-turn the device; a tablet in split screen and an iPad in Split View and Slide
-Over; the app on the cheapest phone the department will use. And the privacy
+turn the device; on an Android phone with Google Play's current WebView (140
+or newer), the header and the bottom of each screen clear the status and
+navigation bars, upright and turned; a tablet in split screen and an iPad in
+Split View and Slide Over; the app on the cheapest phone the department will use. And the privacy
 protections no emulator shows: no screenshot or recent-apps thumbnail on
 Android; the cover in the iOS app switcher, Control Centre and a screen
 recording; and nothing of the app's in an encrypted iPhone backup made from a

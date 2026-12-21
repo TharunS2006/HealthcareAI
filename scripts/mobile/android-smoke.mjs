@@ -1,24 +1,29 @@
 /**
- * The Android app on an emulator — run by .github/workflows/mobile.yml, once
- * on a phone and once on a tablet.
+ * The Android app on an emulator — run by .github/workflows/mobile.yml on a
+ * phone and a tablet with Android 15, and on a phone with the newest Android
+ * image the SDK offers.
  *
  * Installs the debug APK, opens the app and drives its WebView through
  * Playwright (the debug build allows WebView debugging; a release build does
  * not). Checks what only the app can get wrong: the native bridge loads, the
  * page keeps clear of the system bars, no screen scrolls sideways, a screen
- * loaded at its own address renders itself and not the home screen, Android's
- * back button goes back, the relay is reachable over the facility LAN's plain
- * HTTP, no service worker is left running, sign-in works through the relay,
- * and no page throws. Takes a screenshot of each screen. FLAG_SECURE
- * (MainActivity.java) blanks system screenshots, so these come from the
- * WebView itself.
+ * loaded at its own address renders itself and not the home screen, an
+ * address with no screen ends on the home screen instead of loading again and
+ * again, Android's back button goes back, the relay is reachable over the
+ * facility LAN's plain HTTP, no service worker is left running, sign-in works
+ * through the relay, and no page throws. Takes a screenshot of each screen.
+ * FLAG_SECURE (MainActivity.java) blanks system screenshots, so these come
+ * from the WebView itself.
  *
  * How the page clears the system bars depends on the WebView (Capacitor's
  * SystemBars): from version 140 the web view runs under the bars and the page
  * is told their sizes (--safe-area-inset-*); before 140 Capacitor pads the
- * web view inside them and the sizes are 0. Phones update their WebView from
- * Google Play, so most run the first way; the workflow runs an older and the
- * newest emulator image to cover both.
+ * web view inside them and the sizes are 0. This checks whichever way the
+ * emulator's WebView takes. Phones update their WebView from Google Play, so
+ * most run the first way, but an emulator keeps the WebView its image shipped
+ * with, and the Android 15 and 16 images ship one older than 140. On the
+ * newest image (NEWEST_IMAGE=1, set by the workflow) a WebView older than 140
+ * is reported as a warning on the run: the first way then went unchecked.
  *
  * Expects the relay on the emulator host's port 3001 (10.0.2.2 inside the
  * emulator), as the workflow starts it.
@@ -68,9 +73,14 @@ check(origin === 'http://localhost', `the app is served from http://localhost ($
 const userAgent = await page.evaluate(() => navigator.userAgent);
 const webViewMajor = Number(/Chrome\/(\d+)/.exec(userAgent)?.[1] ?? 0);
 const underBars = webViewMajor >= 140;
-console.log(`  Android ${(await device.shell('getprop ro.build.version.release')).toString().trim()}, WebView ${webViewMajor}: ${underBars
+const release = (await device.shell('getprop ro.build.version.release')).toString().trim();
+console.log(`  Android ${release}, WebView ${webViewMajor}: ${underBars
     ? 'the web view runs under the system bars and the page pads itself'
     : 'Capacitor pads the web view inside the system bars'}`);
+if (process.env.NEWEST_IMAGE === '1' && !underBars) {
+    // A GitHub Actions annotation: shown on the run and on the pull request.
+    console.log(`::warning title=WebView ${webViewMajor} on the newest emulator image::Android ${release}'s emulator image ships WebView ${webViewMajor}, so no run checked the app with WebView 140 or newer, where it runs under the system bars and pads itself, as on most phones.`);
+}
 
 const heading = () => page.evaluate(() => document.querySelector('h1')?.textContent?.trim() ?? '');
 let homeHeading = '';
@@ -156,6 +166,28 @@ const relay = await page.evaluate(async url => {
     }
 }, RELAY);
 check(relay === '200', `the relay answers over plain HTTP on the LAN (${RELAY}/health: ${relay})`);
+
+// An address with no screen: Next cannot fetch its data and loads the address
+// in full, Capacitor answers with the home screen's HTML again, and the script
+// in <head> (lib/native/openAt.ts) must stop there rather than open it again.
+{
+    let documents = 0;
+    const count = request => {
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents += 1;
+    };
+    page.on('request', count);
+    await page.goto(`${origin}/no-such-screen`).catch(() => {});
+    await page.waitForTimeout(8000);
+    const loaded = () => page.evaluate(() => performance.timeOrigin).catch(() => null);
+    const first = await loaded();
+    await page.waitForTimeout(3000);
+    const stayed = first !== null && first === await loaded();
+    page.off('request', count);
+    const where = new URL(page.url()).pathname;
+    const title = await heading();
+    check(where === '/' && title === homeHeading, `an address with no screen ends on the home screen (${where}: ${title || 'no heading'})`);
+    check(stayed && documents <= 2, `an address with no screen loads the page at most twice, then stays (${documents} load(s))`);
+}
 
 // Back button: a screen opened from home goes back to home.
 await page.getByRole('link', { name: /Staff Login/ }).first().click();
