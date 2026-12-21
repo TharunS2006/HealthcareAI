@@ -8,8 +8,10 @@ def appVersionCode = (project.findProperty('versionCode') ?: System.getenv('NALA
 
 // Release signing, only when a keystore is supplied (docs/MOBILE.md): either
 // android/keystore.properties (git-ignored) with storeFile, storePassword,
-// keyAlias and keyPassword, or the NALAMMESH_KEYSTORE_* environment variables
-// in CI. Without one, assembleRelease/bundleRelease produce an unsigned build.
+// keyAlias and keyPassword, or the NALAMMESH_KEYSTORE_* environment variables,
+// for a build machine that keeps the key in its own secret store. This
+// repository's CI has no key. Without one, assembleRelease/bundleRelease produce
+// an unsigned build.
 def keystoreProperties = new Properties()
 def keystorePropertiesFile = rootProject.file('keystore.properties')
 if (keystorePropertiesFile.exists()) {

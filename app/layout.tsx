@@ -29,6 +29,9 @@ import EvaluationBanner from "@/components/gov/EvaluationBanner";
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
 import { Toaster } from 'react-hot-toast';
 import { contentSecurityPolicy } from "@/lib/security/csp";
+import { OPEN_AT_SCRIPT } from "@/lib/native/openAt";
+import { PROBE_ERRORS_SCRIPT, SMOKE_PROBE_URL } from "@/lib/native/smokeProbe";
+import SmokeProbe from "@/components/shared/SmokeProbe";
 
 export const viewport: Viewport = {
     width: "device-width",
@@ -71,6 +74,12 @@ export default function RootLayout({
                 {process.env.NODE_ENV === "production" && (
                     <meta httpEquiv="Content-Security-Policy" content={contentSecurityPolicy(process.env)} />
                 )}
+                {/* In the apps only: a page opened at a deep address gets the home
+                    screen's HTML, so this moves the address to "/" before Next reads
+                    it, and NativeDeepLink opens the screen (lib/native/openAt.ts). */}
+                <script dangerouslySetInnerHTML={{ __html: OPEN_AT_SCRIPT }} />
+                {/* CI builds of the apps only (lib/native/smokeProbe.ts). */}
+                {SMOKE_PROBE_URL && <script dangerouslySetInnerHTML={{ __html: PROBE_ERRORS_SCRIPT }} />}
             </head>
             <body className="font-sans antialiased bg-[#F4F6FA] text-[#0F172A] min-h-screen flex flex-col">
                 {/* Skip to Content — Mandatory Accessibility Requirement */}
@@ -81,6 +90,7 @@ export default function RootLayout({
                 {/* Portal header, laid out to GIGW 3.0 */}
                 <NativeDeepLink />
                 <NativeApp />
+                {SMOKE_PROBE_URL && <SmokeProbe />}
                 <GovPortalHeader />
                 <EvaluationBanner />
                 <NetworkSignIn />

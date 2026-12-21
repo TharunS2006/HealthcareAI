@@ -2,13 +2,19 @@
 # phone and a tablet of each kind and keep screenshots of every screen checked.
 #
 #   android            debug APK, plus the release APK and Play bundle
-#                      (unsigned here: signing keys never reach CI)
-#   android-emulator   the debug APK on a Pixel phone and a Pixel Tablet,
-#                      driven through its WebView (scripts/mobile/android-smoke.mjs)
+#                      (unsigned here: this workflow has no signing keys)
+#   android-emulator   the debug APK on a Pixel phone and a Pixel Tablet with
+#                      Android 15, and on a Pixel phone with the newest Android
+#                      image, driven through its WebView
+#                      (scripts/mobile/android-smoke.mjs)
 #   ios                the app for the iOS Simulator and, unsigned, for devices;
-#                      then iPhone and iPad screenshots (scripts/mobile/ios-smoke.mjs)
+#                      then checked and screenshotted on iPhone and iPad
+#                      simulators (scripts/mobile/ios-smoke.mjs)
 #
-# The APK, the simulator app and the screenshots are attached to each run.
+# The debug APK, the simulator app and the screenshots are attached to each
+# run. Both apps are test builds: the APK is debuggable and the simulator app
+# reports to the smoke test (lib/native/smokeProbe.ts). Neither is for patients'
+# data; release builds come from scripts/build-apk.sh and scripts/build-ios.sh.
 name: Mobile apps
 
 on:
@@ -62,7 +68,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: nalammesh-android-debug-apk
+          name: nalammesh-android-debug-apk-test-only
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -73,11 +79,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # How the page clears the system bars depends on the WebView: Android
+        # 15's image has one older than 140, where Capacitor pads the web view;
+        # the newest image's is 140 or later, where the page pads itself, as on
+        # phones that update their WebView from Google Play.
         include:
-          - form: phone
+          - name: phone
+            form: phone
             profile: pixel_7
-          - form: tablet
+            api: '35'
+          - name: tablet
+            form: tablet
             profile: pixel_tablet
+            api: '35'
+          - name: phone-newest-android
+            form: phone
+            profile: pixel_7
+            api: newest
     steps:
       - uses: actions/checkout@v4
 
@@ -91,7 +109,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: nalammesh-android-debug-apk
+          name: nalammesh-android-debug-apk-test-only
 
       - name: Enable KVM for the emulator
         run: |
@@ -106,10 +124,25 @@ jobs:
           for i in $(seq 1 30); do curl -fs http://127.0.0.1:3001/health && exit 0; sleep 1; done
           cat relay.log; exit 1
 
-      - name: Run on the ${{ matrix.form }} emulator
-        uses: reactivecircus/android-emulator-runner@v2
+      - name: Emulator image
+        id: image
+        env:
+          API: ${{ matrix.api }}
+        run: |
+          if [ "$API" = newest ]; then
+            API=$("$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null \
+              | grep -oE 'system-images;android-[0-9]+;google_apis;x86_64' \
+              | sed -E 's/^system-images;android-([0-9]+);.*/\1/' | sort -n | tail -1)
+          fi
+          [ -n "$API" ] || { echo "No google_apis x86_64 image found"; exit 1; }
+          echo "Android API level $API"
+          echo "api=$API" >> "$GITHUB_OUTPUT"
+
+      - name: Run on the ${{ matrix.name }} emulator
+        # v2, pinned to its commit: a third-party action runs with this job's token.
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
-          api-level: 35
+          api-level: ${{ steps.image.outputs.api }}
           target: google_apis
           arch: x86_64
           profile: ${{ matrix.profile }}
@@ -120,7 +153,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-${{ matrix.form }}-screenshots
+          name: android-${{ matrix.name }}-screenshots
           path: |
             screenshots/android
             relay.log
@@ -130,11 +163,23 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     env:
-      # The simulator shares the Mac's network: the relay below is on localhost.
-      NEXT_PUBLIC_MESH_URL: http://localhost:3001
-      NEXT_PUBLIC_REPORTING_URL: http://localhost:8000
+      # Where the app under test reports each screen to the smoke test
+      # (lib/native/smokeProbe.ts). Only this workflow sets it.
+      NEXT_PUBLIC_SMOKE_PROBE_URL: http://localhost:3999/probe
     steps:
       - uses: actions/checkout@v4
+
+      # The simulator shares the Mac's network. The app is built for the relay
+      # at the Mac's own network address, as a clinic's build names its relay
+      # PC: from iOS 17 plain HTTP to an IP address passes App Transport
+      # Security only through the exception scripts/ios-network-config.mts
+      # writes, so the smoke test's relay check exercises it.
+      - name: Relay address
+        run: |
+          IP=$(ipconfig getifaddr en0 || ipconfig getifaddr en1 || echo 127.0.0.1)
+          echo "The app is built for the relay at http://$IP:3001"
+          echo "NEXT_PUBLIC_MESH_URL=http://$IP:3001" >> "$GITHUB_ENV"
+          echo "NEXT_PUBLIC_REPORTING_URL=http://$IP:8000" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
@@ -151,6 +196,7 @@ jobs:
           npm run build
           npm run ios:network-config
           npx cap sync ios
+          plutil -extract NSAppTransportSecurity xml1 -o - ios/App/App/Info.plist
 
       - name: Build for the iOS Simulator
         run: >
@@ -184,7 +230,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-screenshots-and-simulator-app
+          name: ios-screenshots-and-simulator-app-test-only
           path: |
             screenshots/ios
             NalamMesh-simulator.zip

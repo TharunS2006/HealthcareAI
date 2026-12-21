@@ -31,13 +31,15 @@ export function contentSecurityPolicy(env: Env): string {
     const relay = origin(env.NEXT_PUBLIC_MESH_URL);
     const reporting = origin(env.NEXT_PUBLIC_REPORTING_URL);
     const chat = origin(env.NEXT_PUBLIC_CHAT_URL);
+    // CI builds of the apps only: where the smoke test listens (lib/native/smokeProbe.ts).
+    const probe = origin(env.NEXT_PUBLIC_SMOKE_PROBE_URL);
 
     // Unset, the app finds its relay and district service on the host that
     // served it, on ports 3001 and 8000 — a facility LAN build. A policy cannot
     // name "this host, another port" before it knows the host, so connections
     // stay open for that build; scripts, frames and objects stay locked.
     const connect = relay && reporting
-        ? ["'self'", ...withSocket(relay), reporting, ...(chat ? [chat] : [])]
+        ? ["'self'", ...withSocket(relay), reporting, ...(chat ? [chat] : []), ...(probe ? [probe] : [])]
         : ["'self'", 'http:', 'https:', 'ws:', 'wss:'];
 
     const directives: Record<string, string[]> = {

@@ -8,8 +8,10 @@
  * sheet, where the user chooses Files, Drive, a printer or another app. Exports
  * live only in cache/exports/ — the single folder the Android FileProvider
  * exposes (android/app/src/main/res/xml/file_paths.xml) — and each new export,
- * and every start of the app (components/shared/NativeApp.tsx), empties it, so
- * a patient's record does not stay behind on the phone after it was shared.
+ * and every start of the app (components/shared/NativeApp.tsx), empties it. So
+ * a shared record stays in the app's private cache only until the next export
+ * or the next start; it is not deleted the moment the share sheet closes,
+ * because the app it was shared to may still be reading it.
  */
 
 import { isNativeApp } from '@/lib/native/platform';

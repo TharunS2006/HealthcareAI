@@ -12,6 +12,10 @@ final class PrivacyCover {
     private var cover: UIView?
     private var observer: NSObjectProtocol?
 
+    // registerForTraitChanges is a Swift UIKit API isolated to the main actor.
+    // SceneDelegate calls this from scene(_:willConnectTo:options:), which UIKit
+    // runs on the main thread, as it does every other method here.
+    @MainActor
     func attach(to window: UIWindow) {
         self.window = window
         if #available(iOS 17.0, *) {

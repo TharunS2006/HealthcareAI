@@ -51,6 +51,7 @@
     "verify:icons": "tsx scripts/verify-icons.mts",
     "verify:service-worker": "tsx scripts/verify-service-worker.mts",
     "verify:csp": "tsx scripts/verify-csp.mts",
+    "verify:native-open": "tsx scripts/verify-native-open.mts",
     "verify:intake": "tsx scripts/verify-intake.mts",
     "verify:queue-tokens": "tsx scripts/verify-queue-tokens.mts",
     "verify:session-lock": "tsx scripts/verify-session-lock.mts",

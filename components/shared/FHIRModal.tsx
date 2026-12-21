@@ -11,6 +11,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Patient } from '@/types/patient';
 import { generateFHIRBundle } from '@/lib/fhir';
 import { saveTextFile } from '@/lib/native/files';
+import { isNativeApp } from '@/lib/native/platform';
 import Icon from '@/components/gov/Icon';
 import toast from 'react-hot-toast';
 
@@ -28,6 +29,11 @@ export default function FHIRModal({ patient, isOpen, onClose }: FHIRModalProps) 
 
     const bundle = generateFHIRBundle(patient);
     const jsonString = JSON.stringify(bundle, null, 2);
+    // The whole record would sit on the system clipboard, where keyboards keep
+    // a history, Android 13+ shows a preview and iOS hands it to the user's
+    // other devices (Universal Clipboard). The apps share it through the share
+    // sheet instead, from app-private storage (lib/native/files.ts).
+    const canCopy = !isNativeApp();
 
     const handleCopy = () => {
         navigator.clipboard.writeText(jsonString);
@@ -43,7 +49,7 @@ export default function FHIRModal({ patient, isOpen, onClose }: FHIRModalProps) 
             const outcome = await saveTextFile(name, jsonString, 'application/json');
             if (outcome === 'downloaded') toast.success(`Downloaded ${name}`);
         } catch {
-            toast.error('The FHIR bundle could not be saved — use Copy instead');
+            toast.error(canCopy ? 'The FHIR bundle could not be saved — use Copy instead' : 'The FHIR bundle could not be shared');
         }
     };
 
@@ -118,19 +124,21 @@ export default function FHIRModal({ patient, isOpen, onClose }: FHIRModalProps) 
                         </div>
 
                         <div className="flex items-center gap-2">
-                            <button
-                                onClick={handleCopy}
-                                className="px-3 py-1.5 bg-white border border-border-subtle hover:bg-gray-100 text-txt-primary text-xs font-semibold rounded-xl flex items-center gap-1.5 shadow-sm"
-                            >
-                                {copied ? <Icon name="check-circle" className="w-3.5 h-3.5" /> : <Icon name="clipboard" className="w-3.5 h-3.5" />}
-                                <span>{copied ? 'Copied' : 'Copy JSON'}</span>
-                            </button>
+                            {canCopy && (
+                                <button
+                                    onClick={handleCopy}
+                                    className="px-3 py-1.5 bg-white border border-border-subtle hover:bg-gray-100 text-txt-primary text-xs font-semibold rounded-xl flex items-center gap-1.5 shadow-sm"
+                                >
+                                    {copied ? <Icon name="check-circle" className="w-3.5 h-3.5" /> : <Icon name="clipboard" className="w-3.5 h-3.5" />}
+                                    <span>{copied ? 'Copied' : 'Copy JSON'}</span>
+                                </button>
+                            )}
                             <button
                                 onClick={() => void handleDownload()}
                                 className="px-3.5 py-1.5 bg-emerald-deep hover:bg-emerald-800 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-sm"
                             >
                                 <Icon name="download" className="w-3.5 h-3.5" />
-                                <span>Download Bundle</span>
+                                <span>{canCopy ? 'Download Bundle' : 'Share Bundle'}</span>
                             </button>
                         </div>
                     </div>

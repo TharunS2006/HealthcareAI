@@ -5,12 +5,20 @@
  * Installs the debug APK, opens the app and drives its WebView through
  * Playwright (the debug build allows WebView debugging; a release build does
  * not). Checks what only the app can get wrong: the native bridge loads, the
- * page is told the system bar sizes and keeps clear of them, no screen scrolls
- * sideways, an address typed into the app opens that screen, Android's back
- * button goes back, the relay is reachable over the facility LAN's plain HTTP,
- * no service worker is left running, and sign-in works through the relay.
- * Takes a screenshot of each screen. FLAG_SECURE (MainActivity.java) blanks
- * system screenshots, so these come from the WebView itself.
+ * page keeps clear of the system bars, no screen scrolls sideways, a screen
+ * loaded at its own address renders itself and not the home screen, Android's
+ * back button goes back, the relay is reachable over the facility LAN's plain
+ * HTTP, no service worker is left running, sign-in works through the relay,
+ * and no page throws. Takes a screenshot of each screen. FLAG_SECURE
+ * (MainActivity.java) blanks system screenshots, so these come from the
+ * WebView itself.
+ *
+ * How the page clears the system bars depends on the WebView (Capacitor's
+ * SystemBars): from version 140 the web view runs under the bars and the page
+ * is told their sizes (--safe-area-inset-*); before 140 Capacitor pads the
+ * web view inside them and the sizes are 0. Phones update their WebView from
+ * Google Play, so most run the first way; the workflow runs an older and the
+ * newest emulator image to cover both.
  *
  * Expects the relay on the emulator host's port 3001 (10.0.2.2 inside the
  * emulator), as the workflow starts it.
@@ -49,7 +57,7 @@ const webview = await device.webView({ pkg: PKG }, { timeout: 120_000 });
 const page = await webview.page();
 
 const pageErrors = [];
-page.on('pageerror', error => pageErrors.push(error.message));
+page.on('pageerror', error => pageErrors.push(`${new URL(page.url()).pathname}: ${error.message}`));
 page.on('console', message => {
     if (message.type() === 'error') console.log(`  console: ${message.text()}`);
 });
@@ -57,13 +65,31 @@ page.on('console', message => {
 const origin = new URL(page.url()).origin;
 check(origin === 'http://localhost', `the app is served from http://localhost (${origin})`);
 
-/** Open a screen by its address, as a link into the app would. */
+const userAgent = await page.evaluate(() => navigator.userAgent);
+const webViewMajor = Number(/Chrome\/(\d+)/.exec(userAgent)?.[1] ?? 0);
+const underBars = webViewMajor >= 140;
+console.log(`  Android ${(await device.shell('getprop ro.build.version.release')).toString().trim()}, WebView ${webViewMajor}: ${underBars
+    ? 'the web view runs under the system bars and the page pads itself'
+    : 'Capacitor pads the web view inside the system bars'}`);
+
+const heading = () => page.evaluate(() => document.querySelector('h1')?.textContent?.trim() ?? '');
+let homeHeading = '';
+
+/**
+ * Load a screen at its own address, as iOS does when it reloads the web view
+ * and as a build started at another screen does: Capacitor serves the home
+ * screen's HTML there (lib/native/openAt.ts), and the screen must still render.
+ */
 async function open(path) {
     await page.goto(`${origin}${path}`);
     const { pathname } = new URL(path, origin);
     await page.waitForFunction(p => window.location.pathname === p, pathname, { timeout: 30_000 });
     await page.waitForLoadState('networkidle').catch(() => {});
     await page.waitForTimeout(1500);
+    if (pathname !== '/') {
+        const title = await heading();
+        check(title !== '' && title !== homeHeading, `${pathname}: loaded at its own address, the screen renders itself (${title || 'no heading'})`);
+    }
 }
 
 /** Layout facts of the screen as it stands. */
@@ -77,6 +103,9 @@ const layout = () => page.evaluate(() => {
         insets: { top: px('--sat'), right: px('--sar'), bottom: px('--sab'), left: px('--sal') },
         headerTop: header ? header.top + window.scrollY : null,
         viewport: { width: window.innerWidth, height: window.innerHeight },
+        // What the system bars take outside the web view: 0 when it runs under them.
+        outside: Math.max(0, Math.max(screen.width, screen.height) - Math.max(window.innerWidth, window.innerHeight))
+            + Math.max(0, Math.min(screen.width, screen.height) - Math.min(window.innerWidth, window.innerHeight)),
         scrollWidth: document.documentElement.scrollWidth,
     };
 });
@@ -94,11 +123,25 @@ await page.reload();
 await page.waitForSelector('header', { timeout: 60_000 });
 await page.waitForTimeout(2500);
 
+/** The page keeps clear of the status bar (and, upright, the navigation bar), by either route. */
+function clearOfBars(facts, label, upright) {
+    const { insets, outside } = facts;
+    if (underBars) {
+        check(insets.top > 0 && (!upright || insets.bottom > 0),
+            `${label}: the web view runs under the system bars and the page is told their sizes (${JSON.stringify(insets)})`);
+    } else {
+        check(outside > 0 && insets.top === 0 && insets.bottom === 0,
+            `${label}: Capacitor keeps the web view inside the system bars (${outside} px outside it; safe areas ${JSON.stringify(insets)})`);
+    }
+    check(facts.headerTop !== null && facts.headerTop >= insets.top, `${label}: the header starts below the status bar (${facts.headerTop} ≥ ${insets.top})`);
+}
+
 const facts = await layout();
-console.log(`  viewport ${facts.viewport.width}×${facts.viewport.height}, safe areas ${JSON.stringify(facts.insets)}`);
+console.log(`  viewport ${facts.viewport.width}×${facts.viewport.height}, safe areas ${JSON.stringify(facts.insets)}, ${facts.outside} px outside the web view`);
 check(facts.platform === 'android', 'the native bridge loaded (html[data-platform="android"])');
-check(facts.injected, 'Capacitor told the page the system bar sizes (--safe-area-inset-*)');
-check(facts.headerTop !== null && facts.headerTop >= facts.insets.top, `the header starts below the status bar (${facts.headerTop} ≥ ${facts.insets.top})`);
+check(facts.injected, 'Capacitor set --safe-area-inset-* on the page');
+clearOfBars(facts, 'home', true);
+homeHeading = await heading();
 await shot('home');
 
 const workers = await page.evaluate(async () => (await navigator.serviceWorker?.getRegistrations())?.length ?? 0);
@@ -150,8 +193,9 @@ if (FORM === 'phone') {
     await device.shell('settings put system user_rotation 1');
     await page.waitForTimeout(3000);
     const turned = await layout();
-    console.log(`  landscape ${turned.viewport.width}×${turned.viewport.height}, safe areas ${JSON.stringify(turned.insets)}`);
+    console.log(`  landscape ${turned.viewport.width}×${turned.viewport.height}, safe areas ${JSON.stringify(turned.insets)}, ${turned.outside} px outside the web view`);
     check(turned.viewport.width > turned.viewport.height, 'the app turns to landscape');
+    clearOfBars(turned, 'landscape', false);
     await shot('dashboard-landscape');
     await device.shell('settings put system user_rotation 0');
 }

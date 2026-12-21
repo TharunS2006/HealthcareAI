@@ -5,15 +5,22 @@
  * Bhashini (the Government of India's National Language Translation Mission)
  * is used when the relay has it configured and the user is signed in to the
  * network: the voice note is recorded here and transcribed by Bhashini
- * (lib/bhashini/client.ts). Otherwise the browser's Web Speech API is used —
- * which, in Chrome, sends audio to Google's servers and needs a connection:
- * neither engine works offline, and the manual field always stays usable.
+ * (lib/bhashini/client.ts). Otherwise, in a browser, the browser's Web Speech
+ * API is used — which, in Chrome, sends audio to Google's servers and needs a
+ * connection: neither engine works offline, and the manual field always stays
+ * usable.
+ *
+ * The Android and iOS apps use Bhashini only. In the iOS app the Web Speech
+ * API would hand the patient's dictated vitals to Apple's speech service,
+ * which the apps' privacy declarations do not cover (docs/MOBILE.md); Android's
+ * web view has no Web Speech API at all.
  */
 
 'use client';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { bhashiniAvailable, startRecording, transcribe, type AppLanguage, type Recording } from '@/lib/bhashini/client';
+import { isNativeApp } from '@/lib/native/platform';
 import { useAuthStore } from '@/stores/authStore';
 
 interface VoiceParsedVitals {
@@ -145,7 +152,7 @@ export function useVoiceInput(): UseVoiceInputReturn {
 
     const browserSupported = useRef(false);
     useEffect(() => {
-        browserSupported.current = 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window;
+        browserSupported.current = !isNativeApp() && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window);
         let cancelled = false;
         const canRecord = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
         void (hasToken && canRecord ? bhashiniAvailable() : Promise.resolve(false)).then(ok => {

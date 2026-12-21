@@ -1,17 +1,22 @@
 /**
- * Inside the Android app, Capacitor answers every path without a file
- * extension with the root index.html. A page loaded at /facilities — a reload
- * after the WebView was restored, or a link opened into the app — therefore
- * shows the home screen under the /facilities address.
+ * Inside the Android and iOS apps, Capacitor answers every path without a file
+ * extension with the root index.html. A page loaded at /facilities — iOS
+ * reloading the web view after the system ended its process, or a build
+ * started at another screen — therefore gets the home screen's HTML.
  *
- * The route's own files are served normally, so a client-side navigation
- * renders the right screen — but Next's router ignores a navigation to the
- * address it believes it is already on. So this navigates once to the same
- * address with a marker (?opened=app), which it must fetch, then removes the
- * marker from the address bar. Checked on the Android emulator.
+ * The script at the top of <head> (lib/native/openAt.ts) moves the address
+ * back to "/" before the page hydrates and keeps the one it was opened at;
+ * this navigates there, inside the app, once the home screen has rendered.
+ * The route's own files are served normally, so that navigation renders the
+ * right screen.
  *
- * Runs once, on the first render of the app shell, and only in the native app;
- * on the web every page is served its own HTML.
+ * If that script did not run, the page still sits at the deep address. Next's
+ * router ignores a navigation to the address it believes it is already on, so
+ * then this navigates once to the same address with a marker (?opened=app),
+ * which it must fetch, and removes the marker from the address bar.
+ *
+ * Runs once, on the first render of the app shell, and only in the apps; on
+ * the web every page is served its own HTML.
  */
 
 'use client';
@@ -19,6 +24,7 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Capacitor } from '@capacitor/core';
+import { takeOpenAt } from '@/lib/native/openAt';
 
 const MARKER = 'opened';
 
@@ -26,6 +32,11 @@ export default function NativeDeepLink() {
     const router = useRouter();
     useEffect(() => {
         if (!Capacitor.isNativePlatform()) return;
+        const target = takeOpenAt();
+        if (target) {
+            router.replace(target);
+            return;
+        }
         const { pathname, search, hash } = window.location;
         if (pathname === '/' || pathname === '/index.html') return;
         const params = new URLSearchParams(search);

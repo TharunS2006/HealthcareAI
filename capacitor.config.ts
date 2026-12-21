@@ -19,8 +19,10 @@ const config: CapacitorConfig = {
     // build by scripts/android-network-config.mts.
     androidScheme: 'http',
     // iOS keeps Capacitor's own capacitor://localhost: WKWebView cannot serve the
-    // app over http://, and App Transport Security already allows plain HTTP to
-    // IP addresses and .local hosts on the facility LAN (ios/App/App/Info.plist).
+    // app over http://. App Transport Security allows plain HTTP to .local and
+    // single-label hosts (NSAllowsLocalNetworking); from iOS 17 an IP address or
+    // any other host needs its own exception, which scripts/ios-network-config.mts
+    // writes into ios/App/App/Info.plist for this build's relay and district service.
   },
   // WebView debugging and Capacitor's console logging stay at their defaults:
   // on in debug builds (CI drives the debug APK through it), off in release builds.

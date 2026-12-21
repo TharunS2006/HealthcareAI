@@ -135,11 +135,15 @@ html[data-platform="android"] .system-bar-backdrop--left { display: block; top: 
 html[data-platform="android"] .system-bar-backdrop--right { display: block; top: 0; bottom: 0; right: 0; width: var(--sar); }
 
 /* The phone menu bar (components/shared/MobileMenu.tsx) sticks just below
-   the status bar. Where a page puts it inside its own scroll container (a
-   <main class="overflow-y-auto">) it never reaches the top of the screen, and
-   the offset would only push it down over the page. */
+   the status bar once the portal header has scrolled away, so the menu stays
+   in reach on a long page. A sticky bar sticks to its nearest scroll
+   container, and most pages put it inside <main class="overflow-y-auto">,
+   which never scrolls (the page does): on phones, where the bar shows, that
+   main is not made a scroll container, so the bar sticks to the screen. */
 .mobile-menu-bar { top: var(--sat); }
-.overflow-y-auto > .mobile-menu-bar { top: 0; }
+@media (max-width: 767.98px) {
+  main.overflow-y-auto { overflow: visible; }
+}
 
 /* ═══════════════════════════════════════
    National Tricolor Stripe (3px GIGW Bar)

@@ -41,8 +41,6 @@
 	<string>NalamMesh sends referrals and patient records to your facility's relay and the district record service on this network.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Voice input in OPD triage records what you say so it can fill in the patient's vitals. Typing works without it.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Voice input in OPD triage turns what you say into text for the patient's vitals. Typing works without it.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

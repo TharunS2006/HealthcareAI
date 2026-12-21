@@ -5,8 +5,10 @@ import Capacitor
 /// Printing from the app (lib/native/print.ts). WKWebView ignores
 /// window.print(), so a page that prints — the patient wristband — hands its
 /// printable HTML here instead: it is laid out in a web view of its own, with
-/// JavaScript off, and passed to the system print sheet (AirPrint; the sheet's
-/// share button also saves it as a PDF).
+/// JavaScript off and a store that keeps nothing on disk, and passed to the
+/// system print sheet (AirPrint; the sheet's share button also saves it as a
+/// PDF). The document's own Content Security Policy (lib/native/print.ts)
+/// stops it loading anything from the network.
 @objc(NalamPrintPlugin)
 public class NalamPrintPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate {
     public let identifier = "NalamPrintPlugin"
@@ -39,6 +41,8 @@ public class NalamPrintPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate
 
             let configuration = WKWebViewConfiguration()
             configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+            // No cookies, cache or storage of its own, and nothing shared with the app's web view.
+            configuration.websiteDataStore = .nonPersistent()
             // Laid out off screen: a web view outside the window hierarchy prints blank pages.
             let view = WKWebView(frame: CGRect(x: -10_000, y: 0, width: 612, height: 792), configuration: configuration)
             view.isUserInteractionEnabled = false

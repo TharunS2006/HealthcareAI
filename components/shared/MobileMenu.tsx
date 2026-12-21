@@ -202,8 +202,8 @@ export default function MobileMenu() {
     return (
         <>
             {/* Top Mobile Bar — on a phone the portal header scrolls away and this
-                bar stays, just below the status bar in the Android and iOS apps
-                (.mobile-menu-bar, app/globals.css). */}
+                bar stays at the top of the screen, below the status bar in the
+                Android and iOS apps (.mobile-menu-bar, app/globals.css). */}
             <div className="mobile-menu-bar md:hidden flex items-center justify-between p-3 bg-white border-b border-slate-300 sticky z-40">
                 <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-emerald-700" />
