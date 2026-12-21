@@ -11,6 +11,9 @@
  *   5. NO LOOP    a screen that loads the page again instead of rendering (an
  *                 address with no screen) is not opened a second time, while a
  *                 screen that rendered opens again whenever the page reloads
+ *   6. ASK FIRST  the app checks it has a screen before navigating there: its
+ *                 data file, <path>.txt, must load; a 404 (Android) or a
+ *                 failed request (iOS) means no such screen
  *
  * lib/native/openAt.ts explains why (Capacitor serves the home screen's HTML
  * for every extensionless path). The emulator and simulator runs
@@ -20,7 +23,7 @@
  */
 
 import vm from 'node:vm';
-const { OPEN_AT_SCRIPT, OPEN_AT_KEY, OPEN_AT_PENDING_KEY, OPEN_AT_PENDING_MS, takeOpenAt, settleOpenAt } = await import('../lib/native/openAt');
+const { OPEN_AT_SCRIPT, OPEN_AT_KEY, OPEN_AT_PENDING_KEY, OPEN_AT_PENDING_MS, takeOpenAt, settleOpenAt, screenExists } = await import('../lib/native/openAt');
 
 let failures = 0;
 function check(label: string, condition: boolean, detail = ''): void {
@@ -185,6 +188,23 @@ console.log('\n5. NO LOOP');
     const blocked = run('http://localhost/opd', 'android', { storage: 'throws' });
     check('without sessionStorage the screen still opens (unguarded)',
         blocked[OPEN_AT_KEY] === '/opd' && blocked.calls.length === 1, String(blocked[OPEN_AT_KEY]));
+}
+
+console.log('\n6. ASK FIRST');
+{
+    const asked: string[] = [];
+    const answer = (status: number) => (async (url: string | URL | Request) => {
+        asked.push(String(url));
+        return new Response(status === 200 ? '0:{}' : null, { status });
+    }) as typeof fetch;
+    check('a screen whose data loads exists', await screenExists('/opd?patient=3#vitals', answer(200)));
+    check('its data is asked for at <path>.txt, without the query or hash', asked.at(-1) === '/opd.txt', asked.at(-1));
+    check('a nested screen is asked for at its own path', (await screenExists('/staff/login', answer(200))) && asked.at(-1) === '/staff/login.txt', asked.at(-1));
+    check('a 404 (Android) is no screen', !(await screenExists('/no-such-screen', answer(404))));
+    const failing = (async () => { throw new TypeError('Load failed'); }) as typeof fetch;
+    check('a failed request (iOS) is no screen', !(await screenExists('/no-such-screen', failing)));
+    const before = asked.length;
+    check('the home screen is there without asking', (await screenExists('/', answer(404))) && asked.length === before);
 }
 
 console.log(failures ? `\n${failures} check(s) failed.` : '\nEvery check passed.');

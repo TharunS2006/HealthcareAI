@@ -3,16 +3,19 @@
  *
  * The Android and iOS apps load the static export from inside the app, where
  * Capacitor answers every address without a file extension with the root
- * index.html, and a missing file with 404 on Android (lib/native/openAt.ts).
- * This serves out/ that way, gives the page the native bridge each platform
- * injects, and checks on every pull request what the emulator and simulator
- * runs check more slowly, or cannot check at all:
+ * index.html, and a missing file with 404 on Android or a failed request on
+ * iOS (lib/native/openAt.ts). This serves out/ both ways, gives the page the
+ * native bridge each platform injects, and checks on every pull request what
+ * the emulator and simulator runs check more slowly, or cannot check at all:
  *
  *   1. OPEN AT       each screen loaded at its own address renders itself, not
- *                    the home screen, with no hydration error (as Android and
- *                    as iOS)
- *   2. NO SCREEN     an address with no screen ends on the home screen after at
- *                    most two loads, and stays there
+ *                    the home screen, by the script in <head> and not the
+ *                    fallback, with no hydration error (as Android and as
+ *                    iOS); a screen behind sign-in goes to /403 cleanly; a
+ *                    screen loaded twice in a row opens both times
+ *   2. NO SCREEN     an address with no screen ends on the home screen after
+ *                    one load and stays there, and the next link then opens
+ *                    its screen without loading the page again (both ways)
  *   3. SYSTEM BARS   from WebView 140, Capacitor runs the web view under
  *                    Android's system bars and sets their sizes on the page as
  *                    --safe-area-inset-*; the page must pad itself: the header
@@ -41,20 +44,27 @@ async function isFile(p) {
     try { return (await stat(p)).isFile() ? p : null; } catch { return null; }
 }
 
-// Capacitor's serving inside the apps: no extension, the root index.html.
-const server = createServer(async (req, res) => {
-    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
-    const last = path.split('/').pop() ?? '';
-    const found = path === '/' || !last.includes('.') ? join(ROOT, 'index.html') : await isFile(join(ROOT, path));
-    if (!found) {
-        res.writeHead(404).end();
-        return;
-    }
-    res.writeHead(200, { 'content-type': TYPES[extname(found)] ?? 'application/octet-stream' });
-    res.end(await readFile(found));
-});
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const BASE = `http://127.0.0.1:${server.address().port}`;
+/**
+ * Capacitor's serving inside the apps: no extension, the root index.html. A
+ * missing file is a 404 on Android; on iOS the request fails.
+ */
+async function serve(platform) {
+    const server = createServer(async (req, res) => {
+        const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+        const last = path.split('/').pop() ?? '';
+        const found = path === '/' || !last.includes('.') ? join(ROOT, 'index.html') : await isFile(join(ROOT, path));
+        if (!found) {
+            if (platform === 'ios') req.socket.destroy();
+            else res.writeHead(404).end();
+            return;
+        }
+        res.writeHead(200, { 'content-type': TYPES[extname(found)] ?? 'application/octet-stream' });
+        res.end(await readFile(found));
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    return { server, base: `http://127.0.0.1:${server.address().port}` };
+}
+const SERVERS = { android: await serve('android'), ios: await serve('ios') };
 
 // What each platform's Capacitor puts on the page before it loads.
 const BRIDGES = {
@@ -71,7 +81,7 @@ function check(ok, label) {
 const browser = await chromium.launch();
 
 async function open(platform, { viewport = { width: 412, height: 915 }, insets = null } = {}) {
-    const context = await browser.newContext({ viewport });
+    const context = await browser.newContext({ viewport, baseURL: SERVERS[platform].base });
     await context.addInitScript(BRIDGES[platform]);
     if (insets) {
         // Capacitor's SystemBars, under the bars (WebView 140 and newer).
@@ -86,14 +96,20 @@ async function open(platform, { viewport = { width: 412, height: 915 }, insets =
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(`${new URL(page.url()).pathname}: ${error.message.slice(0, 160)}`));
-    return { context, page, errors };
+    // Document loads of the page, and requests made by NativeDeepLink's fallback.
+    const seen = { loads: 0, fallback: 0 };
+    page.on('request', request => {
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame()) seen.loads += 1;
+        if (request.url().includes('opened=app')) seen.fallback += 1;
+    });
+    return { context, page, errors, seen };
 }
 
 const heading = page => page.evaluate(() => document.querySelector('h1')?.textContent?.trim() ?? '');
 
-async function goTo(page, path) {
-    await page.goto(`${BASE}${path}`).catch(() => {});
-    const { pathname } = new URL(path, BASE);
+async function goTo(page, path, expect = path) {
+    await page.goto(path).catch(() => {});
+    const { pathname } = new URL(expect, 'http://x');
     await page.waitForFunction(p => window.location.pathname === p && document.querySelector('h1'), pathname, { timeout: 20_000 }).catch(() => {});
     await page.waitForTimeout(1500);
 }
@@ -104,39 +120,47 @@ try {
     console.log('\n1. OPEN AT');
     let home = '';
     for (const platform of ['android', 'ios']) {
-        const { context, page, errors } = await open(platform);
+        const { context, page, errors, seen } = await open(platform);
         await goTo(page, '/');
         home = await heading(page);
         check(home !== '' && (await page.evaluate(() => document.documentElement.dataset.platform)) === platform,
             `${platform}: the home screen renders, as the ${platform} app`);
-        for (const path of SCREENS) {
+        // The last screen twice in a row: the first load's note must be cleared.
+        for (const path of [...SCREENS, SCREENS[SCREENS.length - 1]]) {
             await goTo(page, path);
             const where = new URL(page.url()).pathname;
             const title = await heading(page);
             check(where === path && title !== '' && title !== home, `${platform} ${path}: renders itself (${title || 'no heading'})`);
         }
+        // Behind sign-in: the guard sends a signed-out visitor on to /403, and
+        // the home screen's HTML under /opd would not hydrate cleanly.
+        await goTo(page, '/opd', '/403');
+        const refused = new URL(page.url());
+        check(refused.pathname === '/403' && refused.searchParams.get('from') === '/opd', `${platform} /opd: signed out, goes to ${refused.pathname}${refused.search}`);
+        check(seen.fallback === 0, `${platform}: every screen opened by the script in <head>, none by the fallback (${seen.fallback} fallback request(s))`);
         check(errors.length === 0, `${platform}: no uncaught error, hydration included${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`);
         await context.close();
     }
 
     console.log('\n2. NO SCREEN');
-    {
-        const { context, page, errors } = await open('android');
-        let loads = 0;
-        page.on('request', request => {
-            if (request.isNavigationRequest() && request.frame() === page.mainFrame()) loads += 1;
-        });
-        await page.goto(`${BASE}/no-such-screen`).catch(() => {});
-        await page.waitForTimeout(6000);
+    for (const platform of ['android', 'ios']) {
+        const { context, page, errors, seen } = await open(platform);
+        await page.goto('/no-such-screen').catch(() => {});
+        await page.waitForTimeout(5000);
         const loaded = () => page.evaluate(() => performance.timeOrigin).catch(() => null);
         const first = await loaded();
         await page.waitForTimeout(2000);
         const stayed = first !== null && first === await loaded();
         const where = new URL(page.url()).pathname;
         const title = await heading(page);
-        check(where === '/' && title === home, `an address with no screen ends on the home screen (${where}: ${title || 'no heading'})`);
-        check(stayed && loads <= 2, `the page loaded ${loads} time(s), then stayed`);
-        check(errors.length === 0, `no uncaught error${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`);
+        check(where === '/' && title === home, `${platform}: an address with no screen ends on the home screen (${where}: ${title || 'no heading'})`);
+        check(stayed && seen.loads === 1, `${platform}: the page loaded once and stayed (${seen.loads} load(s))`);
+        const before = seen.loads;
+        await page.locator('a[href="/facilities"]').first().click({ timeout: 10_000 }).catch(() => {});
+        const moved = await page.waitForFunction(() => window.location.pathname === '/facilities', null, { timeout: 15_000 }).then(() => true, () => false);
+        await page.waitForTimeout(1000);
+        check(moved && seen.loads === before, `${platform}: the next link opens its screen without loading the page again (${seen.loads - before} load(s))`);
+        check(errors.length === 0, `${platform}: no uncaught error${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`);
         await context.close();
     }
 
@@ -200,7 +224,7 @@ try {
     }
 } finally {
     await browser.close();
-    server.close();
+    for (const { server } of Object.values(SERVERS)) server.close();
 }
 
 console.log(failed ? `\n${failed} check(s) failed.` : '\nEvery check passed.');

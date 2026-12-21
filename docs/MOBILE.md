@@ -215,27 +215,30 @@ saved at that moment could be lost.
   run (`scripts/mobile/android-smoke.mjs`).
 - **iOS**: builds for the simulator and, unsigned, for devices, then opens the
   app on an iPhone and an iPad simulator at four screens, each at its own
-  address as when iOS reloads the page, and at an address with no screen
-  (`scripts/mobile/ios-smoke.mjs`). The build under test is made for a relay
-  at the Mac's IP address, and carries a probe that reports what each screen
-  rendered to the test (`lib/native/smokeProbe.ts`; only this workflow turns it
-  on, and the release build scripts refuse it). For every screen it checks the
-  screen itself (not the home screen), no uncaught error, nothing scrolling
-  sideways, the header below the status bar or Dynamic Island, no service
-  worker, and that the relay answers over plain HTTP at that IP address, which
-  only the App Transport Security exception lets through; for the address
-  with no screen, that the app ends on the home screen and stays there.
+  address as when iOS reloads the page, at a screen behind sign-in, which must
+  pass the signed-out user on to the "not permitted" screen cleanly, and at an
+  address with no screen (`scripts/mobile/ios-smoke.mjs`). The build under
+  test is made for a relay at the Mac's IP address, and carries a probe that
+  reports what each screen rendered to the test (`lib/native/smokeProbe.ts`;
+  only this workflow turns it on, and the release build scripts refuse it).
+  For every screen it checks the screen itself (not the home screen), no
+  uncaught error (a hydration error included), nothing scrolling sideways, the
+  header below the status bar or Dynamic Island, no service worker, and that
+  the relay answers over plain HTTP at that IP address, which only the App
+  Transport Security exception lets through; for the address with no screen,
+  that the app ends on the home screen, having loaded the page once.
   Screenshots are attached. Signing in on iOS is not automated; check it by
   hand.
 
 `.github/workflows/ci.yml` also runs `npm run check:app-shell` on every pull
-request: Chromium, with the export served as Capacitor serves it and each
-platform's bridge on the page, opens screens at their own address and an
-address with no screen, and sets the system bars' sizes on the page as
+request (`scripts/check-app-shell.mjs`). Chromium, with the export served as
+Capacitor serves it on each platform and that platform's bridge on the page,
+opens screens at their own address (a screen behind sign-in included, and one
+twice in a row) and an address with no screen, which must end on the home
+screen after one page load; and it sets the system bars' sizes on the page as
 Capacitor does with WebView 140 or newer, checking that the page pads itself
-clear of them on a phone upright and turned and on a tablet
-(`scripts/check-app-shell.mjs`). It is an emulation: the runs above are the
-test of the real web views.
+clear of them on a phone upright and turned and on a tablet. It is an
+emulation: the runs above are the test of the real web views.
 
 None of these runs checks `FLAG_SECURE`, the app-switcher cover or the backup
 exclusions: check those by hand. The run also attaches the debug APK and the

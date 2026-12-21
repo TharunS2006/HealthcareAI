@@ -167,9 +167,12 @@ const relay = await page.evaluate(async url => {
 }, RELAY);
 check(relay === '200', `the relay answers over plain HTTP on the LAN (${RELAY}/health: ${relay})`);
 
-// An address with no screen: Next cannot fetch its data and loads the address
-// in full, Capacitor answers with the home screen's HTML again, and the script
-// in <head> (lib/native/openAt.ts) must stop there rather than open it again.
+// An address with no screen: the app must find it has no such screen and stay
+// on the home screen, without navigating there. Navigating there makes Next
+// load the address in full, which Capacitor answers with the home screen's
+// HTML again (lib/native/openAt.ts). Two loads in quick succession also left
+// the back button doing nothing in one CI run: Capacitor drops every plugin
+// listener when a page starts loading, and the first load's may land late.
 {
     let documents = 0;
     const count = request => {
@@ -186,7 +189,7 @@ check(relay === '200', `the relay answers over plain HTTP on the LAN (${RELAY}/h
     const where = new URL(page.url()).pathname;
     const title = await heading();
     check(where === '/' && title === homeHeading, `an address with no screen ends on the home screen (${where}: ${title || 'no heading'})`);
-    check(stayed && documents <= 2, `an address with no screen loads the page at most twice, then stays (${documents} load(s))`);
+    check(stayed && documents === 1, `an address with no screen loads the page once and stays (${documents} load(s))`);
 }
 
 // Back button: a screen opened from home goes back to home.

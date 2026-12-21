@@ -8,16 +8,17 @@
  * before the page hydrates and keeps the one it was opened at; this navigates
  * there, inside the app, once the home screen has rendered, and clears the
  * script's note once the screen has. The route's own files are served
- * normally, so that navigation renders the right screen. Where it cannot (an
- * address with no screen), Next loads the address in full and the script,
- * finding its note, stays on the home screen.
+ * normally, so that navigation renders the right screen. It first checks that
+ * the app has the screen (screenExists): for an address with no screen it
+ * stays on the home screen, as navigating there would make Next load the
+ * address in full (openAt.ts says what that does on each platform).
  *
  * If that script did not run, the page still sits at the deep address. Next's
  * router ignores a navigation to the address it believes it is already on, so
  * then this navigates once to the same address with a marker (?opened=app),
  * which it must fetch, and removes the marker from the address bar. A page
- * that loads with the marker already there is that navigation failing the same
- * way, and goes to the home screen instead of trying again.
+ * that loads with the marker already there is that navigation failing, and
+ * goes to the home screen instead of trying again.
  *
  * Runs once, on the first render of the app shell, and only in the apps; on
  * the web every page is served its own HTML.
@@ -28,7 +29,7 @@
 import { useEffect, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { Capacitor } from '@capacitor/core';
-import { settleOpenAt, takeOpenAt } from '@/lib/native/openAt';
+import { screenExists, settleOpenAt, takeOpenAt } from '@/lib/native/openAt';
 
 const MARKER = 'opened';
 
@@ -42,7 +43,15 @@ export default function NativeDeepLink() {
         const target = takeOpenAt();
         if (target) {
             opening.current = true;
-            router.replace(target);
+            void screenExists(target).then(exists => {
+                if (exists) {
+                    router.replace(target);
+                } else {
+                    // No such screen in this app: stay on the home screen, where the address already is.
+                    opening.current = false;
+                    settleOpenAt();
+                }
+            });
             return;
         }
         const { pathname: path, search, hash } = window.location;

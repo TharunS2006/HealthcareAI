@@ -7,8 +7,11 @@
  * own address (server.appStartPath in the bundle's capacitor.config.json), so
  * the web view loads that address as a document and Capacitor serves the home
  * screen's HTML there, as when iOS reloads the web view after ending its
- * process; the app must still open the screen. One address has no screen: the
- * app must end on the home screen, not load the page again and again.
+ * process; the app must still open the screen. A screen behind sign-in must
+ * pass the signed-out user on to /403 cleanly: the home screen's HTML under
+ * its address is where a hydration error would show. One address has no
+ * screen: the app must find that, stay on the home screen and load the page
+ * only once (lib/native/openAt.ts).
  *
  * Capacitor quits at launch unless a file exists at the start path, and the
  * export has staff/login.html, not staff/login, so this puts an empty file
@@ -34,7 +37,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const [APP, OUT = 'screenshots/ios'] = process.argv.slice(2);
@@ -50,6 +53,7 @@ const SCREENS = [
     { name: 'staff-login', path: 'staff/login' },
     { name: 'emergency', path: 'emergency' },
     { name: 'facilities', path: 'facilities' },
+    { name: 'opd-signed-out', path: 'opd', lands: '/403' },
     { name: 'no-such-screen', path: 'no-such-screen', missing: true },
 ];
 
@@ -123,25 +127,29 @@ const setStartPath = path => {
     writeFileSync(configFile, JSON.stringify({ ...config, server: settings }, null, 2));
 };
 
-// The launch check's stand-ins (see the top of this file), removed at the end.
-const standIns = [];
-for (const { path } of SCREENS) {
-    if (!path) continue;
-    const file = join(APP, 'public', path);
-    if (existsSync(file)) continue;
-    const madeDir = mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, '');
-    standIns.push(madeDir ?? file);
-}
-
 mkdirSync(OUT, { recursive: true });
 console.log(`Probe on ${PROBE.href}; the app was built for the relay at ${RELAY}`);
-const targets = [
-    { form: 'iphone', device: pickDevice(/^iPhone \d+ Pro$/) ?? pickDevice(/^iPhone/) },
-    { form: 'ipad', device: pickDevice(/^iPad Air/) ?? pickDevice(/^iPad/) },
-];
 
+// The launch check's stand-ins (see the top of this file): empty files, removed
+// at the end, an empty one left by an earlier run that stopped included.
+const standIns = [];
 try {
+    for (const { path } of SCREENS) {
+        if (!path) continue;
+        const file = join(APP, 'public', path);
+        if (existsSync(file)) {
+            if (statSync(file).isFile() && statSync(file).size === 0) standIns.push(file);
+            continue;
+        }
+        const madeDir = mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, '');
+        standIns.push(madeDir ?? file);
+    }
+
+    const targets = [
+        { form: 'iphone', device: pickDevice(/^iPhone \d+ Pro$/) ?? pickDevice(/^iPhone/) },
+        { form: 'ipad', device: pickDevice(/^iPad Air/) ?? pickDevice(/^iPad/) },
+    ];
     for (const { form, device } of targets) {
         check(Boolean(device), `an ${form} simulator is available`);
         if (!device) continue;
@@ -162,20 +170,23 @@ try {
             simctl('launch', device.udid, BUNDLE_ID);
 
             if (screen.missing) {
-                // Next cannot fetch this screen's data and loads the address in full
-                // (lib/native/openAt.ts): the page must end on the home screen and stay.
+                // The app finds it has no such screen and stays on the home screen
+                // (lib/native/openAt.ts), loading the page once. Without that check iOS
+                // also loads once, as its failed request leaves the page in place, so
+                // this checks where the app ends, not the check itself (verify:native-open
+                // and check:app-shell do).
                 const report = await reportFor('/', since);
                 check(Boolean(report), `${label}: an address with no screen ends on the home screen`);
                 if (report) {
-                    await sleep(6000); // a page still loading again would report again, with more loads
+                    await sleep(6000); // a page loading again would report again, with more loads
                     const loads = Math.max(...reports.slice(since).map(r => Number(r.loads) || 0));
-                    check(loads >= 1 && loads <= 2, `${label}: the page loaded ${loads} time(s), and then stayed`);
+                    check(loads === 1, `${label}: the page loaded once and stayed (${loads} load(s))`);
                     check(report.heading.fingerprint === home?.fingerprint, `${label}: it shows the home screen`);
                     check(report.errors.length === 0, `${label}: no uncaught errors${report.errors.length ? `: ${report.errors.join(' | ')}` : ''}`);
                 }
             } else {
-                const report = await reportFor(pathname, since);
-                check(Boolean(report), `${label}: the screen opened and reported in`);
+                const report = await reportFor(screen.lands ?? pathname, since);
+                check(Boolean(report), `${label}: the screen opened${screen.lands ? `, signed out, at ${screen.lands}` : ''} and reported in`);
                 if (report) {
                     const { safeAreas, viewport } = report;
                     console.log(`  viewport ${viewport.width}×${viewport.height}, safe areas ${JSON.stringify(safeAreas)}, loads ${report.loads}`);
@@ -188,6 +199,8 @@ try {
                     if (screen.path === null) {
                         home = report.heading;
                         check(report.relay.answer === '200', `${form}: the relay answers over plain HTTP at ${report.relay.url} (${report.relay.answer})`);
+                    } else if (screen.lands) {
+                        check(report.heading.fingerprint !== home?.fingerprint, `${label}: passed on to ${screen.lands}, not left on the home screen`);
                     } else {
                         check(report.heading.length > 0 && report.heading.fingerprint !== home?.fingerprint,
                             `${label}: opened at its own address, the screen renders itself, not the home screen`);

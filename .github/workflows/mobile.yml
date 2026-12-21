@@ -137,20 +137,20 @@ jobs:
         run: |
           IMAGE="$API"
           if [ "$API" = newest ]; then
-            LIST=$("$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null)
-            IMAGES=$(echo "$LIST" | grep -oE 'system-images;android-[0-9]+(\.[0-9]+)?;google_apis;x86_64' \
-              | sed -E 's/^system-images;android-([0-9.]+);.*/\1/' | sort -uV)
+            LIST=$("$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null || true)
+            # Versions only, sorted; "|| true" so an empty list reaches the checks below.
+            IMAGES=$(grep -oE 'system-images;android-[0-9]+(\.[0-9]+)?;google_apis;x86_64' <<< "$LIST" \
+              | sed -E 's/^system-images;android-([0-9.]+);.*/\1/' | sort -uV || true)
+            PLATFORMS=$(grep -oE 'platforms;android-[0-9]+(\.[0-9]+)?[[:space:]]' <<< "$LIST" \
+              | sed -E 's/^platforms;android-([0-9.]+).*/\1/' | sort -uV || true)
             echo "google_apis x86_64 images:" $IMAGES
-            IMAGE=$(echo "$IMAGES" | tail -1)
-            [ -n "$IMAGE" ] || { echo "No google_apis x86_64 image found"; exit 1; }
-            # A here-string, not a pipe: grep -q stops reading early, and under
-            # pipefail the writer's broken pipe would read as no match.
-            has_platform() { grep -qE "platforms;android-${1//./\\.}[[:space:]]" <<< "$LIST"; }
-            if has_platform "$IMAGE"; then API="$IMAGE"
-            elif has_platform "${IMAGE%%.*}"; then API="${IMAGE%%.*}"
-            else
-              API=$(echo "$LIST" | grep -oE 'platforms;android-[0-9]+(\.[0-9]+)?[[:space:]]' \
-                | sed -E 's/^platforms;android-([0-9.]+).*/\1/' | sort -V | tail -1)
+            echo "SDK platforms:" $PLATFORMS
+            [ -n "$IMAGES" ] || { echo "::error::No google_apis x86_64 system image in the SDK's list"; exit 1; }
+            [ -n "$PLATFORMS" ] || { echo "::error::No SDK platform in the SDK's list"; exit 1; }
+            IMAGE=$(tail -1 <<< "$IMAGES")
+            if grep -qxF "$IMAGE" <<< "$PLATFORMS"; then API="$IMAGE"
+            elif grep -qxF "${IMAGE%%.*}" <<< "$PLATFORMS"; then API="${IMAGE%%.*}"
+            else API=$(tail -1 <<< "$PLATFORMS")
             fi
           fi
           echo "System image android-$IMAGE, SDK platform android-$API"

@@ -40,13 +40,15 @@ case "$KIND" in
 esac
 : "${NEXT_PUBLIC_MESH_URL:?Set NEXT_PUBLIC_MESH_URL to the relay this APK should use}"
 # The smoke-test probe (lib/native/smokeProbe.ts) reports every screen to a test
-# server: CI's test builds only, never an app to ship.
-if [ -n "${NEXT_PUBLIC_SMOKE_PROBE_URL:-}" ]; then
-    if [ "$KIND" = release ]; then
+# server: CI's test builds only, never an app to ship. A release build refuses
+# it from the shell, sets it empty so no .env file can set it (Next keeps a
+# variable the shell defines), and checks the export below.
+if [ "$KIND" = release ]; then
+    if [ -n "${NEXT_PUBLIC_SMOKE_PROBE_URL:-}" ]; then
         echo "NEXT_PUBLIC_SMOKE_PROBE_URL is set, so this build would report every screen to $NEXT_PUBLIC_SMOKE_PROBE_URL. Unset it to build an app to ship." >&2
         exit 1
     fi
-    echo "▸ Test build: every screen reports to $NEXT_PUBLIC_SMOKE_PROBE_URL (NEXT_PUBLIC_SMOKE_PROBE_URL)"
+    export NEXT_PUBLIC_SMOKE_PROBE_URL=
 fi
 if [ "$KIND" = release ] && [ ! -f "$REPO/android/keystore.properties" ] && [ -z "${NALAMMESH_KEYSTORE_FILE:-}" ]; then
     echo "A release build is signed with your release key: add android/keystore.properties or set NALAMMESH_KEYSTORE_FILE (docs/MOBILE.md, \"Signing\")." >&2
@@ -65,6 +67,13 @@ echo "▸ Static export ($MODE) for relay $NEXT_PUBLIC_MESH_URL"
 rsync -a --exclude node_modules --exclude .next --exclude out --exclude android --exclude ios --exclude .git --exclude dist "$REPO/" "$STAGE/"
 ln -s "$REPO/node_modules" "$STAGE/node_modules"
 (cd "$STAGE" && npx next build >"$STAGE/build.log" 2>&1) || { tail -40 "$STAGE/build.log"; exit 1; }
+if grep -q __nalamProbe "$STAGE/out/index.html"; then
+    if [ "$KIND" = release ]; then
+        echo "The export carries the smoke-test probe (NEXT_PUBLIC_SMOKE_PROBE_URL): refusing to build an app to ship." >&2
+        exit 1
+    fi
+    echo "▸ Test build: every screen reports to the smoke-test probe (NEXT_PUBLIC_SMOKE_PROBE_URL)"
+fi
 
 echo "▸ Android project"
 rm -rf "$REPO/out" && cp -R "$STAGE/out" "$REPO/out"
