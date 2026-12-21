@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    The only files the app hands to another app (the share sheet, through the
+    FileProvider in AndroidManifest.xml): exports the user asked for, written to
+    cache/exports/ by lib/native/files.ts and cleared on the next export and at
+    start-up. Nothing else on the phone is reachable through the provider.
+-->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-path name="my_images" path="." />
-    <cache-path name="my_cache_images" path="." />
+    <cache-path name="exports" path="exports/" />
 </paths>

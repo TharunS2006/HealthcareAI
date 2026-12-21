@@ -1,5 +1,23 @@
 apply plugin: 'com.android.application'
 
+// The version people see is package.json's. Each build uploaded to Google Play
+// needs a higher whole-number versionCode: pass it in, e.g.
+//   ./gradlew bundleRelease -PversionCode=12   (or NALAMMESH_VERSION_CODE=12)
+def packageJson = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json'))
+def appVersionCode = (project.findProperty('versionCode') ?: System.getenv('NALAMMESH_VERSION_CODE') ?: '1').toString().toInteger()
+
+// Release signing, only when a keystore is supplied (docs/MOBILE.md): either
+// android/keystore.properties (git-ignored) with storeFile, storePassword,
+// keyAlias and keyPassword, or the NALAMMESH_KEYSTORE_* environment variables
+// in CI. Without one, assembleRelease/bundleRelease produce an unsigned build.
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+def signingValue = { String key, String env -> keystoreProperties.getProperty(key) ?: System.getenv(env) }
+def releaseStoreFile = signingValue('storeFile', 'NALAMMESH_KEYSTORE_FILE')
+
 android {
     namespace = "com.nalammesh.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +25,8 @@ android {
         applicationId "com.nalammesh.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersionCode
+        versionName packageJson.version
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,10 +34,23 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (releaseStoreFile) {
+            release {
+                storeFile rootProject.file(releaseStoreFile)
+                storePassword signingValue('storePassword', 'NALAMMESH_KEYSTORE_PASSWORD')
+                keyAlias signingValue('keyAlias', 'NALAMMESH_KEY_ALIAS')
+                keyPassword signingValue('keyPassword', 'NALAMMESH_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (releaseStoreFile) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

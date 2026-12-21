@@ -4,6 +4,10 @@
     <!--
         No backups: the WebView's storage holds identified patient records and
         staff PIN hashes. See res/xml/data_extraction_rules.xml.
+
+        No android:screenOrientation and the default resizeableActivity: the
+        app turns with the device and runs in split screen and in freeform
+        windows on tablets and Chromebooks; the layout follows the width it gets.
     -->
     <application
         android:networkSecurityConfig="@xml/network_security_config"
@@ -31,6 +35,7 @@
 
         </activity>
 
+        <!-- Exports the user shares (res/xml/file_paths.xml): not exported, read access granted per file. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -45,4 +50,16 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!--
+        Voice input in OPD triage records a short voice note for Bhashini
+        (lib/bhashini/client.ts). The WebView asks for these at the moment the
+        microphone button is pressed, never at start-up; refused, the typed
+        fields work as before.
+    -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <!-- RECORD_AUDIO would otherwise hide the app from tablets without a microphone. -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 </manifest>

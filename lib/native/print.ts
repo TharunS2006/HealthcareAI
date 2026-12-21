@@ -1,0 +1,42 @@
+/**
+ * Printing a self-contained HTML document (the patient wristband).
+ *
+ * A browser prints it from a window of its own. The Android and iOS web views
+ * ignore window.print() and cannot open that window, so the apps hand the
+ * document to their own NalamPrint plugin (android/app/src/main/java/com/
+ * nalammesh/app/PrintPlugin.java, ios/App/App/PrintPlugin.swift), which lays it
+ * out with JavaScript and network loads off and opens the system print dialog —
+ * AirPrint or Mopria printers, or a PDF.
+ *
+ * The document must carry everything it shows (styles inline, images as inline
+ * SVG or data URLs) and no script, and every value typed by a person must be
+ * escaped by the caller.
+ */
+
+import { registerPlugin } from '@capacitor/core';
+import { isNativeApp } from '@/lib/native/platform';
+
+interface NalamPrintPlugin {
+    printHtml(options: { html: string; jobName?: string }): Promise<{ completed?: boolean }>;
+}
+
+const NalamPrint = registerPlugin<NalamPrintPlugin>('NalamPrint');
+
+/**
+ * jobName shows in the system print queue and its notifications, which can be
+ * read on a locked phone: never put a patient's name or id in it.
+ */
+export async function printHtmlDocument(html: string, jobName: string): Promise<void> {
+    if (isNativeApp()) {
+        await NalamPrint.printHtml({ html, jobName });
+        return;
+    }
+    const printWindow = window.open('', '_blank', 'width=520,height=360');
+    if (!printWindow) throw new Error('The browser blocked the print window');
+    // No inline script: the page's Content Security Policy carries over to this
+    // window, so printing is started from here.
+    printWindow.document.write(html);
+    printWindow.document.close();
+    printWindow.focus();
+    printWindow.print();
+}

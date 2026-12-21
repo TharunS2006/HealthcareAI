@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#FFFFFF</color>
+    <!-- NalamMesh green, behind the mesh cross (scripts/generate-app-icons.py). -->
+    <color name="ic_launcher_background">#065744</color>
 </resources>

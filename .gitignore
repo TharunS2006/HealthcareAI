@@ -33,6 +33,16 @@ android/.idea
 deck/
 android/local.properties
 
+# App signing: keys, their passwords and provisioning profiles never go in the
+# repository (docs/MOBILE.md, "Signing")
+android/keystore.properties
+*.jks
+*.keystore
+*.p12
+*.p8
+*.mobileprovision
+*.cer
+
 # Local tool config — contains API keys, must never be committed
 .codex/
 
