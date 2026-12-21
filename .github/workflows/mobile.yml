@@ -127,6 +127,38 @@ jobs:
           for i in $(seq 1 30); do curl -fs http://127.0.0.1:3001/health && exit 0; sleep 1; done
           cat relay.log; exit 1
 
+      # The newest image by version, minor versions included (36.1 is newer
+      # than 36), and an SDK platform the runner action can install with it:
+      # the same version's, else its major version's, else the newest. Listed
+      # with the runner's own tools, before the update below: the updated
+      # sdkmanager's list gave this step nothing to read.
+      - name: Emulator image
+        id: image
+        env:
+          API: ${{ matrix.api }}
+        run: |
+          IMAGE="$API"
+          if [ "$API" = newest ]; then
+            LIST=$("$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>&1 || true)
+            # Versions only, sorted; "|| true" so an empty list reaches the checks below.
+            IMAGES=$(grep -oE 'system-images;android-[0-9]+(\.[0-9]+)?;google_apis;x86_64' <<< "$LIST" \
+              | sed -E 's/^system-images;android-([0-9.]+);.*/\1/' | sort -uV || true)
+            PLATFORMS=$(grep -oE 'platforms;android-[0-9]+(\.[0-9]+)?[[:space:]]' <<< "$LIST" \
+              | sed -E 's/^platforms;android-([0-9.]+).*/\1/' | sort -uV || true)
+            echo "google_apis x86_64 images:" $IMAGES
+            echo "SDK platforms:" $PLATFORMS
+            [ -n "$IMAGES" ] || { head -40 <<< "$LIST"; echo "::error::No google_apis x86_64 system image in the SDK's list"; exit 1; }
+            [ -n "$PLATFORMS" ] || { echo "::error::No SDK platform in the SDK's list"; exit 1; }
+            IMAGE=$(tail -1 <<< "$IMAGES")
+            if grep -qxF "$IMAGE" <<< "$PLATFORMS"; then API="$IMAGE"
+            elif grep -qxF "${IMAGE%%.*}" <<< "$PLATFORMS"; then API="${IMAGE%%.*}"
+            else API=$(tail -1 <<< "$PLATFORMS")
+            fi
+          fi
+          echo "System image android-$IMAGE, SDK platform android-$API"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "api=$API" >> "$GITHUB_OUTPUT"
+
       # The Java the build job uses, for the command-line tools below.
       - uses: actions/setup-java@v4
         with:
@@ -154,36 +186,6 @@ jobs:
             mv "$TOOLS/latest-2" "$TOOLS/latest"
           fi
           echo "Android command-line tools now: $(version)"
-
-      # The newest image by version, minor versions included (36.1 is newer
-      # than 36), and an SDK platform the runner action can install with it:
-      # the same version's, else its major version's, else the newest.
-      - name: Emulator image
-        id: image
-        env:
-          API: ${{ matrix.api }}
-        run: |
-          IMAGE="$API"
-          if [ "$API" = newest ]; then
-            LIST=$("$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null || true)
-            # Versions only, sorted; "|| true" so an empty list reaches the checks below.
-            IMAGES=$(grep -oE 'system-images;android-[0-9]+(\.[0-9]+)?;google_apis;x86_64' <<< "$LIST" \
-              | sed -E 's/^system-images;android-([0-9.]+);.*/\1/' | sort -uV || true)
-            PLATFORMS=$(grep -oE 'platforms;android-[0-9]+(\.[0-9]+)?[[:space:]]' <<< "$LIST" \
-              | sed -E 's/^platforms;android-([0-9.]+).*/\1/' | sort -uV || true)
-            echo "google_apis x86_64 images:" $IMAGES
-            echo "SDK platforms:" $PLATFORMS
-            [ -n "$IMAGES" ] || { echo "::error::No google_apis x86_64 system image in the SDK's list"; exit 1; }
-            [ -n "$PLATFORMS" ] || { echo "::error::No SDK platform in the SDK's list"; exit 1; }
-            IMAGE=$(tail -1 <<< "$IMAGES")
-            if grep -qxF "$IMAGE" <<< "$PLATFORMS"; then API="$IMAGE"
-            elif grep -qxF "${IMAGE%%.*}" <<< "$PLATFORMS"; then API="${IMAGE%%.*}"
-            else API=$(tail -1 <<< "$PLATFORMS")
-            fi
-          fi
-          echo "System image android-$IMAGE, SDK platform android-$API"
-          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
-          echo "api=$API" >> "$GITHUB_OUTPUT"
 
       - name: Run on the ${{ matrix.name }} emulator
         # v2, pinned to its commit: a third-party action runs with this job's token.
