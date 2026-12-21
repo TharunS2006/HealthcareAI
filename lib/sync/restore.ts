@@ -28,6 +28,7 @@ import {
     savePatient,
 } from '@/lib/db';
 import type { Patient } from '@/types/patient';
+import { VaultLockedError } from '@/lib/security/vault';
 import type { MedicineStockItem, QueueEntry } from '@/types/facility';
 import type { Appointment } from '@/types/appointment';
 import { can, type Permission, type StaffRole } from '@/lib/auth/permissions';
@@ -77,8 +78,18 @@ export async function restoreFacilityPatients(facilityId: string): Promise<{ ok:
         for (const patient of page.patients as Patient[]) {
             if (!patient?.id || !wanted.has(patient.id)) continue;
             // Re-checked at the moment of saving: the device may have received or
-            // registered this patient since the list was read.
-            if (await getPatient(patient.id)) { wanted.delete(patient.id); continue; }
+            // registered this patient since the list was read. One it holds but
+            // cannot open (damaged, or sealed with a key it no longer has) is kept
+            // as it is, never overwritten, and the rest go on.
+            let held: Patient | undefined;
+            try {
+                held = await getPatient(patient.id);
+            } catch (error) {
+                if (error instanceof VaultLockedError) throw error;
+                wanted.delete(patient.id);
+                continue;
+            }
+            if (held) { wanted.delete(patient.id); continue; }
             await savePatient({ ...patient, isSynced: true });
             wanted.delete(patient.id);
             restored += 1;

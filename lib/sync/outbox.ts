@@ -34,6 +34,7 @@ import {
     getSyncQueueDepth,
     settleSyncItem,
     syncQueueOverview,
+    syncQueueRowState,
 } from '@/lib/db';
 import type { Patient, ReferralRecord, SyncQueueItem } from '@/types/patient';
 import type { MedicineStockItem, QueueEntry } from '@/types/facility';
@@ -247,9 +248,10 @@ export async function uploadStatusOf(
 ): Promise<UploadStatus> {
     const key = queueKey(entityType, entityId);
     try {
-        const item = (await getSyncQueue()).find((i) => i.id === key);
-        if (!item) return 'UPLOADED';
-        return item.blockedReason ? 'BLOCKED' : 'PENDING';
+        // From the row itself, not the list of those that open: a queued change
+        // this device cannot open never uploaded, and must not read as uploaded.
+        const state = await syncQueueRowState(key);
+        return state === 'none' ? 'UPLOADED' : state === 'refused' ? 'BLOCKED' : state === 'waiting' ? 'PENDING' : 'UNKNOWN';
     } catch {
         return 'UNKNOWN';
     }

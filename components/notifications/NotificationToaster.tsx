@@ -34,8 +34,10 @@ export default function NotificationToaster({ session, mode = 'global', onOpenRe
     const [inline, setInline] = useState<NotificationRecord[]>([]);
 
     // An Emergency that reached this device while its records were locked
-    // still sounds; the lock screen counts it, and it is stored and shown once
-    // the records open (stores/referralStore.ts HeldAlert).
+    // still sounds (at the first touch, if the page has not been touched since
+    // it loaded); the lock screen counts it, and it is stored and shown once
+    // the records open (stores/referralStore.ts HeldAlert) — without sounding
+    // a second time.
     useEffect(() => {
         if (!session || mode !== 'global') return;
         const fresh = held.filter(a => a.recipientUserId === session.userId && !heard.current.has(a.id));
@@ -61,7 +63,7 @@ export default function NotificationToaster({ session, mode = 'global', onOpenRe
         if (fresh.length === 0) return;
         fresh.forEach(n => seen.current!.add(n.id));
 
-        if (fresh.some(isAudibleAlert)) playEmergencyAlert();
+        if (fresh.some(n => isAudibleAlert(n) && !heard.current.has(n.id))) playEmergencyAlert();
 
         if (mode === 'inline') {
             setInline(prev => [...fresh, ...prev].slice(0, 3));

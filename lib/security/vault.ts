@@ -355,7 +355,10 @@ async function readStoredVault(): Promise<void> {
     const stored = (await db.get('meta', META_KEY)) ?? null;
     // A key held in memory that is not this vault's (another tab replaced it — it
     // should never happen) must not seal anything more.
-    if (dataKey && stored && meta && stored.keyId !== meta.keyId) dataKey = null;
+    if (dataKey && stored && meta && stored.keyId !== meta.keyId) {
+        dataKey = null;
+        dropKeyLock();
+    }
     meta = stored;
     enrolled = new Set((await db.getAllKeys('wraps')) as string[]);
 }
@@ -467,12 +470,122 @@ async function getWrap(userId: string): Promise<UserWrap | undefined> {
     return (await vaultDb()).get('wraps', userId);
 }
 
-function adoptKey(key: CryptoKey): void {
+/**
+ * Take `key` as this tab's key to the records: once this tab holds the key
+ * lock, and only if the key still opens the vault as it is stored now — another
+ * tab may have started the device over while this one was unwrapping it.
+ * Resolves to whether it was taken.
+ */
+async function adoptKey(key: CryptoKey): Promise<boolean> {
+    if (replacingElsewhere()) return false;
+    await holdKeyLock();
+    await readStoredVault();
+    if (replacingElsewhere() || !(await isVaultKey(key))) {
+        dropKeyLock();
+        settle();
+        return false;
+    }
     dataKey = key;
     setColleagueLimit(null);
     needsHelp = null;
     settle();
     void enrolPending().then(evaluationCopies ? ensureEvaluationCopy : dropEvaluationCopy);
+    return true;
+}
+
+// ── other tabs ───────────────────────────────────────────────────────────────
+//
+// Starting a device over (lib/db.ts startDeviceOver) clears the encrypted
+// stores and makes a new key. A second tab still holding the old key could
+// seal a record with it in between, and nothing could ever open that record.
+// So a tab holding the key holds a shared Web Lock for as long as it does, and
+// starting over takes it exclusively, refused at once while any other tab
+// holds the key. A browser without Web Locks gets a mark in localStorage
+// instead: while it is set, other tabs neither take a key nor seal with one.
+
+const KEY_LOCK = 'nalammesh-vault-key';
+const REPLACING_KEY = 'nalammesh-vault-replacing';
+/** A mark older than this was left by a tab that closed mid-way; it is ignored. */
+const REPLACING_STALE_MS = 2 * 60_000;
+
+let keyLock: { release: () => void; granted: Promise<void> } | null = null;
+let replacingHere = false;
+
+function lockManager(): LockManager | null {
+    const nav = typeof navigator === 'undefined' ? null : (navigator as Navigator & { locks?: LockManager });
+    return nav?.locks && typeof nav.locks.request === 'function' ? nav.locks : null;
+}
+
+/** Hold the key lock, shared, while this tab holds the key. Resolves once it is granted. */
+function holdKeyLock(): Promise<void> {
+    if (keyLock) return keyLock.granted;
+    const manager = lockManager();
+    if (!manager) return Promise.resolve();
+    let release!: () => void;
+    let grant!: () => void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    const granted = new Promise<void>(resolve => (grant = resolve));
+    keyLock = { release, granted };
+    manager
+        .request(KEY_LOCK, { mode: 'shared' }, () => {
+            grant();
+            return held;
+        })
+        .catch(() => grant());
+    return granted;
+}
+
+function dropKeyLock(): void {
+    keyLock?.release();
+    keyLock = null;
+}
+
+function markReplacing(on: boolean): void {
+    replacingHere = on;
+    try {
+        if (on) localStorage.setItem(REPLACING_KEY, String(Date.now()));
+        else localStorage.removeItem(REPLACING_KEY);
+    } catch {
+        /* no localStorage: Web Locks, where there are any, still guard it */
+    }
+}
+
+/** Another tab is starting this device over right now. */
+function replacingElsewhere(): boolean {
+    if (replacingHere) return false;
+    try {
+        const at = Number(localStorage.getItem(REPLACING_KEY));
+        return at > 0 && Date.now() - at < REPLACING_STALE_MS;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Run `work` while no other tab of this app holds the key: the way to start a
+ * device over. Resolves to null, having done nothing, if another tab holds it
+ * (its user has the records open there).
+ */
+export async function whileNoOtherTabHoldsTheKey<T>(work: () => Promise<T>): Promise<T | null> {
+    const run = async (): Promise<T> => {
+        markReplacing(true);
+        try {
+            return await work();
+        } finally {
+            markReplacing(false);
+        }
+    };
+    const manager = lockManager();
+    if (!manager) return replacingElsewhere() ? null : run();
+    // This tab's own hold would stand in the way; a refusal takes it again.
+    const hadKey = Boolean(keyLock);
+    dropKeyLock();
+    const outcome = await manager.request(KEY_LOCK, { mode: 'exclusive', ifAvailable: true }, async lock => (lock ? { value: await run() } : null));
+    if (!outcome) {
+        if (hadKey && dataKey) void holdKeyLock();
+        return null;
+    }
+    return outcome.value;
 }
 
 // ── the evaluation build's shared copy ───────────────────────────────────────
@@ -504,12 +617,12 @@ async function ensureEvaluationCopy(): Promise<void> {
 
 /**
  * A production build that finds an evaluation build's shared copy (the same
- * address served one before) removes it once the records are open, so the
- * public secret stops opening them. It stays only if it is the last way in.
+ * address served one before) removes it as soon as the records are open, so
+ * the public secret stops opening them. It is no way in for a production
+ * build, which never opens with it, so nothing is lost.
  */
 async function dropEvaluationCopy(): Promise<void> {
     if (evaluationCopies || !enrolled.has(EVALUATION_COPY)) return;
-    if (![...enrolled].some(id => id !== EVALUATION_COPY)) return;
     try {
         await (await vaultDb()).delete('wraps', EVALUATION_COPY);
         enrolled.delete(EVALUATION_COPY);
@@ -524,9 +637,7 @@ async function openWithEvaluationCopy(): Promise<boolean> {
     const wrap = await getWrap(EVALUATION_COPY);
     if (!wrap) return false;
     const key = await unwrap(wrap, evaluationSecret(meta.deviceId));
-    if (!key || !(await isVaultKey(key))) return false;
-    adoptKey(key);
-    return true;
+    return Boolean(key) && (await adoptKey(key!));
 }
 
 /** For the verify scripts: production builds' rules (no evaluation copy), or evaluation builds'. */
@@ -612,6 +723,9 @@ async function createVault(user: VaultUser, pin: string, replace = false): Promi
     meta = made;
     enrolled = new Set(wraps.map(w => w.userId));
     dataKey = key;
+    // Not awaited: while this tab starts the device over it holds the lock
+    // exclusively, and the shared hold is granted the moment it lets go.
+    void holdKeyLock();
     pending = null;
     needsHelp = null;
     settle();
@@ -638,6 +752,7 @@ export async function replaceVaultFor(user: VaultUser, pin: string): Promise<voi
         meta = null;
         enrolled = new Set();
         dataKey = null;
+        dropKeyLock();
         pending = null;
         needsHelp = null;
         settle();
@@ -688,8 +803,7 @@ export async function openVaultForUser(user: VaultUser, pin: string, token?: str
     const wrap = await getWrap(user.userId);
     if (wrap) {
         const key = await unwrap(wrap, pin);
-        if (key && (await isVaultKey(key))) {
-            adoptKey(key);
+        if (key && (await adoptKey(key))) {
             void escrowIfDue();
             return { state: 'unlocked', how: 'unwrapped' };
         }
@@ -722,8 +836,7 @@ export async function openVaultWithOwnCopy(userId: string, pin: string): Promise
     const wrap = await getWrap(userId);
     if (!wrap) return false;
     const key = await unwrap(wrap, pin);
-    if (!key || !(await isVaultKey(key))) return false;
-    adoptKey(key);
+    if (!key || !(await adoptKey(key))) return false;
     void escrowIfDue();
     return true;
 }
@@ -755,7 +868,7 @@ export async function openVaultWithColleague(colleagueUserId: string, pin: strin
         setColleagueLimit({ failures, lockedUntil: 0 });
         return { ok: false, message: `Wrong PIN — ${COLLEAGUE_MAX_FAILURES - failures} attempt(s) left` };
     }
-    adoptKey(key);
+    if (!(await adoptKey(key))) return { ok: false, message: 'This device’s records are being set up again in another tab — try again in a moment' };
     void escrowIfDue();
     return { ok: true };
 }
@@ -763,6 +876,7 @@ export async function openVaultWithColleague(colleagueUserId: string, pin: strin
 /** Forget the key: on sign-out. The records stay sealed until the next PIN. */
 export function lockVault(): void {
     dataKey = null;
+    dropKeyLock();
     pending = null;
     needsHelp = null;
     if (state === 'unlocked') settle();
@@ -771,6 +885,24 @@ export function lockVault(): void {
 /** Who has a copy of the key here (user ids), and whether the relay holds a recovery copy. */
 export function vaultSummary(): { state: VaultState; enrolled: string[]; escrowed: boolean; createdAt: string | null } {
     return { state, enrolled: [...enrolled].filter(id => id !== EVALUATION_COPY), escrowed: Boolean(meta?.escrow), createdAt: meta?.createdAt ?? null };
+}
+
+/**
+ * Is the key in memory the vault's key as it is stored now? A tab that has
+ * not yet heard of another's start-over still holds the old one, and a row it
+ * cannot open is then no proof that the row is damaged (lib/db.ts).
+ */
+export async function keyIsCurrent(): Promise<boolean> {
+    const key = dataKey;
+    if (!key) return false;
+    try {
+        const stored = await (await vaultDb()).get('meta', META_KEY);
+        if (!stored) return false;
+        const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(stored.checkIv) }, key, unb64(stored.check));
+        return dec.decode(plain) === CHECK_TEXT;
+    } catch {
+        return false;
+    }
 }
 
 /** Is `userId` able to open this device's records with their own PIN? */
@@ -786,18 +918,33 @@ export function isEnrolled(userId: string): boolean {
  * relay's key may have changed since it was made, or the relay may be out of
  * reach for days, and the outbox may hold records that exist nowhere else.
  * The app refuses a deactivated account's PIN anyway (components/auth/SessionLock.tsx).
+ *
+ * The count and the delete happen in one transaction, and calls run one at a
+ * time: a directory catch-up deactivating two accounts at once must not let
+ * each see the other's copy and both go.
  */
-export async function forgetVaultUser(userId: string): Promise<boolean> {
+export function forgetVaultUser(userId: string): Promise<boolean> {
+    const run = forgetting.then(() => forgetNow(userId));
+    forgetting = run.catch(() => false);
+    return run;
+}
+
+let forgetting: Promise<unknown> = Promise.resolve();
+
+async function forgetNow(userId: string): Promise<boolean> {
     try {
         await initVault();
-        if (!meta || !enrolled.has(userId) || userId === EVALUATION_COPY) return false;
+        if (!meta || userId === EVALUATION_COPY) return false;
+        const tx = (await vaultDb()).transaction('wraps', 'readwrite');
+        const ids = (await tx.store.getAllKeys()) as string[];
         // A production build never opens with the evaluation copy, so it is no way in there.
-        const others = [...enrolled].filter(id => id !== userId && (evaluationCopies || id !== EVALUATION_COPY)).length;
-        if (others === 0) return false;
-        await (await vaultDb()).delete('wraps', userId);
-        enrolled.delete(userId);
-        announce();
-        return true;
+        const others = ids.filter(id => id !== userId && (evaluationCopies || id !== EVALUATION_COPY)).length;
+        const remove = ids.includes(userId) && others > 0;
+        if (remove) await tx.store.delete(userId);
+        await tx.done;
+        enrolled = new Set(remove ? ids.filter(id => id !== userId) : ids);
+        if (remove) announce();
+        return remove;
     } catch {
         return false;
     }
@@ -932,7 +1079,7 @@ export async function recoverWithRelay(token: string): Promise<RecoverResult> {
         const key = await crypto.subtle.importKey('raw', bytes, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
         bytes.fill(0);
         if (!(await isVaultKey(key))) return { ok: false, reason: 'mismatch', message: 'The relay returned a key that does not open this device\u2019s records' };
-        adoptKey(key);
+        if (!(await adoptKey(key))) return { ok: false, reason: 'mismatch', message: 'This device\u2019s records were set up again in another tab \u2014 try again' };
         return { ok: true };
     } catch {
         return { ok: false, reason: 'unreachable', message: 'The relay could not be reached' };
@@ -968,6 +1115,12 @@ export async function sealRow<T extends { id: string }>(store: string, value: T,
     const current = await initVault();
     if (current === 'none' || current === 'unsupported') return value;
     if (!dataKey) throw new VaultLockedError();
+    // Another tab is starting the device over: this key is about to open
+    // nothing, so nothing more is sealed with it (a browser without Web Locks).
+    if (replacingElsewhere()) {
+        lockVault();
+        throw new VaultLockedError();
+    }
     if (typeof value.id !== 'string' || !value.id) throw new Error(`Cannot seal a ${store} record without an id`);
     const iv = random(12);
     const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: rowAad(store, value.id) }, dataKey, utf8(encodeRecord(value)));
@@ -1004,7 +1157,10 @@ export async function resetVaultMemoryForTests(): Promise<void> {
     // A reload ends whatever the page was doing; here, let it finish first, so
     // nothing from "before the reload" writes after it.
     await escrowing;
+    await forgetting;
     dataKey = null;
+    dropKeyLock(); // a page that goes releases its locks
+    replacingHere = false;
     pending = null;
     meta = null;
     enrolled = new Set();

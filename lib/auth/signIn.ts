@@ -17,6 +17,14 @@ import { relayBaseUrl } from '@/lib/socket';
 import { blockedAsMixedContent } from '@/lib/cloudEndpoint';
 import { PIN_PATTERN, verifyPin } from './pin';
 import type { StaffUser } from './users';
+import { PRODUCTION } from '@/lib/config/mode';
+
+/**
+ * Which build is asking. A production relay refuses an evaluation build
+ * (server/relay/app.ts): that build keeps every device's records key under a
+ * public demonstration secret, and must never be used with real staff.
+ */
+const BUILD = PRODUCTION ? 'production' : 'evaluation';
 
 export type SignInResult =
     | { ok: true; mode: 'NETWORK'; token: string; expiresAt: number }
@@ -75,7 +83,7 @@ export async function relaySignIn(userId: string, pin: string, timeoutMs = 6000)
         const response = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId, pin }),
+            body: JSON.stringify({ userId, pin, build: BUILD }),
             signal: controller.signal,
         });
         const body = (await response.json().catch(() => ({}))) as { token?: string; expiresAt?: number; error?: string };
@@ -173,7 +181,7 @@ async function relayStaffIdSignIn(staffId: string, pin: string, timeoutMs = 6000
         const response = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ staffId, pin }),
+            body: JSON.stringify({ staffId, pin, build: BUILD }),
             signal: controller.signal,
         });
         const body = (await response.json().catch(() => ({}))) as { token?: string; expiresAt?: number; user?: StaffUser; error?: string };

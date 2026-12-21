@@ -7,7 +7,8 @@
  * underneath inert so neither the keyboard nor a screen reader can reach it.
  * The page is not unmounted: a half-filled OPD form is still there after the
  * unlock. Referral sync carries on underneath, and an Emergency alert still
- * sounds; the lock screen shows only how many alerts are waiting, never whose.
+ * sounds (at the first touch, on a page not touched since it loaded); the lock
+ * screen shows only how many alerts are waiting, never whose.
  *
  * Only the signed-in user can unlock (lib/auth/signIn.ts unlockWithPin). Five
  * wrong PINs here sign the session out entirely, on top of the relay's and the
@@ -19,9 +20,12 @@
  * A user with no copy here (never opened them on this device, or their PIN has
  * changed since) is offered the other ways in: the relay's recovery copy, with
  * signal; a colleague who has opened them here, with their own PIN; their
- * previous PIN, if it changed; and, when nobody here can open them and nothing
- * on the device is waiting to upload, starting the device over for them
- * (lib/db.ts startDeviceOver).
+ * previous PIN, if it changed; and, when no colleague posted here can open
+ * them and nothing on the device is waiting to upload, starting the device
+ * over for them (lib/db.ts startDeviceOver — never by staff of another
+ * facility). Those ways in skip the user's own PIN, so they are offered only
+ * after it has been proven, never over an idle lock, and none of them unlocks
+ * the session itself.
  */
 
 'use client';
@@ -35,7 +39,7 @@ import { useReferralStore } from '@/stores/referralStore';
 import { ROLE_LABELS } from '@/lib/auth/permissions';
 import { unlockWithPin } from '@/lib/auth/signIn';
 import { verifyPin } from '@/lib/auth/pin';
-import { logAudit, startDeviceOver, startOverBlockers } from '@/lib/db';
+import { logAudit, startDeviceOver, startOverCheck, type StartOverRefusal } from '@/lib/db';
 import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { useVaultState } from '@/lib/security/useVaultState';
 import {
@@ -58,6 +62,28 @@ import {
 } from '@/lib/auth/idleLock';
 
 const MAX_UNLOCK_FAILURES = 5;
+
+/** May this user start the device over (lib/db.ts startOverCheck)? */
+type StartOverState = { state: 'allowed' } | { state: 'refused'; refusal: StartOverRefusal } | { state: 'unchecked' };
+
+/** Why starting over is refused, and what to do instead. */
+function startOverRefusalText(refusal: StartOverRefusal, ownerName: string): string {
+    switch (refusal.kind) {
+        case 'waiting': {
+            const parts: string[] = [];
+            if (refusal.waiting > 0) parts.push(`${refusal.waiting} record${refusal.waiting === 1 ? ' has' : 's have'} not reached the district service yet and exist only on this device.`);
+            if (refusal.labOrders > 0) parts.push(`${refusal.labOrders} lab order${refusal.labOrders === 1 ? ' is' : 's are'} kept only on this device.`);
+            parts.push(`Only staff of ${ownerName} can open them. Ask one of them to open the records here with signal, so they upload; the device can then be started over.`);
+            return parts.join(' ');
+        }
+        case 'other-facility':
+            return `This device belongs to ${ownerName}. Only a district officer can start it over to hand it to another facility; you can then set it up for yourself.`;
+        case 'colleague':
+            return `${refusal.names.join(', ')} can still open the records on this device. Ask them to open them for you with their own Staff ID and PIN (above); you then get a copy of your own.`;
+        case 'open-elsewhere':
+            return 'The records are open in another tab of this app on this device. Close that tab, or sign out there, and try again.';
+    }
+}
 const CHECK_EVERY_MS = 15_000;
 const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll'] as const;
 const LOCK_ROOT_ID = 'nalammesh-session-lock';
@@ -96,8 +122,11 @@ export default function SessionLock() {
     const [colleaguePin, setColleaguePin] = useState('');
     const [previousPin, setPreviousPin] = useState('');
     const [freshPin, setFreshPin] = useState('');
-    /** What stops starting this device over (records waiting to upload, lab orders kept only here); null while counting. */
-    const [blockers, setBlockers] = useState<{ waiting: number; labOrders: number } | null>(null);
+    /** Whether this user may start the device over now, and if not why; null while it is being checked. */
+    const [startOver, setStartOver] = useState<StartOverState | null>(null);
+    // The help panel's ways in skip the user's own PIN, so it is shown only
+    // once that PIN has been proven in this session: never over an idle lock.
+    const showHelp = vaultLocked && help !== null && !locked;
 
     useEffect(() => {
         setHelp(userId && vaultLocked ? vaultNeedsHelp(userId) : null);
@@ -110,16 +139,25 @@ export default function SessionLock() {
     }, [userId, vaultLocked]);
 
     useEffect(() => {
-        if (!vaultLocked || !help) return;
+        if (!showHelp || !session) return;
         let alive = true;
-        setBlockers(null);
-        void startOverBlockers()
-            .then(found => alive && setBlockers(found))
-            .catch(() => alive && setBlockers({ waiting: -1, labOrders: 0 }));
+        setStartOver(null);
+        void startOverCheck({ userId: session.userId, facilityId: session.facilityId, role: session.role })
+            .then(refusal => alive && setStartOver(refusal ? { state: 'refused', refusal } : { state: 'allowed' }))
+            .catch(() => alive && setStartOver({ state: 'unchecked' }));
         return () => {
             alive = false;
         };
-    }, [vaultLocked, help]);
+    }, [showHelp, session]);
+
+    // An idle lock over the help panel: what was typed into it goes.
+    useEffect(() => {
+        if (!locked) return;
+        setColleagueId('');
+        setColleaguePin('');
+        setPreviousPin('');
+        setFreshPin('');
+    }, [locked]);
 
     // ── the clock ──────────────────────────────────────────────────────────
     useEffect(() => {
@@ -233,14 +271,14 @@ export default function SessionLock() {
 
     /** The relay's recovery copy, with this session's token. */
     const tryRelay = async () => {
-        if (busy || !session.token) return;
+        if (busy || locked || !session.token) return;
         setBusy(true);
         setError(null);
         const result = await recoverWithRelay(session.token);
         setBusy(false);
         if (result.ok) {
+            // The records are open; the session was already unlocked by the user's own PIN.
             void logAudit('SESSION', session.userId, 'DEVICE RECORDS OPENED WITH THE RELAY RECOVERY KEY');
-            done();
             return;
         }
         setError(result.message);
@@ -249,7 +287,7 @@ export default function SessionLock() {
     /** A colleague who has opened the records here opens them, with their own Staff ID and PIN. */
     const tryColleague = async (event: React.FormEvent) => {
         event.preventDefault();
-        if (busy) return;
+        if (busy || locked) return;
         const directory = useDirectoryStore.getState();
         if (!directory.loaded) await directory.load();
         const wanted = colleagueId.trim().toUpperCase();
@@ -270,12 +308,11 @@ export default function SessionLock() {
         void logAudit('SESSION', session.userId, 'DEVICE RECORDS OPENED BY A COLLEAGUE', { after: { by: colleague.staffId } }, {
             actor: { actorId: colleague.id, actorRole: colleague.role, actorName: colleague.name, actorFacilityId: colleague.facilityId },
         });
-        done();
     };
 
     /** After a PIN change: the previous PIN opens the old copy, and the new PIN gets a copy of its own. */
     const tryPreviousPin = async () => {
-        if (busy || previousPin.length < 4) return;
+        if (busy || locked || previousPin.length < 4) return;
         setBusy(true);
         setError(null);
         const opened = await openVaultWithOwnCopy(session.userId, previousPin);
@@ -283,7 +320,6 @@ export default function SessionLock() {
         setPreviousPin('');
         if (opened) {
             void logAudit('SESSION', session.userId, 'DEVICE RECORDS OPENED WITH THE PREVIOUS PIN');
-            done();
             return;
         }
         failures.current += 1;
@@ -297,7 +333,7 @@ export default function SessionLock() {
 
     /** Nobody here can open them and nothing is waiting to upload: clear the device and set it up for this user. */
     const tryStartOver = async () => {
-        if (busy || freshPin.length < 4) return;
+        if (busy || locked || freshPin.length < 4) return;
         setBusy(true);
         setError(null);
         const directory = useDirectoryStore.getState();
@@ -319,15 +355,13 @@ export default function SessionLock() {
             return;
         }
         if (proof.mode === 'NETWORK') setToken(proof.token, proof.expiresAt);
-        const result = await startDeviceOver({ userId: session.userId, facilityId: session.facilityId }, freshPin);
+        const result = await startDeviceOver({ userId: session.userId, facilityId: session.facilityId, role: session.role }, freshPin);
         setBusy(false);
         setFreshPin('');
         if (!result.ok) {
-            setBlockers({ waiting: result.waiting, labOrders: result.labOrders });
-            setError('Something on this device has not reached the district service yet, so it was not cleared');
-            return;
+            setStartOver({ state: 'refused', refusal: result.refusal });
+            setError('The device was not cleared');
         }
-        done();
     };
 
     const submit = async (event: React.FormEvent) => {
@@ -338,19 +372,28 @@ export default function SessionLock() {
         const directory = useDirectoryStore.getState();
         if (!directory.loaded) await directory.load();
         const deviceCopy = useDirectoryStore.getState().users.find(u => u.id === session.userId);
-        // Their own copy of the key opens the records and proves the PIN in one step —
-        // unless this device knows the account was deactivated (its copy is kept
-        // when it is the last way in; it opens nothing in the app until reactivated),
-        // or knows their current PIN and this is not it: after a PIN reset the old
-        // PIN still opens the old copy, and must not reopen the session.
-        const knownWrong = deviceCopy?.pinHash ? !(await verifyPin(pin, deviceCopy.pinHash)) : false;
-        if (vaultLocked && deviceCopy?.active !== false && !knownWrong && (await openVaultWithOwnCopy(session.userId, pin))) {
+        // Their own copy of the key opens the records, and with the PIN this
+        // device knows for them it proves it in one step. Never for an account
+        // the device knows was deactivated (its copy is kept when it is the last
+        // way in), and never on the copy alone while the PIN can be checked: after
+        // a PIN reset the old PIN still opens the old copy, and must not reopen
+        // the session. With no PIN hash here the relay is asked first.
+        const mayUseOwnCopy = vaultLocked && deviceCopy?.active !== false;
+        if (mayUseOwnCopy && deviceCopy?.pinHash && (await verifyPin(pin, deviceCopy.pinHash)) && (await openVaultWithOwnCopy(session.userId, pin))) {
             setBusy(false);
             setPin('');
             done();
             return;
         }
         const result = await unlockWithPin(session.userId, pin, deviceCopy);
+        // Offline, and nothing on this device to check the PIN against: their
+        // own copy of the key, opening, is the only proof there is.
+        if (!result.ok && result.code === 'cannot-check' && mayUseOwnCopy && (await openVaultWithOwnCopy(session.userId, pin))) {
+            setBusy(false);
+            setPin('');
+            done();
+            return;
+        }
         if (result.ok) {
             const token = result.mode === 'NETWORK' ? result.token : session.token;
             if (result.mode === 'NETWORK') setToken(result.token, result.expiresAt);
@@ -384,7 +427,7 @@ export default function SessionLock() {
             className="fixed inset-0 z-[10000] flex items-center justify-center bg-[#0F1F3D] px-4"
         >
             {/* With the help panel up, Enter submits the colleague's PIN, never an empty PIN of the user's. */}
-            <form onSubmit={vaultLocked && help ? tryColleague : submit} className="w-full max-w-sm rounded border border-[#B9C5D6] bg-white p-6 shadow-2xl">
+            <form onSubmit={showHelp ? tryColleague : submit} className="w-full max-w-sm rounded border border-[#B9C5D6] bg-white p-6 shadow-2xl">
                 <h2 id="session-lock-title" className="text-lg font-bold text-[#1F3A6E]">{vaultLocked ? t.vaultTitle : t.title}</h2>
                 <p className="mt-1 text-[0.8125rem] leading-snug text-slate-600">{vaultLocked ? t.vaultWhy : t.why}</p>
                 <p className="mt-4 rounded bg-[#F4F6FA] px-3 py-2 text-[0.8125rem] text-[#0F172A]">
@@ -398,7 +441,7 @@ export default function SessionLock() {
                         {t.alerts(waitingAlerts)}
                     </p>
                 )}
-                {vaultLocked && help ? (
+                {showHelp && help ? (
                     <VaultHelp
                         reason={help}
                         hasToken={Boolean(session.token)}
@@ -413,7 +456,7 @@ export default function SessionLock() {
                         setPreviousPin={setPreviousPin}
                         onPreviousPin={() => void tryPreviousPin()}
                         ownerName={ownerName}
-                        blockers={blockers}
+                        startOver={startOver}
                         freshPin={freshPin}
                         setFreshPin={setFreshPin}
                         onStartOver={() => void tryStartOver()}
@@ -485,14 +528,14 @@ function VaultHelp(props: {
     onPreviousPin: () => void;
     /** Whose records these are: "your facility", a facility's name, or the district office. */
     ownerName: string;
-    blockers: { waiting: number; labOrders: number } | null;
+    /** Whether this user may start the device over; null while it is being checked. */
+    startOver: StartOverState | null;
     freshPin: string;
     setFreshPin: (v: string) => void;
     onStartOver: () => void;
     onSignOut: () => void;
     signOutLabel: string;
 }) {
-    const canStartOver = props.blockers !== null && props.blockers.waiting === 0 && props.blockers.labOrders === 0;
     const field = 'mt-1 w-full rounded border border-slate-400 px-3 py-2 text-sm focus:border-[#1F3A6E] focus:outline-none focus:ring-1 focus:ring-[#1F3A6E]';
     return (
         <div className="mt-4 space-y-4">
@@ -579,16 +622,12 @@ function VaultHelp(props: {
             )}
             <details className="rounded border border-[#B9C5D6] p-3">
                 <summary className="cursor-pointer text-[0.8125rem] font-bold text-[#1F3A6E]">Nobody here can open them?</summary>
-                {props.blockers === null ? (
+                {props.startOver === null ? (
                     <p className="mt-2 text-[0.75rem] text-slate-600">Checking what is on this device…</p>
-                ) : props.blockers.waiting < 0 ? (
+                ) : props.startOver.state === 'unchecked' ? (
                     <p className="mt-2 text-[0.75rem] text-slate-600">This device&rsquo;s storage could not be checked, so it cannot be started over.</p>
-                ) : !canStartOver ? (
-                    <p className="mt-2 text-[0.75rem] leading-snug text-slate-700">
-                        {props.blockers.waiting > 0 && `${props.blockers.waiting} record${props.blockers.waiting === 1 ? ' has' : 's have'} not reached the district service yet and exist only on this device. `}
-                        {props.blockers.labOrders > 0 && `${props.blockers.labOrders} lab order${props.blockers.labOrders === 1 ? ' is' : 's are'} kept only on this device. `}
-                        Only staff of {props.ownerName} can open them. Ask one of them to open the records here with signal, so they upload; the device can then be started over for you.
-                    </p>
+                ) : props.startOver.state === 'refused' ? (
+                    <p className="mt-2 text-[0.75rem] leading-snug text-slate-700">{startOverRefusalText(props.startOver.refusal, props.ownerName)}</p>
                 ) : (
                     <>
                         <p className="mt-2 text-[0.75rem] leading-snug text-slate-700">

@@ -73,8 +73,9 @@ export interface RelayOptions {
     escrowSecret?: string | null;
     /**
      * Secrets the escrow pair was derived from before (NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS,
-     * comma-separated): a recovery copy sealed to an earlier pair still opens,
-     * and the device seals a new one to the current pair once it next opens.
+     * comma-separated, so a secret may not itself contain a comma): a recovery
+     * copy sealed to an earlier pair still opens, and the device seals a new
+     * one to the current pair once it next opens.
      */
     escrowPreviousSecrets?: string[];
     /**
@@ -129,12 +130,17 @@ const VAULT_RECOVERIES_PER_HOUR = 20;
 export function createRelay({ store, secret, io, abdm = null, bhashini = null, log = () => undefined, demoAccounts = true, bootstrapAdmin = null, escrowSecret = null, escrowPreviousSecrets = [], districtDeviceRecords = 'action' }: RelayOptions) {
     const escrowFrom = escrowSecret?.trim() || secret;
     const escrow = escrowFrom ? createEscrowKeys(escrowFrom) : null;
-    // Earlier pairs, by key id: those named as previous, and the sign-in
-    // secret's own once a separate recovery secret is set — what every device
-    // sealed to before it was. Rotating the secret must not strand a device's
-    // only way back into records that may never have reached the district.
+    // Earlier pairs, by key id: those named as previous and, on an evaluation
+    // relay, the sign-in secret's own once a separate recovery secret is set —
+    // what every device sealed to before it was. Rotating the secret must not
+    // strand a device's only way back into records that may never have reached
+    // the district. A production relay never used the sign-in secret's pair
+    // (it will not start without its own recovery secret), and the district
+    // service can make that pair, so it opens such a copy only if the secret is
+    // named as previous on purpose.
     const earlierEscrow = new Map<string, EscrowKeys>();
-    for (const old of [...escrowPreviousSecrets, ...(escrowSecret?.trim() && secret ? [secret] : [])]) {
+    const signInPair = demoAccounts && escrowSecret?.trim() && secret ? [secret] : [];
+    for (const old of [...escrowPreviousSecrets, ...signInPair]) {
         const value = old.trim();
         if (!value) continue;
         const keys = createEscrowKeys(value);
@@ -578,6 +584,13 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
         result.ok ? res.status(status).json(ok(result.value)) : res.status(result.status).json({ error: result.reason, ...(result.retry ? { retry: true } : {}) });
 
     app.post('/api/auth/login', route(async (req, res) => {
+        // An evaluation build keeps each device's records key under a public
+        // demonstration secret too (lib/security/vault.ts), so it must never
+        // sign real staff in: a production relay refuses one outright.
+        if (!demoAccounts && (req.body ?? {}).build === 'evaluation') {
+            log('Sign-in refused: an evaluation build of the app', {});
+            return res.status(403).json({ error: 'This relay holds real records and this app was built for evaluation — install the production build of the app' });
+        }
         const result = await signIn(req.body);
         send(res, result, v => v, 200);
     }));

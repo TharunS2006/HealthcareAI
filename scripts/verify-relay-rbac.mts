@@ -21,7 +21,8 @@
  *   9. HOSTED      the serverless configuration against an Upstash-protocol
  *                  store: state shared between instances, lockout persisted
  *  10. PRODUCTION  no demo account signs in; the first Super Admin comes from
- *                  the relay's bootstrap PIN; staff sign in by Staff ID
+ *                  the relay's bootstrap PIN; staff sign in by Staff ID; an
+ *                  evaluation build of the app is refused
  */
 
 import { spawn } from 'node:child_process';
@@ -116,6 +117,8 @@ const good = await login(BASE, 'u-anm-kothi', DEMO_PIN);
 const goodBody = (await good.json()) as { token?: string; expiresAt?: number; user?: Record<string, unknown> };
 check('the right PIN signs in and returns a token', good.status === 200 && typeof goodBody.token === 'string' && (goodBody.expiresAt ?? 0) > Date.now());
 check('the returned user carries no PIN hash', goodBody.user !== undefined && !('pinHash' in goodBody.user));
+const evaluationOnDemo = await fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: 'u-anm-kothi', pin: DEMO_PIN, build: 'evaluation' }) });
+check('an evaluation build of the app signs in to a demonstration relay', evaluationOnDemo.status === 200, String(evaluationOnDemo.status));
 const wrong = await login(BASE, 'u-anm-govindpur', '1111');
 check('a wrong PIN is refused (401) and says how many tries are left', wrong.status === 401 && /4 attempt/.test(((await wrong.json()) as { error: string }).error));
 for (let i = 0; i < 3; i++) await login(BASE, 'u-anm-govindpur', '1111');
@@ -700,6 +703,15 @@ const adminBody = await (await staffLogin('admin-01', '135790')).json() as { tok
 check('…Staff ID is not case-sensitive, and the account is the named Super Admin, its hash not sent',
     adminBody.user?.role === 'SUPER_ADMIN' && adminBody.user?.name === 'Dr. First Admin' && adminBody.user?.pinHash === undefined, JSON.stringify(adminBody.user));
 check('a wrong PIN is refused', (await staffLogin('ADMIN-01', '000000')).status === 401);
+// An evaluation build keeps every device's records key under a public demonstration
+// secret as well, so a relay holding real records must never sign one in.
+const loginFromBuild = (build: string) =>
+    fetch(`${P}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId: 'ADMIN-01', pin: '135790', build }) });
+const fromEvaluation = await loginFromBuild('evaluation');
+const evaluationError = ((await fromEvaluation.json()) as { error?: string }).error ?? '';
+check('an evaluation build of the app is refused, even with the right PIN, and told to install the production build',
+    fromEvaluation.status === 403 && /production build/.test(evaluationError), `${fromEvaluation.status} ${evaluationError}`);
+check('…and the production build signs in', (await loginFromBuild('production')).status === 200);
 const newAnm = { id: 'u-anm-new', name: 'Asha Kumre', role: 'ANM', facilityId: 'sc-kothi', staffId: 'ANM-KOT-2001', active: true, pinHash: await hashPin('482913') };
 const created = await fetch(`${P}/api/users/publish`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminBody.token}` }, body: JSON.stringify({ user: newAnm }) });
 check('the Super Admin creates a real account', created.status === 202, String(created.status));

@@ -26,7 +26,21 @@ import { SEED_REFERRALS, SEED_NOTIFICATIONS } from '@/lib/data/referralSeed';
 import { SEED_RESOURCES, SEED_MAINTENANCE } from '@/lib/data/resources';
 import { RETIRED_FACILITY_IDS, remapRetiredFacilityIds } from '@/lib/data/facilityIds';
 import { PLACE_NAME_STORES, restorePlaceNames } from '@/lib/data/placeNames';
-import { isSealedRow, onVaultChange, openRow, replaceVaultFor, sealRow, vaultState, VaultLockedError, type VaultUser } from '@/lib/security/vault';
+import {
+    isSealedRow,
+    keyIsCurrent,
+    onVaultChange,
+    openRow,
+    replaceVaultFor,
+    sealRow,
+    vaultOwner,
+    vaultState,
+    vaultSummary,
+    VaultLockedError,
+    whileNoOtherTabHoldsTheKey,
+    type VaultUser,
+} from '@/lib/security/vault';
+import { isDistrictWide, type StaffRole } from '@/lib/auth/permissions';
 import { forgetSyncPoints } from '@/lib/sync/syncPoints';
 
 /** Seeded accounts as they were before the demo moved to Sangamner (2026-10-22). */
@@ -665,7 +679,31 @@ async function readAll<S extends Store>(store: S): Promise<Value<S>[]> {
         }
     }
     noteUnreadable(store, bad);
+    if (store === 'syncQueue' && bad.length > 0) void markUnreadableQueued(rows.filter((_, i) => opened[i].status === 'rejected'));
     return records;
+}
+
+/**
+ * A queued change that will not open can never be uploaded. Its row says so
+ * in the clear (`unreadable`), so it is not counted as waiting — it would
+ * otherwise hold the unsent warning up and stop the device being started over
+ * for good. The ciphertext is kept as it is. Only marked by a tab whose key is
+ * the vault's current one: a tab that missed another's start-over cannot open
+ * the new rows either, and that is no proof they are damaged.
+ */
+async function markUnreadableQueued(rows: Value<'syncQueue'>[]): Promise<void> {
+    try {
+        if (!(await keyIsCurrent())) return;
+        const db = await getDB();
+        const tx = db.transaction('syncQueue', 'readwrite');
+        for (const raw of rows) {
+            const now = await tx.store.get(raw.id);
+            if (now && sameRow(now, raw) && !(now as { unreadable?: boolean }).unreadable) await tx.store.put({ ...now, unreadable: true } as never);
+        }
+        await tx.done;
+    } catch (error) {
+        console.warn('[db] could not mark unreadable queued changes:', error);
+    }
 }
 
 /** Sealed first, then written: nothing may be awaited inside an IndexedDB transaction but IndexedDB. */
@@ -744,7 +782,13 @@ async function restoreIfStill<S extends 'queue' | 'appointments' | 'medicineStoc
     for (let attempt = 0; attempt < 3; attempt++) {
         const db = await getDB();
         const raw = await db.get(store, id);
-        const current = raw === undefined ? undefined : await unseal(store, raw);
+        let current: Value<S> | undefined;
+        try {
+            current = raw === undefined ? undefined : await unseal(store, raw);
+        } catch (error) {
+            if (error instanceof VaultLockedError) throw error;
+            return null; // held here but will not open: kept as it is, never overwritten
+        }
         if (!(await wanted(current))) return null;
         const row = await seal(store, record);
         const tx = db.transaction(store, 'readwrite');
@@ -1388,19 +1432,43 @@ export async function addToSyncQueue(item: SyncQueueItem): Promise<void> {
  * row: counts and times only, so the device check-in and the unsent warning
  * work while this device's records are locked.
  */
-export async function syncQueueOverview(): Promise<{ pending: number; blocked: number; oldestWaitingAt: string | null }> {
+export async function syncQueueOverview(): Promise<{ pending: number; blocked: number; unreadable: number; oldestWaitingAt: string | null }> {
     const db = await getDB();
-    const rows = (await db.getAll('syncQueue')) as Array<Partial<SyncQueueItem>>;
+    const rows = (await db.getAll('syncQueue')) as Array<Partial<SyncQueueItem> & { unreadable?: boolean }>;
     let pending = 0;
     let blocked = 0;
+    let unreadable = 0;
     let oldest = Infinity;
     for (const row of rows) {
+        if (row.unreadable) {
+            unreadable += 1;
+            continue;
+        }
         if (row.blocked || row.blockedReason) blocked += 1;
         else pending += 1;
         const t = new Date((row.waitingSince ?? row.createdAt) as string).getTime();
         if (Number.isFinite(t) && t < oldest) oldest = t;
     }
-    return { pending, blocked, oldestWaitingAt: Number.isFinite(oldest) ? new Date(oldest).toISOString() : null };
+    return { pending, blocked, unreadable, oldestWaitingAt: Number.isFinite(oldest) ? new Date(oldest).toISOString() : null };
+}
+
+/**
+ * The outbox row under `key`, as far as can be told without needing the key:
+ * none, waiting, refused, or one this device cannot open (never uploaded).
+ */
+export async function syncQueueRowState(key: string): Promise<'none' | 'waiting' | 'refused' | 'unreadable'> {
+    const db = await getDB();
+    const raw = (await db.get('syncQueue', key)) as (Partial<SyncQueueItem> & { unreadable?: boolean }) | undefined;
+    if (!raw) return 'none';
+    if (raw.unreadable) return 'unreadable';
+    if (raw.blocked || raw.blockedReason) return 'refused';
+    if (!isSealedRow(raw)) return 'waiting';
+    // Sealed before a refusal was kept readable beside it: open it to tell.
+    try {
+        return (await unseal('syncQueue', raw as Value<'syncQueue'>)).blockedReason ? 'refused' : 'waiting';
+    } catch (error) {
+        return error instanceof VaultLockedError ? 'waiting' : 'unreadable';
+    }
 }
 
 const changeTime = (t: Date | string | undefined): number => (t === undefined ? NaN : new Date(t).getTime());
@@ -1455,6 +1523,9 @@ export async function getSyncQueueDepth(): Promise<number> {
 
 // ── starting a device over ───────────────────────────────────────────────────
 
+/** Counted from raw rows: a queued change marked unreadable can never be uploaded, so it holds nothing back. */
+const waitingRows = (rows: unknown[]) => rows.filter(row => !(row as { unreadable?: boolean }).unreadable).length;
+
 /**
  * What stops this device being started over: records waiting to upload, which
  * exist nowhere else, and — in a production build, which seeds none — lab
@@ -1463,34 +1534,106 @@ export async function getSyncQueueDepth(): Promise<number> {
  */
 export async function startOverBlockers(): Promise<{ waiting: number; labOrders: number }> {
     const db = await getDB();
-    const [waiting, labOrders] = await Promise.all([db.count('syncQueue'), PRODUCTION ? db.count('diagnostics') : Promise.resolve(0)]);
-    return { waiting, labOrders };
+    const [queued, labOrders] = await Promise.all([db.getAll('syncQueue'), PRODUCTION ? db.count('diagnostics') : Promise.resolve(0)]);
+    return { waiting: waitingRows(queued), labOrders };
+}
+
+/**
+ * A directory entry as a device set up for `owner` may keep it: with the PIN
+ * hash of the owner and of staff posted at the owner's facility only — the
+ * relay's own rule (server/relay/app.ts userFor). A hash is a short PIN to
+ * guess offline, so a device started over for another facility drops the
+ * old facility's.
+ */
+export function asKeptFor(owner: VaultUser, staff: StaffUser): StaffUser {
+    if (!staff.pinHash || staff.id === owner.userId || (owner.facilityId !== null && staff.facilityId === owner.facilityId)) return staff;
+    const { pinHash: _removed, ...rest } = staff;
+    return { ...rest, pinHashWithheld: true };
+}
+
+export interface StartOverUser extends VaultUser {
+    role: StaffRole;
+}
+
+/** Why this device cannot be started over for a user now. */
+export type StartOverRefusal =
+    /** Records not yet at the district service, or lab orders kept only here. */
+    | { kind: 'waiting'; waiting: number; labOrders: number }
+    /** The device belongs to another facility: a district officer moves it. */
+    | { kind: 'other-facility'; facilityId: string }
+    /** A colleague posted here can still open the records. */
+    | { kind: 'colleague'; names: string[] }
+    /** Another tab of the app has the records open. */
+    | { kind: 'open-elsewhere' };
+
+/**
+ * May `user` start this device over? Anyone may claim a device a district
+ * office set up, and a district officer may start any device over (how a
+ * device moves between facilities). A facility's own staff may start its
+ * device over only when no active colleague posted there can still open it:
+ * otherwise that colleague opens it for them. Staff of another facility may
+ * not — a visitor must never be able to clear a facility's device. In every
+ * case, never while anything on it has not reached the district service.
+ */
+export async function startOverCheck(user: StartOverUser): Promise<StartOverRefusal | null> {
+    const owner = vaultOwner();
+    if (owner && owner.facilityId !== null && !isDistrictWide(user.role)) {
+        if (owner.facilityId !== user.facilityId) return { kind: 'other-facility', facilityId: owner.facilityId };
+        const users = await getUsers();
+        const names = vaultSummary()
+            .enrolled.filter(id => id !== user.userId)
+            .map(id => users.find(u => u.id === id))
+            .filter((u): u is StaffUser => Boolean(u && u.active && u.facilityId === owner.facilityId))
+            .map(u => u.name);
+        if (names.length > 0) return { kind: 'colleague', names };
+    }
+    const { waiting, labOrders } = await startOverBlockers();
+    if (waiting > 0 || labOrders > 0) return { kind: 'waiting', waiting, labOrders };
+    return null;
 }
 
 /**
  * Clear this device's encrypted records and set it up again for `user`, who
  * has just proven `pin`: for a device handed to another facility, set up by a
  * district officer, or whose staff have all lost their way in. Allowed only
- * while startOverBlockers finds nothing — checked again in the transaction
- * that clears, so a record queued a moment before stops it. Every record that
- * was here is then at the district service, and the user's own come back
- * through Restore records and the relay's catch-up, which starts from the
- * beginning again. Audited.
+ * when startOverCheck allows it — checked again in the transaction that
+ * clears, so a record queued a moment before stops it — and while no other
+ * tab of the app holds the key, which could otherwise seal a record with the
+ * old key in between (lib/security/vault.ts whileNoOtherTabHoldsTheKey).
+ * Every record that was here is then at the district service, and the user's
+ * own come back through Restore records and the relay's catch-up, which
+ * starts from the beginning again. In a production build the PIN hashes of
+ * staff the device may no longer keep (those not posted where the new user
+ * is) are removed with them. Audited.
  */
-export async function startDeviceOver(user: VaultUser, pin: string): Promise<{ ok: true } | { ok: false; waiting: number; labOrders: number }> {
-    const db = await getDB();
-    const tx = db.transaction([...SEALED_STORES], 'readwrite');
-    const waiting = await tx.objectStore('syncQueue').count();
-    const labOrders = PRODUCTION ? await tx.objectStore('diagnostics').count() : 0;
-    if (waiting > 0 || labOrders > 0) {
+export async function startDeviceOver(user: StartOverUser, pin: string): Promise<{ ok: true } | { ok: false; refusal: StartOverRefusal }> {
+    const refusal = await startOverCheck(user);
+    if (refusal) return { ok: false, refusal };
+    const outcome = await whileNoOtherTabHoldsTheKey(async () => {
+        const db = await getDB();
+        const tx = db.transaction([...SEALED_STORES, 'users'], 'readwrite');
+        const waiting = waitingRows(await tx.objectStore('syncQueue').getAll());
+        const labOrders = PRODUCTION ? await tx.objectStore('diagnostics').count() : 0;
+        if (waiting > 0 || labOrders > 0) {
+            await tx.done;
+            return { ok: false as const, refusal: { kind: 'waiting' as const, waiting, labOrders } };
+        }
+        await Promise.all(SEALED_STORES.map(store => tx.objectStore(store).clear()));
+        if (PRODUCTION) {
+            const users = tx.objectStore('users');
+            for (const staff of await users.getAll()) {
+                const kept = asKeptFor(user, staff);
+                if (kept !== staff) await users.put(kept);
+            }
+        }
         await tx.done;
-        return { ok: false, waiting, labOrders };
-    }
-    await Promise.all(SEALED_STORES.map(store => tx.objectStore(store).clear()));
-    await tx.done;
-    SEALED_STORES.forEach(store => noteUnreadable(store, []));
-    forgetSyncPoints();
-    await replaceVaultFor(user, pin);
+        SEALED_STORES.forEach(store => noteUnreadable(store, []));
+        forgetSyncPoints();
+        await replaceVaultFor(user, pin);
+        return { ok: true as const };
+    });
+    if (!outcome) return { ok: false, refusal: { kind: 'open-elsewhere' } };
+    if (!outcome.ok) return outcome;
     await logAudit('SESSION', user.userId, 'DEVICE STARTED OVER', { after: { facilityId: user.facilityId } });
     return { ok: true };
 }

@@ -380,8 +380,8 @@ class DeviceHeartbeatIn(BaseModel):
     encrypted: Optional[bool] = Field(default=None, description="Records encrypted at rest with the app's own key")
     recoverable: Optional[bool] = Field(default=None, description="The relay holds a recovery copy of the device's records key")
     app_version: Optional[str] = Field(default=None, max_length=40)
-    device_secret: Optional[str] = Field(default=None, min_length=32, max_length=128, pattern=r"^[0-9a-f]+$",
-                                         description="Proves the check-in comes from the device that first used this id")
+    device_secret: str = Field(min_length=32, max_length=128, pattern=r"^[0-9a-f]+$",
+                               description="Proves the check-in comes from the device that first used this id")
 
 
 class DeviceStatusOut(BaseModel):

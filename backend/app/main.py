@@ -818,18 +818,28 @@ def device_heartbeat(payload: DeviceHeartbeatIn, session: Session = Depends(get_
                      request: Request = None):  # type: ignore[assignment]  # injected by FastAPI
     who = _caller(request)
     row = session.get(DeviceStatus, payload.device_id)
-    presented = hashlib.sha256(payload.device_secret.encode()).hexdigest() if payload.device_secret else None
+    presented = hashlib.sha256(payload.device_secret.encode()).hexdigest()
     # Anyone signed in can see a device's id on the devices panel; only the
     # device holds its secret. A check-in that cannot show it would let
-    # someone else make a quiet phone holding unsent records look fine.
-    if row is not None and row.secret_hash and not (presented and hmac.compare_digest(row.secret_hash, presented)):
-        _note(request, f"device {payload.device_id}: check-in refused, not from that device")
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "This device id belongs to another device")
+    # someone else make a quiet phone holding unsent records look fine. The
+    # device answers a conflict by checking in afresh under a new id
+    # (lib/sync/heartbeat.ts), so it is never shut out.
+    if row is not None:
+        if row.secret_hash:
+            claimed = not hmac.compare_digest(row.secret_hash, presented)
+        else:
+            # A row from before check-ins carried a secret is claimed by the
+            # first that does, but only from its own facility or a district role.
+            claimed = (who is not None and who.role not in DISTRICT_WIDE
+                       and row.facility_id is not None and row.facility_id != who.facility_id)
+        if claimed:
+            _note(request, f"device {payload.device_id}: check-in refused, not from that device")
+            raise HTTPException(status.HTTP_409_CONFLICT, "This device id belongs to another device")
     _note(request, f"device {payload.device_id}: {payload.pending} waiting, {payload.blocked} refused")
     fresh = row is None
     if row is None:
         row = DeviceStatus(device_id=payload.device_id)
-    if presented and not row.secret_hash:
+    if not row.secret_hash:
         row.secret_hash = presented
     # Filed under whoever is signed in on it now: a phone handed to another
     # facility shows up there, not where it used to be.

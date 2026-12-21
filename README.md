@@ -264,11 +264,14 @@ loses them. Rebuild the frontend with `NEXT_PUBLIC_MESH_URL=<relay URL>` and
   facility's. A colleague who has used the device can open it for a new one,
   and the relay holds a recovery copy it opens only for the device's facility
   or a district role. A device nobody can open — handed to another facility,
-  or every PIN on it lost — can be started over from the lock screen, but
-  only while nothing on it is waiting to reach the district service. An
+  or every PIN on it lost — can be started over from the lock screen by its
+  own facility's staff or a district role, once they have typed their PIN, but
+  only while nothing on it is waiting to reach the district service, no
+  colleague posted there can open it, and no other tab has it open. An
   evaluation build also keeps a copy under a public demonstration secret, so
   every demo role opens the records on a shared browser; a production build
-  never makes one and removes any it finds. Settings:
+  never makes one and removes any it finds, and a production relay refuses to
+  sign in an evaluation build at all. Settings:
   `NEXT_PUBLIC_DEVICE_ENCRYPTION`, `NEXT_PUBLIC_VAULT_ESCROW_KEY` (pin the
   relay's recovery key in production), `NALAMMESH_VAULT_ESCROW_SECRET` (a
   production relay requires it) and `NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS`
@@ -348,8 +351,9 @@ phone that has gone quiet with records on it first, and marks an encrypted
 phone that has no recovery copy at the relay. Staff see a warning on their own phone
 once a record has waited 12 hours (`NEXT_PUBLIC_UNSENT_WARN_HOURS`;
 `NALAMMESH_DEVICE_QUIET_HOURS` on the district service sets when a phone
-counts as quiet). A check-in carries a secret of the phone's own, so another
-device cannot report in its name.
+counts as quiet). A check-in must carry a secret of the phone's own, so another
+device cannot report in its name; a phone whose secret is refused (two browsers
+restored from one backup, say) takes a new id and checks in again.
 
 ### Checks
 

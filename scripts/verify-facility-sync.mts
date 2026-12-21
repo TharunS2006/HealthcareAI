@@ -268,6 +268,18 @@ const hbText = JSON.stringify(hb?.body ?? {});
 check('…with what it is holding: one change waiting (the unsent token)', hb?.body?.pending === 1 && hb.body.blocked === 0, hbText);
 check('…and no record, name or id in it', !/tok-|Sunita|Pawar|p-tok|patient/i.test(hbText), hbText);
 check('…saying this device does not encrypt (no vault here)', hb?.body?.encrypted === false);
+// Another device already checks in under this id (it named it first, or this one lost its secret).
+calls.length = 0;
+let conflicts = 1;
+answer = call => (call.url.endsWith('/api/v1/devices/heartbeat') && conflicts-- > 0
+    ? new Response('{"detail":"This device id belongs to another device"}', { status: 409 })
+    : json({ accepted: true, duplicate: false, updated: false }, 202));
+const refusedId = String(hb?.body?.device_id);
+check('a device refused as another’s checks in again under a new id and secret, never shut out',
+    (await checkIn()) && calls.length === 2 && calls[1].body?.device_id !== refusedId && calls[1].body?.device_secret !== hb?.body?.device_secret,
+    JSON.stringify(calls.map(c => c.body?.device_id)));
+check('…and keeps them', buildReport({ pending: 0, blocked: 0, oldestPendingAt: null, lastUploadAt: null }, true).device_id === calls[1].body?.device_id);
+answer = () => json({ accepted: true, duplicate: false, updated: false }, 202);
 
 // ─────────────────────────────────────────────────────────────────────────────
 print('\n8. WARNING');

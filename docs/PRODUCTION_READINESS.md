@@ -171,13 +171,26 @@ Numbered in the order they block. None of these can be closed by changing code.
   encrypt at all: that device stores records as before and says so on the
   devices panel. The relay's recovery key is derived from
   `NALAMMESH_VAULT_ESCROW_SECRET`, which a production relay requires. To
-  rotate it, move the old value to `NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS`:
-  the relay still opens copies sealed to the old key, and each phone re-seals
-  its copy to the new one the next time its records are open with signal. A
+  rotate it, move the old value to `NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS`
+  (comma-separated, so no secret may contain a comma): the relay still opens
+  copies sealed to the old key, and each phone re-seals its copy to the new
+  one the next time its records are open with signal. Until then the devices
+  panel still counts that phone as having a recovery copy, which opens only
+  while the old value stays listed. A production relay does not open a copy
+  sealed to the sign-in secret's key unless that secret is listed there too. A
   relay reached over plain HTTP (a clinic LAN) sends a recovered key back
   unencrypted, as it already does the sign-in token; a production Android
   build that reaches its relay that way must pin the relay's key, and the
   build refuses otherwise.
+- **An emergency on a page nobody has touched is heard late.** Browsers allow
+  sound only once a page has been tapped or typed in. An emergency that
+  reaches a phone whose page was just reloaded and is still locked shows on the
+  lock screen at once but sounds only at the first touch. A system
+  notification would sound sooner; the app does not send one.
+- **The evaluation build is for evaluation only.** It keeps every device's
+  records key under a public demonstration secret as well, so a production
+  relay refuses to sign it in. Deploy only a production build (`npm run
+  build` with `NEXT_PUBLIC_DEPLOYMENT_MODE=production`) for real staff.
 - **Lockout counts** reset when the relay restarts (accounts and referrals do
   not).
 - **Session tokens** are valid for 12 hours. With `NALAMMESH_RELAY_URL` set,

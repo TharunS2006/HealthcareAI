@@ -21,7 +21,7 @@
  * @module lib/sync/heartbeat
  */
 
-import { deviceId, deviceSecret } from '@/lib/device/deviceId';
+import { deviceId, deviceSecret, renewDeviceIdentity } from '@/lib/device/deviceId';
 import { escrowIfDue, initVault, onVaultChange, vaultState, vaultSummary } from '@/lib/security/vault';
 import { hasCloudIdentity, sendHeartbeat, type DeviceReport } from './cloudRecords';
 import { onOutboxChange, outboxSummary, type OutboxSummary } from './outbox';
@@ -76,7 +76,18 @@ export async function checkIn(): Promise<boolean> {
     if (!summary) return false;
     const state = vaultState();
     const recoverable = state === 'locked' || state === 'unlocked' ? vaultSummary().escrowed : null;
-    const outcome = await sendHeartbeat(buildReport(summary, encryptedAtRest(), deviceId(), recoverable));
+    // The secret first: one that cannot be kept gives this page an id of its own too.
+    const report = () => {
+        const secret = deviceSecret();
+        return buildReport(summary, encryptedAtRest(), deviceId(), recoverable, secret);
+    };
+    let outcome = await sendHeartbeat(report());
+    // Another device checks in under this id: start again under a new one
+    // rather than be shut out (backend/app/main.py device_heartbeat).
+    if (!outcome.ok && outcome.reason === 'rejected' && outcome.detail.startsWith('HTTP 409')) {
+        renewDeviceIdentity();
+        outcome = await sendHeartbeat(report());
+    }
     // A good moment to make sure the relay holds this device's recovery key copy.
     if (outcome.ok) void escrowIfDue();
     return outcome.ok;

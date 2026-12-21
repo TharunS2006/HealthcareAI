@@ -34,7 +34,9 @@ let cachedSecret: string | null = null;
  * service files a device's check-ins under its id, and anyone signed in could
  * name another device's id (the devices panel shows them): the first check-in
  * registers this secret's hash, and a check-in without it is refused, so a
- * quiet phone cannot be made to look fine by someone else.
+ * quiet phone cannot be made to look fine by someone else. A secret that
+ * cannot be kept would come back as another one next time, under the same
+ * stored id, and be refused: so the page then uses an id of its own as well.
  */
 export function deviceSecret(): string {
     if (cachedSecret) return cachedSecret;
@@ -50,7 +52,25 @@ export function deviceSecret(): string {
         localStorage.setItem(SECRET_KEY, made);
         return (cachedSecret = made);
     } catch {
+        cached = randomId();
         return (cachedSecret = make());
+    }
+}
+
+/**
+ * The district service refused this device's id as another device's (it
+ * named the id first, or this device lost its secret): forget both, so the
+ * next check-in registers afresh rather than being shut out. The vault keeps
+ * its own record of the id it was made under (lib/security/vault.ts).
+ */
+export function renewDeviceIdentity(): void {
+    cached = null;
+    cachedSecret = null;
+    try {
+        localStorage.removeItem(KEY);
+        localStorage.removeItem(SECRET_KEY);
+    } catch {
+        /* the new ones live in memory, for this page */
     }
 }
 

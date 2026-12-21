@@ -165,9 +165,9 @@ with TestClient(app) as client:
     r = client.post("/api/v1/devices/heartbeat", json={**beat, "facility_id": "dh-district"}, headers=MO)
     check("a device checks in", r.status_code == 202, r.text)
     client.post("/api/v1/devices/heartbeat",
-                json={"device_id": "dev-perimili-1", "pending": 0, "encrypted": False}, headers=MO_OTHER)
-    client.post("/api/v1/devices/heartbeat", json={"device_id": "dev-quiet-1", "pending": 7, "oldest_pending_at": iso(3000)},
-                headers=MO)
+                json={"device_id": "dev-perimili-1", "pending": 0, "encrypted": False, "device_secret": "c3" * 32}, headers=MO_OTHER)
+    client.post("/api/v1/devices/heartbeat", json={"device_id": "dev-quiet-1", "pending": 7, "oldest_pending_at": iso(3000),
+                                                   "device_secret": "d4" * 32}, headers=MO)
     with Session(engine) as session:
         quiet = session.get(DeviceStatus, "dev-quiet-1")
         quiet.reported_at = NOW - timedelta(hours=30)
@@ -190,15 +190,29 @@ with TestClient(app) as client:
     check("…a device without a recovery copy says so", by_id["dev-mo-phone-1"]["recoverable"] is False)
     check("…and no device's secret, or its hash, is ever listed", "secret" not in json.dumps(everyone))
     forged = client.post("/api/v1/devices/heartbeat", json={"device_id": "dev-mo-phone-1", "pending": 0}, headers=ANM)
-    check("someone else naming a device's id cannot check in for it (it has a secret)", forged.status_code == 403, forged.text)
+    check("a check-in without the device's secret is refused", forged.status_code == 422, forged.text)
     forged = client.post("/api/v1/devices/heartbeat",
                          json={"device_id": "dev-mo-phone-1", "pending": 0, "device_secret": "b2" * 32}, headers=MO)
-    check("…not even with a secret of their own", forged.status_code == 403, forged.text)
+    check("…and someone else naming a device's id, with a secret of their own, cannot check in for it",
+          forged.status_code == 409, forged.text)
     still = {d["device_id"]: d for d in client.get("/api/v1/devices", headers=MO).json()["devices"]}["dev-mo-phone-1"]
     check("…and the device's last check-in stands", still["pending"] == 4 and still["facility_id"] == "phc-bhamragad", json.dumps(still))
     r = client.post("/api/v1/devices/heartbeat", json={**beat, "pending": 2}, headers=MO)
     check("the device itself, with its secret, checks in as before", r.status_code == 202, r.text)
     r = client.post("/api/v1/devices/heartbeat", json={**beat, "pending": 4}, headers=MO)
+    with Session(engine) as session:
+        session.add(DeviceStatus(device_id="dev-legacy-1", facility_id="phc-bhamragad", pending=3))
+        session.commit()
+    claim = {"device_id": "dev-legacy-1", "pending": 0, "device_secret": "e5" * 32}
+    r = client.post("/api/v1/devices/heartbeat", json=claim, headers=MO_OTHER)
+    check("a device from before check-ins carried a secret cannot be claimed from another facility", r.status_code == 409, r.text)
+    r = client.post("/api/v1/devices/heartbeat", json=claim, headers=MO)
+    check("…only from its own", r.status_code == 202, r.text)
+    r = client.post("/api/v1/devices/heartbeat", json={**claim, "device_secret": "f6" * 32}, headers=MO)
+    check("…and from then on it needs that secret", r.status_code == 409, r.text)
+    with Session(engine) as session:
+        session.delete(session.get(DeviceStatus, "dev-legacy-1"))
+        session.commit()
     r = client.get("/api/v1/devices", headers=ANM)
     check("an ANM (no resources:view) cannot list devices", r.status_code == 403, r.text)
     r = client.post("/api/v1/devices/heartbeat", json={"device_id": "bad id!", "pending": 0}, headers=MO)
