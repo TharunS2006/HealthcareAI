@@ -79,8 +79,8 @@ const fac = (id: string) => {
     const f = FACILITY_NETWORK.find(x => x.id === id)!;
     return { id: f.id, name: f.name, type: f.type };
 };
-const login = (base: string, userId: string, pin: string) =>
-    fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId, pin }) });
+const login = (base: string, userId: string, pin: string, build?: string) =>
+    fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId, pin, ...(build ? { build } : {}) }) });
 const tokens = new Map<string, string>();
 async function tokenFor(id: string, base = BASE): Promise<string> {
     const key = `${base}|${id}`;
@@ -694,10 +694,10 @@ const prodServer = createServer(createRelay({ store: prodStore, secret: SECRET, 
 await new Promise<void>(r => prodServer.listen(0, '127.0.0.1', () => r()));
 const P = `http://127.0.0.1:${(prodServer.address() as { port: number }).port}`;
 const staffLogin = (staffId: string, pin: string) =>
-    fetch(`${P}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId, pin }) });
+    fetch(`${P}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId, pin, build: 'production' }) });
 check('/health says production', ((await (await fetch(`${P}/health`)).json()) as { mode: string }).mode === 'production');
-check('the demo Super Admin cannot sign in with the public PIN', (await login(P, 'u-sa', DEMO_PIN)).status === 401);
-check('…nor any demo account', (await Promise.all(['u-anm-kothi', 'u-mo-bhamragad', 'u-dho'].map(id => login(P, id, DEMO_PIN)))).every(r => r.status === 401));
+check('the demo Super Admin cannot sign in with the public PIN', (await login(P, 'u-sa', DEMO_PIN, 'production')).status === 401);
+check('…nor any demo account', (await Promise.all(['u-anm-kothi', 'u-mo-bhamragad', 'u-dho'].map(id => login(P, id, DEMO_PIN, 'production')))).every(r => r.status === 401));
 check('the first Super Admin signs in by Staff ID with the bootstrap PIN', (await staffLogin('ADMIN-01', '135790')).status === 200);
 const adminBody = await (await staffLogin('admin-01', '135790')).json() as { token: string; user: { role: string; name: string; pinHash?: string } };
 check('…Staff ID is not case-sensitive, and the account is the named Super Admin, its hash not sent',
@@ -711,6 +711,8 @@ const fromEvaluation = await loginFromBuild('evaluation');
 const evaluationError = ((await fromEvaluation.json()) as { error?: string }).error ?? '';
 check('an evaluation build of the app is refused, even with the right PIN, and told to install the production build',
     fromEvaluation.status === 403 && /production build/.test(evaluationError), `${fromEvaluation.status} ${evaluationError}`);
+const unstated = await fetch(`${P}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId: 'ADMIN-01', pin: '135790' }) });
+check('…and so is an app that does not say which build it is, as one from before builds said', unstated.status === 403, String(unstated.status));
 check('…and the production build signs in', (await loginFromBuild('production')).status === 200);
 const newAnm = { id: 'u-anm-new', name: 'Asha Kumre', role: 'ANM', facilityId: 'sc-kothi', staffId: 'ANM-KOT-2001', active: true, pinHash: await hashPin('482913') };
 const created = await fetch(`${P}/api/users/publish`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminBody.token}` }, body: JSON.stringify({ user: newAnm }) });
@@ -732,7 +734,7 @@ const reloaded = new FileStore(storeFile);
 const restarted = createServer(createRelay({ store: reloaded, secret: SECRET, demoAccounts: false, bootstrapAdmin: { pin: '111111' } }).app);
 await new Promise<void>(r => restarted.listen(0, '127.0.0.1', () => r()));
 const R = `http://127.0.0.1:${(restarted.address() as { port: number }).port}`;
-const loginR = (staffId: string, pin: string) => fetch(`${R}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId, pin }) });
+const loginR = (staffId: string, pin: string) => fetch(`${R}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId, pin, build: 'production' }) });
 check('once a Super Admin exists, a new bootstrap PIN neither signs in nor replaces theirs',
     (await loginR('ADMIN-01', '111111')).status === 401 && (await loginR('ADMIN-01', '135790')).status === 200);
 check('…and no second admin account was made', (await reloaded.listUsers()).filter(u => u.role === 'SUPER_ADMIN').length === 1);

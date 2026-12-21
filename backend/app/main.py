@@ -829,9 +829,12 @@ def device_heartbeat(payload: DeviceHeartbeatIn, session: Session = Depends(get_
             claimed = not hmac.compare_digest(row.secret_hash, presented)
         else:
             # A row from before check-ins carried a secret is claimed by the
-            # first that does, but only from its own facility or a district role.
-            claimed = (who is not None and who.role not in DISTRICT_WIDE
-                       and row.facility_id is not None and row.facility_id != who.facility_id)
+            # first that does, but only from its own facility or a district
+            # role; a district office's row (no facility) by a district role.
+            may_claim = who is not None and (
+                who.role in DISTRICT_WIDE
+                or (row.facility_id is not None and row.facility_id == who.facility_id))
+            claimed = not may_claim
         if claimed:
             _note(request, f"device {payload.device_id}: check-in refused, not from that device")
             raise HTTPException(status.HTTP_409_CONFLICT, "This device id belongs to another device")

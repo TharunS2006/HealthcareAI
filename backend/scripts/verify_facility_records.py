@@ -212,6 +212,16 @@ with TestClient(app) as client:
     check("…and from then on it needs that secret", r.status_code == 409, r.text)
     with Session(engine) as session:
         session.delete(session.get(DeviceStatus, "dev-legacy-1"))
+        # A district office's phone from before secrets: no facility of its own.
+        session.add(DeviceStatus(device_id="dev-legacy-2", facility_id=None, pending=6))
+        session.commit()
+    office = {"device_id": "dev-legacy-2", "pending": 0, "device_secret": "a7" * 32}
+    r = client.post("/api/v1/devices/heartbeat", json=office, headers=MO_OTHER)
+    check("a district office's device from before secrets cannot be claimed by a facility's staff", r.status_code == 409, r.text)
+    r = client.post("/api/v1/devices/heartbeat", json=office, headers=DHO)
+    check("…only by a district role", r.status_code == 202, r.text)
+    with Session(engine) as session:
+        session.delete(session.get(DeviceStatus, "dev-legacy-2"))
         session.commit()
     r = client.get("/api/v1/devices", headers=ANM)
     check("an ANM (no resources:view) cannot list devices", r.status_code == 403, r.text)

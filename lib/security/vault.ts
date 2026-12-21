@@ -125,6 +125,13 @@ interface VaultMeta {
     checkIv: string;
     check: string;
     escrow?: EscrowBlob;
+    /**
+     * Which kind of build made it. A production build opens nothing an
+     * evaluation build made (holdsDemonstrationRecords), and an evaluation
+     * build never adds its public copy to a production build's vault.
+     * Vaults made before this was recorded have none.
+     */
+    build?: 'evaluation' | 'production';
 }
 
 interface UserWrap {
@@ -148,9 +155,15 @@ export interface VaultUser {
 
 export type VaultOpenResult =
     | { state: 'unlocked'; how: 'created' | 'unwrapped' | 'recovered' | 'already-open' | 'evaluation' }
-    /** pin-changed: this user has a copy of the key, but it was made with a PIN they no longer use. */
-    | { state: 'locked'; reason: 'not-enrolled' | 'pin-changed' }
+    /**
+     * pin-changed: this user has a copy of the key, but it was made with a PIN they no longer use.
+     * demonstration: a production build, and an evaluation build made this vault: it opens for nobody.
+     */
+    | { state: 'locked'; reason: VaultHelpReason }
     | { state: 'none' | 'unsupported' };
+
+/** Why a proven PIN opened nothing (VaultOpenResult). */
+export type VaultHelpReason = 'not-enrolled' | 'pin-changed' | 'demonstration';
 
 export type RecoverResult =
     | { ok: true }
@@ -269,7 +282,7 @@ let pending: { userId: string; salt: Uint8Array<ArrayBuffer>; kek: CryptoKey } |
 /** Evaluation builds keep a shared demonstration copy of the key; production builds never do. */
 let evaluationCopies = !PRODUCTION;
 /** The last sign-in whose PIN was proven but could not open the vault: the lock screen offers the other ways. */
-let needsHelp: { userId: string; reason: 'not-enrolled' | 'pin-changed' } | null = null;
+let needsHelp: { userId: string; reason: VaultHelpReason } | null = null;
 let channel: BroadcastChannel | null = null;
 
 type Listener = (state: VaultState) => void;
@@ -357,7 +370,7 @@ async function readStoredVault(): Promise<void> {
     // should never happen) must not seal anything more.
     if (dataKey && stored && meta && stored.keyId !== meta.keyId) {
         dataKey = null;
-        dropKeyLock();
+        void dropKeyLock();
     }
     meta = stored;
     enrolled = new Set((await db.getAllKeys('wraps')) as string[]);
@@ -478,10 +491,12 @@ async function getWrap(userId: string): Promise<UserWrap | undefined> {
  */
 async function adoptKey(key: CryptoKey): Promise<boolean> {
     if (replacingElsewhere()) return false;
-    await holdKeyLock();
+    // Dropped while waiting (the records were locked, or another tab replaced
+    // the vault): this tab holds no lock, so it must not hold the key either.
+    const holding = await holdKeyLock();
     await readStoredVault();
-    if (replacingElsewhere() || !(await isVaultKey(key))) {
-        dropKeyLock();
+    if (!holding || replacingElsewhere() || holdsDemonstrationRecords() || !(await isVaultKey(key))) {
+        void dropKeyLock();
         settle();
         return false;
     }
@@ -489,7 +504,7 @@ async function adoptKey(key: CryptoKey): Promise<boolean> {
     setColleagueLimit(null);
     needsHelp = null;
     settle();
-    void enrolPending().then(evaluationCopies ? ensureEvaluationCopy : dropEvaluationCopy);
+    void enrolPending().then(ensureEvaluationCopy);
     return true;
 }
 
@@ -508,7 +523,12 @@ const REPLACING_KEY = 'nalammesh-vault-replacing';
 /** A mark older than this was left by a tab that closed mid-way; it is ignored. */
 const REPLACING_STALE_MS = 2 * 60_000;
 
-let keyLock: { release: () => void; granted: Promise<void> } | null = null;
+/**
+ * This tab's shared hold. `granted` resolves true once the lock manager grants
+ * it (or cannot: then as if there were no Web Locks), false if it was dropped
+ * first; `settled` once the lock manager has let go of it, or withdrawn it.
+ */
+let keyLock: { release: () => void; granted: Promise<boolean>; settled: Promise<void> } | null = null;
 let replacingHere = false;
 
 function lockManager(): LockManager | null {
@@ -516,32 +536,62 @@ function lockManager(): LockManager | null {
     return nav?.locks && typeof nav.locks.request === 'function' ? nav.locks : null;
 }
 
-/** Hold the key lock, shared, while this tab holds the key. Resolves once it is granted. */
-function holdKeyLock(): Promise<void> {
+/**
+ * Hold the key lock, shared, while this tab holds the key. Resolves true once
+ * it is granted, false if it was dropped before that. A lock manager that
+ * refuses outright is treated as none: the records must still open.
+ */
+function holdKeyLock(): Promise<boolean> {
     if (keyLock) return keyLock.granted;
     const manager = lockManager();
-    if (!manager) return Promise.resolve();
+    if (!manager) return Promise.resolve(true);
     let release!: () => void;
-    let grant!: () => void;
+    let grant!: (held: boolean) => void;
+    let dropped = false;
     const held = new Promise<void>(resolve => (release = resolve));
-    const granted = new Promise<void>(resolve => (grant = resolve));
-    keyLock = { release, granted };
-    manager
-        .request(KEY_LOCK, { mode: 'shared' }, () => {
-            grant();
+    const granted = new Promise<boolean>(resolve => (grant = resolve));
+    const withdraw = typeof AbortController === 'undefined' ? null : new AbortController();
+    const settled = manager
+        .request(KEY_LOCK, { mode: 'shared', ...(withdraw ? { signal: withdraw.signal } : {}) }, () => {
+            grant(!dropped);
             return held;
         })
-        .catch(() => grant());
+        .then(
+            () => undefined,
+            () => grant(!dropped),
+        );
+    keyLock = {
+        release: () => {
+            dropped = true;
+            grant(false); // a request still waiting is no hold
+            withdraw?.abort();
+            release();
+        },
+        granted,
+        settled,
+    };
     return granted;
 }
 
-function dropKeyLock(): void {
-    keyLock?.release();
+/**
+ * Let go of this tab's hold (a request still waiting is withdrawn). Resolves
+ * once the lock manager has let go of it too, which happens a moment later:
+ * an exclusive request made before then would find this tab still holding it.
+ */
+function dropKeyLock(): Promise<void> {
+    const lock = keyLock;
     keyLock = null;
+    if (!lock) return Promise.resolve();
+    lock.release();
+    return lock.settled;
 }
 
 function markReplacing(on: boolean): void {
     replacingHere = on;
+    // Where there are Web Locks they guard it (adoptKey waits for the lock and
+    // checks the key against the stored vault), and a mark left by a tab closed
+    // half-way would only shut every other tab out for nothing.
+    if (lockManager()) return;
     try {
         if (on) localStorage.setItem(REPLACING_KEY, String(Date.now()));
         else localStorage.removeItem(REPLACING_KEY);
@@ -550,9 +600,9 @@ function markReplacing(on: boolean): void {
     }
 }
 
-/** Another tab is starting this device over right now. */
+/** Another tab is starting this device over right now (browsers without Web Locks: see markReplacing). */
 function replacingElsewhere(): boolean {
-    if (replacingHere) return false;
+    if (replacingHere || lockManager()) return false;
     try {
         const at = Number(localStorage.getItem(REPLACING_KEY));
         return at > 0 && Date.now() - at < REPLACING_STALE_MS;
@@ -577,9 +627,10 @@ export async function whileNoOtherTabHoldsTheKey<T>(work: () => Promise<T>): Pro
     };
     const manager = lockManager();
     if (!manager) return replacingElsewhere() ? null : run();
-    // This tab's own hold would stand in the way; a refusal takes it again.
+    // This tab's own hold would stand in the way, until the lock manager has
+    // let go of it; a refusal takes it again.
     const hadKey = Boolean(keyLock);
-    dropKeyLock();
+    await dropKeyLock();
     const outcome = await manager.request(KEY_LOCK, { mode: 'exclusive', ifAvailable: true }, async lock => (lock ? { value: await run() } : null));
     if (!outcome) {
         if (hadKey && dataKey) void holdKeyLock();
@@ -605,30 +656,16 @@ async function evaluationWrap(key: CryptoKey, device: string): Promise<UserWrap>
     return wrapWith(EVALUATION_COPY, await deriveKek(evaluationSecret(device), salt, EVALUATION_ITERATIONS), salt, EVALUATION_ITERATIONS, key);
 }
 
-/** A vault made before evaluation builds kept the shared copy gets one the first time it opens. */
+/**
+ * A vault made before evaluation builds kept the shared copy gets one the first
+ * time it opens — never one a production build made: its records may be real.
+ */
 async function ensureEvaluationCopy(): Promise<void> {
-    if (!evaluationCopies || !dataKey || !meta || enrolled.has(EVALUATION_COPY)) return;
+    if (!evaluationCopies || !dataKey || !meta || meta.build === 'production' || enrolled.has(EVALUATION_COPY)) return;
     try {
         await saveWrap(await evaluationWrap(dataKey, meta.deviceId));
     } catch (error) {
         console.warn('[vault] could not keep the evaluation copy of the key:', error);
-    }
-}
-
-/**
- * A production build that finds an evaluation build's shared copy (the same
- * address served one before) removes it as soon as the records are open, so
- * the public secret stops opening them. It is no way in for a production
- * build, which never opens with it, so nothing is lost.
- */
-async function dropEvaluationCopy(): Promise<void> {
-    if (evaluationCopies || !enrolled.has(EVALUATION_COPY)) return;
-    try {
-        await (await vaultDb()).delete('wraps', EVALUATION_COPY);
-        enrolled.delete(EVALUATION_COPY);
-        announce();
-    } catch (error) {
-        console.warn('[vault] could not remove the evaluation copy of the key:', error);
     }
 }
 
@@ -644,6 +681,21 @@ async function openWithEvaluationCopy(): Promise<boolean> {
 export function setEvaluationCopiesForTests(on: boolean): void {
     evaluationCopies = on;
 }
+
+/**
+ * A production build, on a device whose vault an evaluation build made (the
+ * same address served one before). Every copy of that key was made there: the
+ * shared one under a public secret, and the demo accounts' under the public
+ * PIN. So none of them is a way in, even for a real account that was given a
+ * copy since — the public PIN would open whatever it wrote. The vault opens
+ * for nobody, and the lock screen offers to start the device over: what it
+ * holds is the evaluation build's demonstration data.
+ */
+export function holdsDemonstrationRecords(): boolean {
+    return !evaluationCopies && meta !== null && (meta.build === 'evaluation' || enrolled.has(EVALUATION_COPY));
+}
+
+const DEMONSTRATION_MESSAGE = 'This device holds an evaluation build\u2019s demonstration records, which a production build does not open \u2014 start it over to use it';
 
 /**
  * May this device keep a copy of the key for `user`? Only where it may keep
@@ -708,6 +760,7 @@ async function createVault(user: VaultUser, pin: string, replace = false): Promi
         deviceId: device,
         checkIv: b64(checkIv),
         check: b64(check),
+        build: evaluationCopies ? 'evaluation' : 'production',
     };
     const db = await vaultDb();
     const tx = db.transaction(['meta', 'wraps'], 'readwrite');
@@ -752,7 +805,7 @@ export async function replaceVaultFor(user: VaultUser, pin: string): Promise<voi
         meta = null;
         enrolled = new Set();
         dataKey = null;
-        dropKeyLock();
+        void dropKeyLock();
         pending = null;
         needsHelp = null;
         settle();
@@ -800,6 +853,11 @@ export async function openVaultForUser(user: VaultUser, pin: string, token?: str
         void escrowIfDue();
         return { state: 'unlocked', how: 'already-open' };
     }
+    if (holdsDemonstrationRecords()) {
+        pending = null;
+        needsHelp = { userId: user.userId, reason: 'demonstration' };
+        return { state: 'locked', reason: 'demonstration' };
+    }
     const wrap = await getWrap(user.userId);
     if (wrap) {
         const key = await unwrap(wrap, pin);
@@ -832,7 +890,7 @@ export async function openVaultForUser(user: VaultUser, pin: string, token?: str
 export async function openVaultWithOwnCopy(userId: string, pin: string): Promise<boolean> {
     await initVault();
     if (dataKey) return true;
-    if (userId === EVALUATION_COPY) return false;
+    if (userId === EVALUATION_COPY || holdsDemonstrationRecords()) return false;
     const wrap = await getWrap(userId);
     if (!wrap) return false;
     const key = await unwrap(wrap, pin);
@@ -842,7 +900,7 @@ export async function openVaultWithOwnCopy(userId: string, pin: string): Promise
 }
 
 /** Why `userId`'s proven PIN did not open the vault at their last sign-in, if it did not. */
-export function vaultNeedsHelp(userId: string): 'not-enrolled' | 'pin-changed' | null {
+export function vaultNeedsHelp(userId: string): VaultHelpReason | null {
     return needsHelp?.userId === userId && !dataKey ? needsHelp.reason : null;
 }
 
@@ -853,6 +911,7 @@ export function vaultNeedsHelp(userId: string): 'not-enrolled' | 'pin-changed' |
 export async function openVaultWithColleague(colleagueUserId: string, pin: string): Promise<{ ok: true } | { ok: false; message: string }> {
     await initVault();
     if (dataKey) return { ok: true };
+    if (holdsDemonstrationRecords()) return { ok: false, message: DEMONSTRATION_MESSAGE };
     const limit = colleagueLimit();
     if (Date.now() < limit.lockedUntil) return { ok: false, message: 'Too many wrong PINs — try again in a few minutes' };
     if (colleagueUserId === EVALUATION_COPY) return { ok: false, message: 'That colleague has not opened the records on this device' };
@@ -876,7 +935,7 @@ export async function openVaultWithColleague(colleagueUserId: string, pin: strin
 /** Forget the key: on sign-out. The records stay sealed until the next PIN. */
 export function lockVault(): void {
     dataKey = null;
-    dropKeyLock();
+    void dropKeyLock();
     pending = null;
     needsHelp = null;
     if (state === 'unlocked') settle();
@@ -1053,6 +1112,7 @@ export function escrowIfDue(): Promise<void> {
 export async function recoverWithRelay(token: string): Promise<RecoverResult> {
     await initVault();
     if (dataKey) return { ok: true };
+    if (holdsDemonstrationRecords()) return { ok: false, reason: 'refused', message: DEMONSTRATION_MESSAGE };
     if (!meta?.escrow) return { ok: false, reason: 'no-escrow', message: 'This device has no recovery copy of its key at the relay' };
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         return { ok: false, reason: 'offline', message: 'No network — connect to recover this device\u2019s records' };
@@ -1159,7 +1219,7 @@ export async function resetVaultMemoryForTests(): Promise<void> {
     await escrowing;
     await forgetting;
     dataKey = null;
-    dropKeyLock(); // a page that goes releases its locks
+    await dropKeyLock(); // a page that goes releases its locks
     replacingHere = false;
     pending = null;
     meta = null;

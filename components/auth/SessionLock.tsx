@@ -25,7 +25,9 @@
  * over for them (lib/db.ts startDeviceOver — never by staff of another
  * facility). Those ways in skip the user's own PIN, so they are offered only
  * after it has been proven, never over an idle lock, and none of them unlocks
- * the session itself.
+ * the session itself. A production build on a device an evaluation build used
+ * opens none of its records, and offers only to start it over, once the relay
+ * has checked the user's PIN.
  */
 
 'use client';
@@ -49,6 +51,7 @@ import {
     recoverWithRelay,
     vaultNeedsHelp,
     vaultOwner,
+    type VaultHelpReason,
 } from '@/lib/security/vault';
 import {
     IDLE_LOCK_MS,
@@ -117,7 +120,7 @@ export default function SessionLock() {
     const vaultLocked = Boolean(session) && vault === 'locked';
     const covered = locked || vaultLocked;
     /** The PIN was proven but opened nothing: offer the relay and a colleague. */
-    const [help, setHelp] = useState<'not-enrolled' | 'pin-changed' | null>(null);
+    const [help, setHelp] = useState<VaultHelpReason | null>(null);
     const [colleagueId, setColleagueId] = useState('');
     const [colleaguePin, setColleaguePin] = useState('');
     const [previousPin, setPreviousPin] = useState('');
@@ -342,6 +345,14 @@ export default function SessionLock() {
         // The new vault's only copy is made with this PIN: prove it first, or a
         // mistyped PIN would lock the user out of their own device.
         const proof = await unlockWithPin(session.userId, freshPin, deviceCopy);
+        // A device the evaluation build used may still list accounts it made,
+        // with PINs someone chose there: only the relay vouches for a real one.
+        if (proof.ok && help === 'demonstration' && proof.mode !== 'NETWORK') {
+            setBusy(false);
+            setFreshPin('');
+            setError('Connect to the network and try again: the relay must check your PIN before this device is set up for real records');
+            return;
+        }
         if (!proof.ok) {
             setBusy(false);
             setFreshPin('');
@@ -362,6 +373,12 @@ export default function SessionLock() {
             setStartOver({ state: 'refused', refusal: result.refusal });
             setError('The device was not cleared');
         }
+    };
+
+    // The demonstration screen's only field is the PIN to start over with: Enter starts over.
+    const startOverOnEnter = (event: React.FormEvent) => {
+        event.preventDefault();
+        void tryStartOver();
     };
 
     const submit = async (event: React.FormEvent) => {
@@ -387,8 +404,10 @@ export default function SessionLock() {
         }
         const result = await unlockWithPin(session.userId, pin, deviceCopy);
         // Offline, and nothing on this device to check the PIN against: their
-        // own copy of the key, opening, is the only proof there is.
-        if (!result.ok && result.code === 'cannot-check' && mayUseOwnCopy && (await openVaultWithOwnCopy(session.userId, pin))) {
+        // own copy of the key, opening, is the only proof there is — enough to
+        // open the records after a reload, never to unlock a session that
+        // locked while idle, since a PIN changed since would open the copy too.
+        if (!result.ok && result.code === 'cannot-check' && mayUseOwnCopy && !locked && (await openVaultWithOwnCopy(session.userId, pin))) {
             setBusy(false);
             setPin('');
             done();
@@ -427,7 +446,7 @@ export default function SessionLock() {
             className="fixed inset-0 z-[10000] flex items-center justify-center bg-[#0F1F3D] px-4"
         >
             {/* With the help panel up, Enter submits the colleague's PIN, never an empty PIN of the user's. */}
-            <form onSubmit={showHelp ? tryColleague : submit} className="w-full max-w-sm rounded border border-[#B9C5D6] bg-white p-6 shadow-2xl">
+            <form onSubmit={!showHelp ? submit : help === 'demonstration' ? startOverOnEnter : tryColleague} className="w-full max-w-sm rounded border border-[#B9C5D6] bg-white p-6 shadow-2xl">
                 <h2 id="session-lock-title" className="text-lg font-bold text-[#1F3A6E]">{vaultLocked ? t.vaultTitle : t.title}</h2>
                 <p className="mt-1 text-[0.8125rem] leading-snug text-slate-600">{vaultLocked ? t.vaultWhy : t.why}</p>
                 <p className="mt-4 rounded bg-[#F4F6FA] px-3 py-2 text-[0.8125rem] text-[#0F172A]">
@@ -514,7 +533,7 @@ export default function SessionLock() {
  * the device may keep one.
  */
 function VaultHelp(props: {
-    reason: 'not-enrolled' | 'pin-changed';
+    reason: VaultHelpReason;
     hasToken: boolean;
     busy: boolean;
     error: string | null;
@@ -537,6 +556,56 @@ function VaultHelp(props: {
     signOutLabel: string;
 }) {
     const field = 'mt-1 w-full rounded border border-slate-400 px-3 py-2 text-sm focus:border-[#1F3A6E] focus:outline-none focus:ring-1 focus:ring-[#1F3A6E]';
+    const freshPinField = (
+        <>
+            <label htmlFor="vault-fresh-pin" className="mt-2 block text-[0.75rem] font-semibold text-slate-700">Your PIN, to set the device up for you</label>
+            <input
+                id="vault-fresh-pin"
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={6}
+                value={props.freshPin}
+                readOnly={props.busy}
+                onChange={e => props.setFreshPin(e.target.value.replace(/\D/g, ''))}
+                className={`${field} font-mono tracking-widest`}
+            />
+            <button
+                type="button"
+                onClick={props.onStartOver}
+                disabled={props.busy || props.freshPin.length < 4}
+                className="mt-2 w-full rounded border border-red-700 px-4 py-2 text-sm font-bold text-red-800 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+                Clear this device and set it up for me
+            </button>
+        </>
+    );
+    const signOutButton = (
+        <button
+            type="button"
+            onClick={props.onSignOut}
+            className="w-full rounded px-4 py-2 text-[0.8125rem] font-semibold text-[#1F3A6E] underline-offset-2 hover:underline focus:outline-none focus:ring-2 focus:ring-[#1F3A6E]"
+        >
+            {props.signOutLabel}
+        </button>
+    );
+    // A production build, on a device the evaluation build used: nothing on it
+    // is real and nothing opens it; starting over is the only way on.
+    if (props.reason === 'demonstration') {
+        return (
+            <div className="mt-4 space-y-4">
+                <section aria-labelledby="vault-demonstration" className="rounded border border-[#B9C5D6] p-3">
+                    <h3 id="vault-demonstration" className="text-[0.8125rem] font-bold text-[#1F3A6E]">This device was used with the evaluation build</h3>
+                    <p className="mt-1 text-[0.75rem] leading-snug text-slate-700">
+                        Its records are the evaluation build&rsquo;s demonstration data, kept under its public PIN, so this build does not open them. Starting over clears them and sets the device up for you; your facility&rsquo;s records then come from the relay and Restore records. You need signal: the relay checks your PIN first. This is recorded in the audit trail.
+                    </p>
+                    {freshPinField}
+                </section>
+                {props.error && <p role="alert" className="text-[0.8125rem] font-semibold text-red-700">{props.error}</p>}
+                {signOutButton}
+            </div>
+        );
+    }
     return (
         <div className="mt-4 space-y-4">
             <p className="text-[0.8125rem] leading-snug text-slate-700">
@@ -633,37 +702,12 @@ function VaultHelp(props: {
                         <p className="mt-2 text-[0.75rem] leading-snug text-slate-700">
                             Everything on this device has reached the district service. Starting over clears this device&rsquo;s copy of the records of {props.ownerName} and sets it up for you. Your facility&rsquo;s records come back through Restore records and the relay. This is recorded in the audit trail.
                         </p>
-                        <label htmlFor="vault-fresh-pin" className="mt-2 block text-[0.75rem] font-semibold text-slate-700">Your PIN, to set the device up for you</label>
-                        <input
-                            id="vault-fresh-pin"
-                            type="password"
-                            inputMode="numeric"
-                            autoComplete="off"
-                            maxLength={6}
-                            value={props.freshPin}
-                            readOnly={props.busy}
-                            onChange={e => props.setFreshPin(e.target.value.replace(/\D/g, ''))}
-                            className={`${field} font-mono tracking-widest`}
-                        />
-                        <button
-                            type="button"
-                            onClick={props.onStartOver}
-                            disabled={props.busy || props.freshPin.length < 4}
-                            className="mt-2 w-full rounded border border-red-700 px-4 py-2 text-sm font-bold text-red-800 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                            Clear this device and set it up for me
-                        </button>
+                        {freshPinField}
                     </>
                 )}
             </details>
             {props.error && <p role="alert" className="text-[0.8125rem] font-semibold text-red-700">{props.error}</p>}
-            <button
-                type="button"
-                onClick={props.onSignOut}
-                className="w-full rounded px-4 py-2 text-[0.8125rem] font-semibold text-[#1F3A6E] underline-offset-2 hover:underline focus:outline-none focus:ring-2 focus:ring-[#1F3A6E]"
-            >
-                {props.signOutLabel}
-            </button>
+            {signOutButton}
         </div>
     );
 }

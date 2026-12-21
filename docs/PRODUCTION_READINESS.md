@@ -189,8 +189,14 @@ Numbered in the order they block. None of these can be closed by changing code.
   notification would sound sooner; the app does not send one.
 - **The evaluation build is for evaluation only.** It keeps every device's
   records key under a public demonstration secret as well, so a production
-  relay refuses to sign it in. Deploy only a production build (`npm run
-  build` with `NEXT_PUBLIC_DEPLOYMENT_MODE=production`) for real staff.
+  relay signs in only an app that says it is a production build. Deploy only
+  a production build (`npm run build` with
+  `NEXT_PUBLIC_DEPLOYMENT_MODE=production`) for real staff, and serve it at an
+  address the evaluation build never used. On a device where it did, the
+  production build opens none of its records, removes the accounts it left and
+  offers to start the device over (the relay checks the PIN first), but the
+  evaluation build's audit entries and any facility-list edits stay until the
+  browser's data for the site is cleared.
 - **Lockout counts** reset when the relay restarts (accounts and referrals do
   not).
 - **Session tokens** are valid for 12 hours. With `NALAMMESH_RELAY_URL` set,

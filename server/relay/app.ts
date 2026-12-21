@@ -586,10 +586,12 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
     app.post('/api/auth/login', route(async (req, res) => {
         // An evaluation build keeps each device's records key under a public
         // demonstration secret too (lib/security/vault.ts), so it must never
-        // sign real staff in: a production relay refuses one outright.
-        if (!demoAccounts && (req.body ?? {}).build === 'evaluation') {
-            log('Sign-in refused: an evaluation build of the app', {});
-            return res.status(403).json({ error: 'This relay holds real records and this app was built for evaluation — install the production build of the app' });
+        // sign real staff in. A production relay signs in only an app that
+        // says it is a production build: an evaluation build says otherwise,
+        // and one from before builds said anything says nothing.
+        if (!demoAccounts && (req.body ?? {}).build !== 'production') {
+            log('Sign-in refused: not a production build of the app', { build: String((req.body ?? {}).build ?? 'unstated') });
+            return res.status(403).json({ error: 'This relay holds real records and signs in only the production build of the app — install the production build' });
         }
         const result = await signIn(req.body);
         send(res, result, v => v, 200);

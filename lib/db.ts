@@ -27,6 +27,7 @@ import { SEED_RESOURCES, SEED_MAINTENANCE } from '@/lib/data/resources';
 import { RETIRED_FACILITY_IDS, remapRetiredFacilityIds } from '@/lib/data/facilityIds';
 import { PLACE_NAME_STORES, restorePlaceNames } from '@/lib/data/placeNames';
 import {
+    holdsDemonstrationRecords,
     isSealedRow,
     keyIsCurrent,
     onVaultChange,
@@ -503,6 +504,20 @@ async function seedDatabase(db: IDBPDatabase<NalamMeshDB>): Promise<void> {
         if ((await db.count('facilities')) === 0) {
             const tx = db.transaction('facilities', 'readwrite');
             await Promise.all(FACILITY_NETWORK.map(f => tx.store.put(f)));
+            await tx.done;
+        }
+        // An evaluation build served at this address before seeded its demo
+        // roster here, with the public PIN's hash, beside any account made on
+        // the evaluation relay, with whatever PIN someone chose there. A
+        // production build keeps none of them, or anyone could sign in offline
+        // as one. A seeded account is the sign (a production build never makes
+        // one: its accounts' ids come from the Super Admin's screen, or are the
+        // bootstrap admin's): the whole directory goes, once, and the
+        // production relay sends the real one at the next sign-in.
+        const demo = new Set(SEED_USERS.map(u => u.id));
+        if ((await db.getAllKeys('users')).some(id => demo.has(String(id)))) {
+            const tx = db.transaction('users', 'readwrite');
+            await tx.store.clear();
             await tx.done;
         }
         return;
@@ -1515,16 +1530,19 @@ export async function removeFromSyncQueue(id: string): Promise<void> {
     await db.delete('syncQueue', id);
 }
 
-/** How many records are still waiting on connectivity. Shown to the worker. */
+/** How many records are still waiting on connectivity. Shown to the worker. A queued change that will not open is not one of them. */
 export async function getSyncQueueDepth(): Promise<number> {
     const db = await getDB();
-    return db.count('syncQueue');
+    return waitingRows(await db.getAll('syncQueue'));
 }
 
 // ── starting a device over ───────────────────────────────────────────────────
 
 /** Counted from raw rows: a queued change marked unreadable can never be uploaded, so it holds nothing back. */
 const waitingRows = (rows: unknown[]) => rows.filter(row => !(row as { unreadable?: boolean }).unreadable).length;
+
+/** Stores an evaluation build fills with demonstration data in the clear, cleared when a production build starts its device over. */
+const DEMONSTRATION_STORES = ['medicineStock', 'facilityResources', 'maintenanceLog'] as const;
 
 /**
  * What stops this device being started over: records waiting to upload, which
@@ -1576,6 +1594,9 @@ export type StartOverRefusal =
  * case, never while anything on it has not reached the district service.
  */
 export async function startOverCheck(user: StartOverUser): Promise<StartOverRefusal | null> {
+    // An evaluation build's demonstration records, on a production build: none
+    // of it is real, and nobody can open it here (lib/security/vault.ts).
+    if (holdsDemonstrationRecords()) return null;
     const owner = vaultOwner();
     if (owner && owner.facilityId !== null && !isDistrictWide(user.role)) {
         if (owner.facilityId !== user.facilityId) return { kind: 'other-facility', facilityId: owner.facilityId };
@@ -1604,21 +1625,28 @@ export async function startOverCheck(user: StartOverUser): Promise<StartOverRefu
  * own come back through Restore records and the relay's catch-up, which
  * starts from the beginning again. In a production build the PIN hashes of
  * staff the device may no longer keep (those not posted where the new user
- * is) are removed with them. Audited.
+ * is) are removed with them. A production build on a device an evaluation
+ * build used (holdsDemonstrationRecords) clears its demonstration data with no
+ * other condition: nothing on it is real, and nobody can open it here; the
+ * lock screen asks the relay to check the PIN first. Audited.
  */
 export async function startDeviceOver(user: StartOverUser, pin: string): Promise<{ ok: true } | { ok: false; refusal: StartOverRefusal }> {
     const refusal = await startOverCheck(user);
     if (refusal) return { ok: false, refusal };
+    const demonstration = holdsDemonstrationRecords();
     const outcome = await whileNoOtherTabHoldsTheKey(async () => {
         const db = await getDB();
-        const tx = db.transaction([...SEALED_STORES, 'users'], 'readwrite');
-        const waiting = waitingRows(await tx.objectStore('syncQueue').getAll());
-        const labOrders = PRODUCTION ? await tx.objectStore('diagnostics').count() : 0;
+        const tx = db.transaction([...SEALED_STORES, ...DEMONSTRATION_STORES, 'users'], 'readwrite');
+        const waiting = demonstration ? 0 : waitingRows(await tx.objectStore('syncQueue').getAll());
+        const labOrders = PRODUCTION && !demonstration ? await tx.objectStore('diagnostics').count() : 0;
         if (waiting > 0 || labOrders > 0) {
             await tx.done;
             return { ok: false as const, refusal: { kind: 'waiting' as const, waiting, labOrders } };
         }
         await Promise.all(SEALED_STORES.map(store => tx.objectStore(store).clear()));
+        // The evaluation build's stock, bed reports and maintenance tickets are
+        // demonstration data too, kept in the clear: they go with its records.
+        if (demonstration) await Promise.all(DEMONSTRATION_STORES.map(store => tx.objectStore(store).clear()));
         if (PRODUCTION) {
             const users = tx.objectStore('users');
             for (const staff of await users.getAll()) {
@@ -1634,7 +1662,7 @@ export async function startDeviceOver(user: StartOverUser, pin: string): Promise
     });
     if (!outcome) return { ok: false, refusal: { kind: 'open-elsewhere' } };
     if (!outcome.ok) return outcome;
-    await logAudit('SESSION', user.userId, 'DEVICE STARTED OVER', { after: { facilityId: user.facilityId } });
+    await logAudit('SESSION', user.userId, 'DEVICE STARTED OVER', { after: { facilityId: user.facilityId, ...(demonstration ? { cleared: 'evaluation build demonstration data' } : {}) } });
     return { ok: true };
 }
 

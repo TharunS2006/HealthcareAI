@@ -144,7 +144,9 @@ async function checkOnThisDevice(user: StaffUser, pin: string): Promise<SignInRe
  * fresh token comes back with the unlock); its refusal is final. With no
  * relay, the device checks the PIN against its own copy of the user — and a
  * user whose PIN hash this device does not hold (a district officer, the Super
- * Admin, someone posted elsewhere) cannot unlock offline, only sign out.
+ * Admin, someone posted elsewhere) cannot unlock offline, only sign out. (Their
+ * own copy of the records key, if they have one here, may still open the
+ * records after a reload — never an idle lock: components/auth/SessionLock.tsx.)
  */
 export async function unlockWithPin(userId: string, pin: string, deviceCopy: StaffUser | undefined): Promise<SignInResult> {
     if (!PIN_PATTERN.test(pin)) return { ok: false, message: 'Enter your 4–6 digit PIN' };

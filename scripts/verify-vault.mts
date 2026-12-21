@@ -71,6 +71,53 @@ if (typeof (globalThis as { localStorage?: unknown }).localStorage === 'undefine
     };
 }
 
+// Web Locks, as every browser and the Android WebView have them. Node 24 has
+// its own (CI); older Node has none, so this stands in, for this process only:
+// shared and exclusive holds, granted in order; ifAvailable judged at the
+// moment of asking; a hold let go only once its callback's promise settles (a
+// moment after, as in a browser); a waiting request withdrawn by its signal.
+if (!(globalThis.navigator as Navigator & { locks?: unknown }).locks) {
+    type LockMode = 'shared' | 'exclusive';
+    const heldLocks: LockMode[] = [];
+    const lockQueue: { mode: LockMode; grant: () => void }[] = [];
+    const lockFits = (mode: LockMode) => (mode === 'shared' ? !heldLocks.includes('exclusive') : heldLocks.length === 0);
+    const pumpLocks = () => {
+        while (lockQueue.length > 0 && lockFits(lockQueue[0].mode)) {
+            const next = lockQueue.shift()!;
+            heldLocks.push(next.mode);
+            next.grant();
+        }
+    };
+    const aborted = () => new DOMException('The request was withdrawn', 'AbortError');
+    Object.defineProperty(globalThis.navigator, 'locks', {
+        configurable: true,
+        value: {
+            async request(name: string, options: { mode?: LockMode; ifAvailable?: boolean; signal?: AbortSignal }, callback: (lock: object | null) => unknown) {
+                const mode = options.mode ?? 'exclusive';
+                if (options.signal?.aborted) throw aborted();
+                if (options.ifAvailable && !(lockQueue.length === 0 && lockFits(mode))) return callback(null);
+                await new Promise<void>((grant, refuse) => {
+                    const entry = { mode, grant };
+                    lockQueue.push(entry);
+                    options.signal?.addEventListener('abort', () => {
+                        const at = lockQueue.indexOf(entry);
+                        if (at < 0) return; // already granted: the callback's promise lets it go
+                        lockQueue.splice(at, 1);
+                        refuse(aborted());
+                    });
+                    pumpLocks();
+                });
+                try {
+                    return await callback({ name, mode });
+                } finally {
+                    heldLocks.splice(heldLocks.indexOf(mode), 1);
+                    pumpLocks();
+                }
+            },
+        },
+    });
+}
+
 const SECRET = 'verify-vault-secret-' + 'v'.repeat(24);
 const { createRelay } = await import('../server/relay/app');
 const { MemoryStore } = await import('../server/relay/store');
@@ -285,6 +332,7 @@ check('a queued change that will not open is marked so, beside its ciphertext, a
     (await raw('syncQueue', 'referral:REF-BROKEN'))?.unreadable === true && (await raw('syncQueue', 'referral:REF-BROKEN'))?._ct === aQueuedRow._ct
     && overviewAfter.pending === overviewBefore.pending && overviewAfter.unreadable === 1 && (await DB.startOverBlockers()).waiting === blockersBefore.waiting);
 check('…and its upload status is unknown, never "uploaded"', (await uploadStatusOf('REFERRAL', 'REF-BROKEN')) === 'UNKNOWN');
+check('…nor counted in the "waiting to upload" figure', (await DB.getSyncQueueDepth()) === overviewAfter.pending + overviewAfter.blocked);
 await rawPut('queue', { ...sealed, id: 'q-broken' });
 check('a restore leaves a held record that will not open as it is', !(await DB.restoreQueueEntry({ id: 'q-broken', facilityId: 'phc-bhamragad' } as never)) && (await raw('queue', 'q-broken'))?._ct === sealed._ct);
 {
@@ -510,18 +558,54 @@ await reload();
 const otherEval = await V.openVaultForUser(perimiliMo, '4321', null);
 check('…and so does another facility’s demo account', otherEval.state === 'unlocked');
 check('the shared copy cannot be removed, or used as a colleague', !(await V.forgetVaultUser('__evaluation__')) && !(await (async () => { await reload(); return (await V.openVaultWithColleague('__evaluation__', PIN)).ok; })()));
+// The production build is now served at the same address.
 V.setEvaluationCopiesForTests(false);
 await reload();
+check('a production build on a device the evaluation build used knows it holds demonstration records', V.holdsDemonstrationRecords());
 const prodRules = await V.openVaultForUser({ userId: 'u-anm-kothi', facilityId: 'sc-kothi' }, '8642', null);
-check('a production build ignores the shared copy', prodRules.state === 'locked');
-const demoCopies = (await vaultDbRows()).wraps.map((w: { userId: string }) => w.userId).filter((id: string) => id !== '__evaluation__' && id !== MO.userId);
-for (const id of demoCopies) await V.forgetVaultUser(id);
-check('…does not count it as a way in, so the last account’s copy stays', demoCopies.length > 0 && !(await V.forgetVaultUser(MO.userId)));
+check('…and opens them for nobody: not with the shared copy', prodRules.state === 'locked' && 'reason' in prodRules && prodRules.reason === 'demonstration');
 await reload();
-await V.openVaultWithOwnCopy(MO.userId, PIN);
+check('…nor with a demo account’s own copy, made under the public PIN', !(await V.openVaultWithOwnCopy(MO.userId, PIN)));
+check('…nor as a colleague, with the public PIN', !(await V.openVaultWithColleague(MO.userId, PIN)).ok);
+const demoRecovery = await V.recoverWithRelay(token('u-anm-kothi', 'ANM', 'sc-kothi'));
+check('…nor through the relay', !demoRecovery.ok && demoRecovery.reason === 'refused');
+// A change waiting to upload, and an account of another facility: neither stops it, since none of it is real.
+await rawPut('syncQueue', { id: 'patient:p-demo-waiting', [V.SEALED_MARK]: 1, _iv: 'AAAA', _ct: 'AAAA', createdAt: new Date().toISOString(), changeId: 'c-demo', waitingSince: new Date().toISOString(), blocked: false });
+const realMo = { userId: 'u-real-mo-77', facilityId: 'phc-perimili', role: 'MO' as const };
+check('…and any real account may start it over, with records waiting and from another facility', (await DB.startOverCheck(realMo)) === null);
+const plainCount = async (store: string) => {
+    const d = await openDB('nalammesh-rural-db');
+    try {
+        return await d.count(store);
+    } finally {
+        d.close();
+    }
+};
+const stockBefore = await plainCount('medicineStock');
+const bedsBefore = await plainCount('facilityResources');
+const demoStart = await DB.startDeviceOver(realMo, '9137');
+const realWraps = (await vaultDbRows()).wraps.map((w: { userId: string }) => w.userId);
+check('starting over clears it, the evaluation build’s stock and bed reports too, and sets it up for that account alone',
+    demoStart.ok && stockBefore > 0 && bedsBefore > 0 && (await plainCount('medicineStock')) === 0 && (await plainCount('facilityResources')) === 0
+    && (await plainCount('syncQueue')) === 0 && realWraps.length === 1 && realWraps[0] === realMo.userId && !V.holdsDemonstrationRecords(),
+    `${JSON.stringify(demoStart)} stock ${stockBefore} beds ${bedsBefore} wraps ${JSON.stringify(realWraps)}`);
+check('…in a vault marked as the production build’s', (await vaultDbRows()).meta?.build === 'production');
+await reload();
+check('…which the public PIN does not open', !(await V.openVaultWithOwnCopy(MO.userId, PIN)) && !(await V.openVaultWithColleague(DHO.userId, PIN)).ok);
+check('…and the real account’s PIN does', await V.openVaultWithOwnCopy(realMo.userId, '9137'));
+// An evaluation build served there afterwards: its public copy never joins a production build's vault.
+V.setEvaluationCopiesForTests(true);
+await reload();
+await V.openVaultWithOwnCopy(realMo.userId, '9137');
 await new Promise(res => setTimeout(res, 50));
-const prodWraps = (await vaultDbRows()).wraps.map((w: { userId: string }) => w.userId);
-check('…and removes it once a real copy opens the records', !prodWraps.includes('__evaluation__') && prodWraps.includes(MO.userId));
+check('an evaluation build served there later never adds its public copy to the production build’s vault',
+    !(await vaultDbRows()).wraps.some((w: { userId: string }) => w.userId === '__evaluation__'));
+V.setEvaluationCopiesForTests(false);
+await reload();
+// Back to the MO for what follows, the way a device moves: a district officer starts it over, then the MO claims it.
+await DB.startDeviceOver(dhoUser, '1212');
+check('the device moves on as before: a district officer starts it over, then the MO claims it',
+    (await DB.startDeviceOver({ ...MO, role: 'MO' }, PIN)).ok && V.vaultOwner()?.facilityId === MO.facilityId);
 
 print('\n14. LOCKED ARRIVALS');
 const { useReferralStore } = await import('../stores/referralStore');
@@ -564,38 +648,6 @@ check('a load that finishes after the records locked leaves nothing in memory, a
     !useReferralStore.getState().loaded && useReferralStore.getState().referrals.length === 0 && useReferralStore.getState().notifications.length === 0);
 
 print('\n15. OTHER TABS');
-// Node has no Web Locks; a browser and the Android WebView do. This one is for
-// this process only: shared and exclusive holds, ifAvailable, granted in order.
-type LockMode = 'shared' | 'exclusive';
-const heldLocks: LockMode[] = [];
-const lockQueue: { mode: LockMode; grant: () => void }[] = [];
-const lockFits = (mode: LockMode) => (mode === 'shared' ? !heldLocks.includes('exclusive') : heldLocks.length === 0);
-const pumpLocks = () => {
-    while (lockQueue.length > 0 && lockFits(lockQueue[0].mode)) {
-        const next = lockQueue.shift()!;
-        heldLocks.push(next.mode);
-        next.grant();
-    }
-};
-Object.defineProperty(globalThis.navigator, 'locks', {
-    configurable: true,
-    value: {
-        async request(name: string, options: { mode?: LockMode; ifAvailable?: boolean }, callback: (lock: object | null) => unknown) {
-            const mode = options.mode ?? 'exclusive';
-            if (options.ifAvailable && !(lockQueue.length === 0 && lockFits(mode))) return callback(null);
-            await new Promise<void>(grant => {
-                lockQueue.push({ mode, grant });
-                pumpLocks();
-            });
-            try {
-                return await callback({ name, mode });
-            } finally {
-                heldLocks.splice(heldLocks.indexOf(mode), 1);
-                pumpLocks();
-            }
-        },
-    },
-});
 // A second tab: its own copy of the vault module, sharing IndexedDB, localStorage and the locks.
 const tabBModule = '../lib/security/vault.ts?tab=b'; // a second module instance, as a second tab has
 const tabB = (await import(tabBModule)) as typeof V;
@@ -619,6 +671,13 @@ check('a tab that unwraps the old key meanwhile is left holding nothing that sea
     raced.ok ? !tabBOpened && tabB.vaultState() !== 'unlocked' : raced.refusal.kind === 'open-elsewhere' && (await tabB.keyIsCurrent()),
     JSON.stringify({ raced, tabBOpened, tabB: tabB.vaultState() }));
 tabB.lockVault();
+// A tab closed half-way through a start-over leaves its mark behind; with Web Locks it stops nobody.
+localStorage.setItem('nalammesh-vault-replacing', String(Date.now()));
+await reload();
+const despiteMark = await V.openVaultWithOwnCopy(perimiliMo.userId, '4321') || await V.openVaultWithOwnCopy(DHO.userId, '1212') || await V.openVaultWithOwnCopy(MO.userId, PIN);
+check('with Web Locks, a mark left by a tab closed half-way through a start-over shuts no tab out', despiteMark && V.vaultState() === 'unlocked');
+localStorage.removeItem('nalammesh-vault-replacing');
+V.lockVault();
 Object.defineProperty(globalThis.navigator, 'locks', { configurable: true, value: undefined });
 // Without Web Locks: the mark another tab leaves while it starts the device over.
 await DB.startDeviceOver({ ...MO, role: 'MO' }, PIN);
