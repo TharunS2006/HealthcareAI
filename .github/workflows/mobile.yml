@@ -127,6 +127,37 @@ jobs:
           for i in $(seq 1 30); do curl -fs http://127.0.0.1:3001/health && exit 0; sleep 1; done
           cat relay.log; exit 1
 
+      # The Java the build job uses, for the command-line tools below.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # The runner's Android command-line tools (12.0 on ubuntu-24.04) write
+      # target=android-0 into an emulator made from an image with a minor
+      # version, such as 37.2 or 36.1. The emulator then takes it for a very
+      # old Android and leaves out graphics features the image needs: on
+      # android-37.2 the display server crashed every 20 seconds, and the APK
+      # never installed. Version 20 and newer write the image's version.
+      - name: Android command-line tools
+        run: |
+          TOOLS="${ANDROID_HOME:?}/cmdline-tools"
+          version() { "$TOOLS/latest/bin/sdkmanager" --version 2>/dev/null | grep -oE '^[0-9]+(\.[0-9]+)*' | tail -1; }
+          echo "The runner's Android command-line tools: $(version)"
+          "$TOOLS/latest/bin/sdkmanager" --install 'cmdline-tools;latest' > /dev/null
+          # sdkmanager does not replace the copy it runs from: a newer one lands
+          # beside it, and the runner's moves out of the SDK.
+          if [ -d "$TOOLS/latest-2" ]; then
+            mv "$TOOLS/latest" "${RUNNER_TEMP:?}/runner-cmdline-tools"
+            mv "$TOOLS/latest-2" "$TOOLS/latest"
+          fi
+          VERSION=$(version)
+          echo "Android command-line tools now: $VERSION"
+          [ "${VERSION%%.*}" -ge 20 ] 2>/dev/null || {
+            echo "::error::Android command-line tools ${VERSION:-of no known version} are older than 20, and name the wrong Android version in an emulator made from a minor-version image"
+            exit 1
+          }
+
       # The newest image by version, minor versions included (36.1 is newer
       # than 36), and an SDK platform the runner action can install with it:
       # the same version's, else its major version's, else the newest.
@@ -162,6 +193,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
           NEWEST_IMAGE: ${{ matrix.api == 'newest' && '1' || '' }}
+          EMULATOR_IMAGE: ${{ steps.image.outputs.image }}
         with:
           api-level: ${{ steps.image.outputs.api }}
           system-image-api-level: ${{ steps.image.outputs.image }}
@@ -170,6 +202,12 @@ jobs:
           profile: ${{ matrix.profile }}
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          # The Android version the emulator will read from its AVD, which must
+          # be the image's (see "Android command-line tools"). Each line runs
+          # on its own.
+          pre-emulator-launch-script: |
+            grep -H '^target=' "${ANDROID_AVD_HOME:-$HOME/.android/avd}"/*.ini
+            grep -qE "^target=android-${EMULATOR_IMAGE%%.*}([^0-9]|$)" "${ANDROID_AVD_HOME:-$HOME/.android/avd}"/*.ini || { echo "::error::The emulator's AVD names another Android version than the image's, android-$EMULATOR_IMAGE"; exit 1; }
           script: node scripts/mobile/android-smoke.mjs app-debug.apk screenshots/android ${{ matrix.form }}
 
       - uses: actions/upload-artifact@v4

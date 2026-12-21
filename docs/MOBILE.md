@@ -212,7 +212,10 @@ saved at that moment could be lost.
   goes back, the relay answers over plain HTTP, there is no service worker, an
   ANM and a DHO sign in through the relay, and no page throws an error.
   Screenshots of each screen, and the phone in landscape, are attached to the
-  run (`scripts/mobile/android-smoke.mjs`).
+  run (`scripts/mobile/android-smoke.mjs`). The emulator jobs first update the
+  runner's Android command-line tools: before version 20 they name the wrong
+  Android version in an emulator made from an image with a minor version, such
+  as 37.2, and that image's display then crashes in a loop.
 - **iOS**: builds for the simulator and, unsigned, for devices, then opens the
   app on an iPhone and an iPad simulator at four screens, each at its own
   address as when iOS reloads the page, at a screen behind sign-in, which must
