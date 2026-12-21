@@ -17,8 +17,11 @@
  * when a session is signed in but the key is not in memory — after a reload,
  * which forgets it. The PIN opens them with the user's own copy of the key.
  * A user with no copy here (never opened them on this device, or their PIN has
- * changed since) is offered the other two ways in: the relay's recovery copy,
- * with signal, or a colleague who has opened them here, with their own PIN.
+ * changed since) is offered the other ways in: the relay's recovery copy, with
+ * signal; a colleague who has opened them here, with their own PIN; their
+ * previous PIN, if it changed; and, when nobody here can open them and nothing
+ * on the device is waiting to upload, starting the device over for them
+ * (lib/db.ts startDeviceOver).
  */
 
 'use client';
@@ -31,7 +34,9 @@ import { useLanguageStore } from '@/stores/languageStore';
 import { useReferralStore } from '@/stores/referralStore';
 import { ROLE_LABELS } from '@/lib/auth/permissions';
 import { unlockWithPin } from '@/lib/auth/signIn';
-import { logAudit } from '@/lib/db';
+import { verifyPin } from '@/lib/auth/pin';
+import { logAudit, startDeviceOver, startOverBlockers } from '@/lib/db';
+import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { useVaultState } from '@/lib/security/useVaultState';
 import {
     openVaultForUser,
@@ -39,6 +44,7 @@ import {
     openVaultWithOwnCopy,
     recoverWithRelay,
     vaultNeedsHelp,
+    vaultOwner,
 } from '@/lib/security/vault';
 import {
     IDLE_LOCK_MS,
@@ -63,9 +69,13 @@ export default function SessionLock() {
     const setToken = useAuthStore(s => s.setToken);
     const logout = useAuthStore(s => s.logout);
     const language = useLanguageStore(s => s.language);
-    const waitingAlerts = useReferralStore(s =>
-        session ? s.notifications.filter(n => n.recipient_user_id === session.userId && !n.is_read).length : 0
-    );
+    // Stored alerts, and those that arrived while the records were locked (not storable until they open).
+    const waitingAlerts = useReferralStore(s => {
+        if (!session) return 0;
+        const stored = s.notifications.filter(n => n.recipient_user_id === session.userId && !n.is_read);
+        const storedIds = new Set(stored.map(n => n.id));
+        return stored.length + s.heldAlerts.filter(a => a.recipientUserId === session.userId && !storedIds.has(a.id)).length;
+    });
     const router = useRouter();
 
     const [pin, setPin] = useState('');
@@ -84,14 +94,32 @@ export default function SessionLock() {
     const [help, setHelp] = useState<'not-enrolled' | 'pin-changed' | null>(null);
     const [colleagueId, setColleagueId] = useState('');
     const [colleaguePin, setColleaguePin] = useState('');
+    const [previousPin, setPreviousPin] = useState('');
+    const [freshPin, setFreshPin] = useState('');
+    /** What stops starting this device over (records waiting to upload, lab orders kept only here); null while counting. */
+    const [blockers, setBlockers] = useState<{ waiting: number; labOrders: number } | null>(null);
 
     useEffect(() => {
         setHelp(userId && vaultLocked ? vaultNeedsHelp(userId) : null);
         if (!vaultLocked) {
             setColleagueId('');
             setColleaguePin('');
+            setPreviousPin('');
+            setFreshPin('');
         }
     }, [userId, vaultLocked]);
+
+    useEffect(() => {
+        if (!vaultLocked || !help) return;
+        let alive = true;
+        setBlockers(null);
+        void startOverBlockers()
+            .then(found => alive && setBlockers(found))
+            .catch(() => alive && setBlockers({ waiting: -1, labOrders: 0 }));
+        return () => {
+            alive = false;
+        };
+    }, [vaultLocked, help]);
 
     // ── the clock ──────────────────────────────────────────────────────────
     useEffect(() => {
@@ -194,6 +222,15 @@ export default function SessionLock() {
         if (useAuthStore.getState().session?.locked) unlock();
     };
 
+    const owner = vaultOwner();
+    const ownerName = !owner
+        ? 'its facility'
+        : owner.facilityId === null
+            ? 'the district office that set it up'
+            : owner.facilityId === session.facilityId
+                ? 'your facility'
+                : FACILITY_NETWORK.find(f => f.id === owner.facilityId)?.name ?? owner.facilityId;
+
     /** The relay's recovery copy, with this session's token. */
     const tryRelay = async () => {
         if (busy || !session.token) return;
@@ -236,6 +273,63 @@ export default function SessionLock() {
         done();
     };
 
+    /** After a PIN change: the previous PIN opens the old copy, and the new PIN gets a copy of its own. */
+    const tryPreviousPin = async () => {
+        if (busy || previousPin.length < 4) return;
+        setBusy(true);
+        setError(null);
+        const opened = await openVaultWithOwnCopy(session.userId, previousPin);
+        setBusy(false);
+        setPreviousPin('');
+        if (opened) {
+            void logAudit('SESSION', session.userId, 'DEVICE RECORDS OPENED WITH THE PREVIOUS PIN');
+            done();
+            return;
+        }
+        failures.current += 1;
+        if (failures.current >= MAX_UNLOCK_FAILURES) {
+            setError(t.tooMany);
+            signOut();
+            return;
+        }
+        setError('That is not your previous PIN on this device');
+    };
+
+    /** Nobody here can open them and nothing is waiting to upload: clear the device and set it up for this user. */
+    const tryStartOver = async () => {
+        if (busy || freshPin.length < 4) return;
+        setBusy(true);
+        setError(null);
+        const directory = useDirectoryStore.getState();
+        if (!directory.loaded) await directory.load();
+        const deviceCopy = useDirectoryStore.getState().users.find(u => u.id === session.userId);
+        // The new vault's only copy is made with this PIN: prove it first, or a
+        // mistyped PIN would lock the user out of their own device.
+        const proof = await unlockWithPin(session.userId, freshPin, deviceCopy);
+        if (!proof.ok) {
+            setBusy(false);
+            setFreshPin('');
+            failures.current += 1;
+            if (failures.current >= MAX_UNLOCK_FAILURES) {
+                setError(t.tooMany);
+                signOut();
+                return;
+            }
+            setError(proof.message);
+            return;
+        }
+        if (proof.mode === 'NETWORK') setToken(proof.token, proof.expiresAt);
+        const result = await startDeviceOver({ userId: session.userId, facilityId: session.facilityId }, freshPin);
+        setBusy(false);
+        setFreshPin('');
+        if (!result.ok) {
+            setBlockers({ waiting: result.waiting, labOrders: result.labOrders });
+            setError('Something on this device has not reached the district service yet, so it was not cleared');
+            return;
+        }
+        done();
+    };
+
     const submit = async (event: React.FormEvent) => {
         event.preventDefault();
         if (busy) return;
@@ -245,9 +339,12 @@ export default function SessionLock() {
         if (!directory.loaded) await directory.load();
         const deviceCopy = useDirectoryStore.getState().users.find(u => u.id === session.userId);
         // Their own copy of the key opens the records and proves the PIN in one step —
-        // unless this device knows the account was deactivated. (Its copy is kept
-        // when it is the last way in; it opens nothing in the app until reactivated.)
-        if (vaultLocked && deviceCopy?.active !== false && (await openVaultWithOwnCopy(session.userId, pin))) {
+        // unless this device knows the account was deactivated (its copy is kept
+        // when it is the last way in; it opens nothing in the app until reactivated),
+        // or knows their current PIN and this is not it: after a PIN reset the old
+        // PIN still opens the old copy, and must not reopen the session.
+        const knownWrong = deviceCopy?.pinHash ? !(await verifyPin(pin, deviceCopy.pinHash)) : false;
+        if (vaultLocked && deviceCopy?.active !== false && !knownWrong && (await openVaultWithOwnCopy(session.userId, pin))) {
             setBusy(false);
             setPin('');
             done();
@@ -312,6 +409,14 @@ export default function SessionLock() {
                         colleaguePin={colleaguePin}
                         setColleagueId={setColleagueId}
                         setColleaguePin={setColleaguePin}
+                        previousPin={previousPin}
+                        setPreviousPin={setPreviousPin}
+                        onPreviousPin={() => void tryPreviousPin()}
+                        ownerName={ownerName}
+                        blockers={blockers}
+                        freshPin={freshPin}
+                        setFreshPin={setFreshPin}
+                        onStartOver={() => void tryStartOver()}
                         onSignOut={signOut}
                         signOutLabel={t.notYou}
                     />
@@ -375,9 +480,19 @@ function VaultHelp(props: {
     colleaguePin: string;
     setColleagueId: (v: string) => void;
     setColleaguePin: (v: string) => void;
+    previousPin: string;
+    setPreviousPin: (v: string) => void;
+    onPreviousPin: () => void;
+    /** Whose records these are: "your facility", a facility's name, or the district office. */
+    ownerName: string;
+    blockers: { waiting: number; labOrders: number } | null;
+    freshPin: string;
+    setFreshPin: (v: string) => void;
+    onStartOver: () => void;
     onSignOut: () => void;
     signOutLabel: string;
 }) {
+    const canStartOver = props.blockers !== null && props.blockers.waiting === 0 && props.blockers.labOrders === 0;
     const field = 'mt-1 w-full rounded border border-slate-400 px-3 py-2 text-sm focus:border-[#1F3A6E] focus:outline-none focus:ring-1 focus:ring-[#1F3A6E]';
     return (
         <div className="mt-4 space-y-4">
@@ -436,6 +551,72 @@ function VaultHelp(props: {
                     Open with a colleague&rsquo;s PIN
                 </button>
             </section>
+            {props.reason === 'pin-changed' && (
+                <section aria-labelledby="vault-previous" className="rounded border border-[#B9C5D6] p-3">
+                    <h3 id="vault-previous" className="text-[0.8125rem] font-bold text-[#1F3A6E]">Your previous PIN</h3>
+                    <p className="mt-1 text-[0.75rem] text-slate-600">If you remember the PIN you used here before, it opens your old copy, and your new PIN gets a copy of its own.</p>
+                    <label htmlFor="vault-previous-pin" className="mt-2 block text-[0.75rem] font-semibold text-slate-700">Previous PIN</label>
+                    <input
+                        id="vault-previous-pin"
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        maxLength={6}
+                        value={props.previousPin}
+                        readOnly={props.busy}
+                        onChange={e => props.setPreviousPin(e.target.value.replace(/\D/g, ''))}
+                        className={`${field} font-mono tracking-widest`}
+                    />
+                    <button
+                        type="button"
+                        onClick={props.onPreviousPin}
+                        disabled={props.busy || props.previousPin.length < 4}
+                        className="mt-2 w-full rounded border border-[#1F3A6E] px-4 py-2 text-sm font-bold text-[#1F3A6E] hover:bg-[#F4F6FA] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                        Open with my previous PIN
+                    </button>
+                </section>
+            )}
+            <details className="rounded border border-[#B9C5D6] p-3">
+                <summary className="cursor-pointer text-[0.8125rem] font-bold text-[#1F3A6E]">Nobody here can open them?</summary>
+                {props.blockers === null ? (
+                    <p className="mt-2 text-[0.75rem] text-slate-600">Checking what is on this device…</p>
+                ) : props.blockers.waiting < 0 ? (
+                    <p className="mt-2 text-[0.75rem] text-slate-600">This device&rsquo;s storage could not be checked, so it cannot be started over.</p>
+                ) : !canStartOver ? (
+                    <p className="mt-2 text-[0.75rem] leading-snug text-slate-700">
+                        {props.blockers.waiting > 0 && `${props.blockers.waiting} record${props.blockers.waiting === 1 ? ' has' : 's have'} not reached the district service yet and exist only on this device. `}
+                        {props.blockers.labOrders > 0 && `${props.blockers.labOrders} lab order${props.blockers.labOrders === 1 ? ' is' : 's are'} kept only on this device. `}
+                        Only staff of {props.ownerName} can open them. Ask one of them to open the records here with signal, so they upload; the device can then be started over for you.
+                    </p>
+                ) : (
+                    <>
+                        <p className="mt-2 text-[0.75rem] leading-snug text-slate-700">
+                            Everything on this device has reached the district service. Starting over clears this device&rsquo;s copy of the records of {props.ownerName} and sets it up for you. Your facility&rsquo;s records come back through Restore records and the relay. This is recorded in the audit trail.
+                        </p>
+                        <label htmlFor="vault-fresh-pin" className="mt-2 block text-[0.75rem] font-semibold text-slate-700">Your PIN, to set the device up for you</label>
+                        <input
+                            id="vault-fresh-pin"
+                            type="password"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            maxLength={6}
+                            value={props.freshPin}
+                            readOnly={props.busy}
+                            onChange={e => props.setFreshPin(e.target.value.replace(/\D/g, ''))}
+                            className={`${field} font-mono tracking-widest`}
+                        />
+                        <button
+                            type="button"
+                            onClick={props.onStartOver}
+                            disabled={props.busy || props.freshPin.length < 4}
+                            className="mt-2 w-full rounded border border-red-700 px-4 py-2 text-sm font-bold text-red-800 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                            Clear this device and set it up for me
+                        </button>
+                    </>
+                )}
+            </details>
             {props.error && <p role="alert" className="text-[0.8125rem] font-semibold text-red-700">{props.error}</p>}
             <button
                 type="button"

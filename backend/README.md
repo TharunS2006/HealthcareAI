@@ -46,8 +46,8 @@ export:permissions`), so the two cannot drift.
 | GET | `/api/v1/records/patients?facility_id=` | a facility's own staff; DHO, Super Admin — any | The records filed under a facility, paged, ids first (`ids_only`) — how a replacement phone restores its facility's history |
 | POST | `/api/v1/records/queue`, `/stock`, `/appointments` | the facility's own staff; DHO, Super Admin — any | Upload a queue token, stock line or appointment. An older copy never overwrites a newer one, and a record never moves to another facility |
 | GET | `/api/v1/records/queue`, `/stock`, `/appointments` `?facility_id=` | MO — own facility | The facility's records of that kind, paged, ids first (`ids_only`) — how a replacement phone restores them |
-| POST | `/api/v1/devices/heartbeat` | any signed-in staff | A device's check-in: how many records it still holds, since when, how many were refused, whether it encrypts. Counts only |
-| GET | `/api/v1/devices?facility_id=` | MO, Hospital Admin, Specialist — own facility; DHO, Super Admin — any | Each device's last check-in, quietest first, marked quiet after `NALAMMESH_DEVICE_QUIET_HOURS` |
+| POST | `/api/v1/devices/heartbeat` | any signed-in staff | A device's check-in: how many records it still holds, since when, how many were refused, whether it encrypts and whether the relay holds a recovery copy of its key. Counts only. It carries a secret of the device's own; the service keeps its SHA-256 from the first check-in and refuses (403) a check-in for that device id without it |
+| GET | `/api/v1/devices?facility_id=` | MO, Hospital Admin, Specialist — own facility; DHO, Super Admin — any | Each device's last check-in: quiet devices still holding records (unsent or refused) first, then the longest silent; marked quiet after `NALAMMESH_DEVICE_QUIET_HOURS` |
 | GET | `/api/v1/district/overview?days=` | DHO, Super Admin | Every figure on the DHO's command centre, computed here from all uploaded records (`app/district.py`). Counts only, never a record |
 | GET | `/api/v1/store` | DHO, Super Admin | Everything the record store holds, newest first (Data Inspector) |
 | GET | `/api/v1/store/records?table=patient_records\|care_referrals` | DHO, Super Admin | Every stored record in one table, paged by id — what the pilot measures on the Data Inspector are computed from |
@@ -75,6 +75,11 @@ those two.
   been deactivated, moved or re-roled is refused here at once, not when it
   expires (12 hours). Answers are cached for a minute. An unreachable relay
   admits a valid token unless `NALAMMESH_RELAY_CHECK=strict`.
+- **Clocks.** The newer copy of a record wins by the change time the device
+  sent. A time more than five minutes ahead of the service's clock is filed
+  as now, so a phone whose clock runs fast cannot fix its copy in place over
+  every later change. A phone whose clock runs slow still loses to copies
+  with later times; set phones' clocks from the network.
 - **Limits and headers.** Request bodies over `MAX_REQUEST_BYTES` (2 MB) are
   refused with 413, counted as they arrive so a chunked upload cannot slip
   past. Responses are `nosniff`, unframeable and referrer-free; `/api/v1`

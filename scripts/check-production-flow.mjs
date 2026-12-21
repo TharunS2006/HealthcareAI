@@ -132,6 +132,7 @@ const startRelay = bootstrapPin => start('relay', process.execPath, [TSX, 'serve
         ...process.env, PORT: String(relayPort), NALAMMESH_DEPLOYMENT_MODE: 'production',
         NALAMMESH_BOOTSTRAP_ADMIN_PIN: bootstrapPin, NALAMMESH_BOOTSTRAP_ADMIN_NAME: 'Dr. Test Administrator',
         NALAMMESH_AUTH_SECRET: SECRET, NALAMMESH_RELAY_STORE_FILE: STORE_FILE,
+        NALAMMESH_VAULT_ESCROW_SECRET: `${SECRET}-recovery`,
         UPSTASH_REDIS_REST_URL: '', UPSTASH_REDIS_REST_TOKEN: '', KV_REST_API_URL: '', KV_REST_API_TOKEN: '',
     },
 });

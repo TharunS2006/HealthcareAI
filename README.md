@@ -263,10 +263,17 @@ loses them. Rebuild the frontend with `NEXT_PUBLIC_MESH_URL=<relay URL>` and
   are kept only for staff the device may keep a PIN hash for — its own
   facility's. A colleague who has used the device can open it for a new one,
   and the relay holds a recovery copy it opens only for the device's facility
-  or a district role. Settings: `NEXT_PUBLIC_DEVICE_ENCRYPTION`,
-  `NEXT_PUBLIC_VAULT_ESCROW_KEY` (pin the relay's recovery key in production),
-  `NALAMMESH_VAULT_ESCROW_SECRET` on the relay. It needs HTTPS or localhost;
-  the PIN, not the Android Keystore, protects the key — see
+  or a district role. A device nobody can open — handed to another facility,
+  or every PIN on it lost — can be started over from the lock screen, but
+  only while nothing on it is waiting to reach the district service. An
+  evaluation build also keeps a copy under a public demonstration secret, so
+  every demo role opens the records on a shared browser; a production build
+  never makes one and removes any it finds. Settings:
+  `NEXT_PUBLIC_DEVICE_ENCRYPTION`, `NEXT_PUBLIC_VAULT_ESCROW_KEY` (pin the
+  relay's recovery key in production), `NALAMMESH_VAULT_ESCROW_SECRET` (a
+  production relay requires it) and `NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS`
+  on the relay. It needs HTTPS or localhost; the PIN, not the Android
+  Keystore, protects the key — see
   [`docs/PRODUCTION_READINESS.md`](./docs/PRODUCTION_READINESS.md) §4.
 - Idle screens lock behind the PIN; the lock screen keeps 108 and 102 call
   buttons. On Android, screenshots and the recent-apps thumbnail are blocked
@@ -337,10 +344,12 @@ What a lost phone had not yet uploaded is lost with it, so every phone checks
 in with the district service (`lib/sync/heartbeat.ts`): how many records it is
 holding back and since when, never the records. The devices panel on the
 command centre (and on facility resources, for a facility's own phones) puts a
-phone that has gone quiet with records on it first, and staff see a warning on
-their own phone once a record has waited 12 hours
-(`NEXT_PUBLIC_UNSENT_WARN_HOURS`; `NALAMMESH_DEVICE_QUIET_HOURS` on the district
-service sets when a phone counts as quiet).
+phone that has gone quiet with records on it first, and marks an encrypted
+phone that has no recovery copy at the relay. Staff see a warning on their own phone
+once a record has waited 12 hours (`NEXT_PUBLIC_UNSENT_WARN_HOURS`;
+`NALAMMESH_DEVICE_QUIET_HOURS` on the district service sets when a phone
+counts as quiet). A check-in carries a secret of the phone's own, so another
+device cannot report in its name.
 
 ### Checks
 
@@ -402,7 +411,7 @@ npm run verify:pilot-metrics   # clinician vs tool triage (raise only), under-tr
 npm run verify:chat-redaction  # phone, Aadhaar and ABHA numbers are removed before a question leaves the device
 npm run verify:chat-guard      # the service redacts again, rate-limits, and applies the sign-in policy
 npm run verify:session-lock    # idle screens lock behind the PIN; queue figures come from real timestamps
-npm run verify:vault           # records sealed at rest; the PIN, a colleague or the relay's recovery copy opens them; who keeps a copy
+npm run verify:vault           # records sealed at rest; the PIN, a colleague or the relay's recovery copy opens them; who keeps a copy; starting over; alerts held while locked
 npm run verify:facility-sync   # queue tokens, stock and bookings reach the district and come back; device check-ins; the unsent warning
 npm run verify:facility-records # the district service's side: facility records, device check-ins, district totals
 npm run verify:district-overview # the app's district figures and the district service's agree on the same records

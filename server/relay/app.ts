@@ -33,7 +33,7 @@ import { bearer, LOCKOUT_SECONDS, MAX_PIN_FAILURES, signToken, verifyToken } fro
 import type { CachedPatient, CachedReferral, RelayStore } from './store';
 import { AbdmError, normaliseAbhaNumber, type createAbdmClient } from './abha';
 import { BhashiniError, isBhashiniLanguage, type createBhashiniClient } from './bhashini';
-import { createEscrowKeys, isEscrowBlob } from './escrow';
+import { createEscrowKeys, isEscrowBlob, type EscrowKeys } from './escrow';
 
 export interface Identity {
     userId: string;
@@ -67,9 +67,16 @@ export interface RelayOptions {
     bootstrapAdmin?: { pin: string; name?: string } | null;
     /**
      * What the device-key escrow pair is derived from (./escrow.ts):
-     * NALAMMESH_VAULT_ESCROW_SECRET, falling back to the token secret.
+     * NALAMMESH_VAULT_ESCROW_SECRET, falling back to the token secret (an
+     * evaluation relay only: a production relay will not start without its own).
      */
     escrowSecret?: string | null;
+    /**
+     * Secrets the escrow pair was derived from before (NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS,
+     * comma-separated): a recovery copy sealed to an earlier pair still opens,
+     * and the device seals a new one to the current pair once it next opens.
+     */
+    escrowPreviousSecrets?: string[];
     /**
      * Which patient records a district officer's or the Super Admin's device
      * holds (NALAMMESH_DISTRICT_DEVICE_RECORDS, read by districtDeviceRecordsFromEnv):
@@ -119,9 +126,20 @@ const ABHA_VERIFY_ATTEMPTS = 5;
 /** Recovery requests one user may make in an hour: enough for a facility's phones, not for a sweep. */
 const VAULT_RECOVERIES_PER_HOUR = 20;
 
-export function createRelay({ store, secret, io, abdm = null, bhashini = null, log = () => undefined, demoAccounts = true, bootstrapAdmin = null, escrowSecret = null, districtDeviceRecords = 'action' }: RelayOptions) {
+export function createRelay({ store, secret, io, abdm = null, bhashini = null, log = () => undefined, demoAccounts = true, bootstrapAdmin = null, escrowSecret = null, escrowPreviousSecrets = [], districtDeviceRecords = 'action' }: RelayOptions) {
     const escrowFrom = escrowSecret?.trim() || secret;
     const escrow = escrowFrom ? createEscrowKeys(escrowFrom) : null;
+    // Earlier pairs, by key id: those named as previous, and the sign-in
+    // secret's own once a separate recovery secret is set — what every device
+    // sealed to before it was. Rotating the secret must not strand a device's
+    // only way back into records that may never have reached the district.
+    const earlierEscrow = new Map<string, EscrowKeys>();
+    for (const old of [...escrowPreviousSecrets, ...(escrowSecret?.trim() && secret ? [secret] : [])]) {
+        const value = old.trim();
+        if (!value) continue;
+        const keys = createEscrowKeys(value);
+        if (keys.kid !== escrow?.kid) earlierEscrow.set(keys.kid, keys);
+    }
 
     // ── identity ─────────────────────────────────────────────────────────────
 
@@ -740,17 +758,18 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
         }
         const requests = await store.recordPinFailure(`vault-recover:${who.userId}`, 60 * 60);
         if (requests > VAULT_RECOVERIES_PER_HOUR) return res.status(429).json({ error: 'Too many recovery requests — try again in an hour' });
-        if (blob.kid !== escrow.kid) {
-            return res.status(409).json({ error: 'This device\'s recovery copy was made for an earlier relay key and cannot be opened — a colleague who has used this device can open it' });
+        const keys = blob.kid === escrow.kid ? escrow : earlierEscrow.get(blob.kid);
+        if (!keys) {
+            return res.status(409).json({ error: 'This device\'s recovery copy was made for a relay key this relay no longer has (set NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS) — a colleague who has used this device can open it' });
         }
         let key: Buffer;
         try {
-            key = escrow.open(blob);
+            key = keys.open(blob);
         } catch {
             log('Device key recovery refused: the copy does not open', { userId: who.userId, deviceId: blob.deviceId });
             return res.status(400).json({ error: 'The recovery copy does not open — it was altered, or names another facility' });
         }
-        log('Device records key recovered', { userId: who.userId, role: who.role, facilityId: blob.facilityId, deviceId: blob.deviceId });
+        log('Device records key recovered', { userId: who.userId, role: who.role, facilityId: blob.facilityId, deviceId: blob.deviceId, ...(keys !== escrow ? { earlierKey: blob.kid } : {}) });
         res.json({ key: key.toString('base64') });
         key.fill(0);
     }));
@@ -893,5 +912,8 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
         });
     }
 
-    return { app, attachSockets, identify, signIn };
+    /** The recovery key devices seal to, for a build to pin (NEXT_PUBLIC_VAULT_ESCROW_KEY); null with no secret. */
+    const escrowPublicKey = escrow ? { kid: escrow.kid, publicKey: escrow.publicKey } : null;
+
+    return { app, attachSockets, identify, signIn, escrowPublicKey };
 }

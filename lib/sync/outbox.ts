@@ -33,6 +33,7 @@ import {
     getSyncQueue,
     getSyncQueueDepth,
     settleSyncItem,
+    syncQueueOverview,
 } from '@/lib/db';
 import type { Patient, ReferralRecord, SyncQueueItem } from '@/types/patient';
 import type { MedicineStockItem, QueueEntry } from '@/types/facility';
@@ -287,15 +288,19 @@ export interface OutboxSummary {
     lastUploadAt: string | null;
 }
 
-/** Null when the queue cannot be read (the vault is locked, storage refused). */
+/**
+ * Read from the fields kept readable beside each queued change, so it works
+ * while this device's records are locked. `oldestPendingAt` is when the
+ * longest-waiting record first had a change waiting, not its latest change.
+ * Null only when storage cannot be read at all.
+ */
 export async function outboxSummary(): Promise<OutboxSummary | null> {
     try {
-        const items = await getSyncQueue();
-        const times = items.map(i => new Date(i.createdAt).getTime()).filter(Number.isFinite);
+        const overview = await syncQueueOverview();
         return {
-            pending: items.filter(i => !i.blockedReason).length,
-            blocked: items.filter(i => i.blockedReason).length,
-            oldestPendingAt: times.length > 0 ? new Date(Math.min(...times)).toISOString() : null,
+            pending: overview.pending,
+            blocked: overview.blocked,
+            oldestPendingAt: overview.oldestWaitingAt,
             lastUploadAt: lastUploadAt(),
         };
     } catch {
@@ -376,6 +381,7 @@ export async function flushOutbox(): Promise<number> {
                     ...item,
                     retryCount: item.retryCount + 1,
                     blockedReason: outcome.detail,
+                    blocked: true,
                     lastError: outcome.reason,
                 });
                 console.error(
@@ -441,7 +447,7 @@ async function retryBlocked(): Promise<void> {
     try {
         const blocked = (await getSyncQueue()).filter((item) => item.blockedReason);
         for (const item of blocked) {
-            const { blockedReason, ...rest } = item;
+            const { blockedReason, blocked: _blocked, ...rest } = item;
             await settleSyncItem(item, { ...rest, nextAttemptAt: undefined });
         }
         if (blocked.length > 0) {

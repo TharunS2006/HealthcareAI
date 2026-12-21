@@ -34,6 +34,14 @@
  *     /api/vault/recover, logged). It is how a device whose staff have all
  *     forgotten or changed their PINs gets its records back instead of losing
  *     them: the outbox may hold records that never reached the district.
+ *   - An evaluation build (fictional data, every demo account on the public
+ *     PIN) also keeps the key under a fixed, public demonstration secret, so
+ *     any role tried on the same browser opens the records. A production
+ *     build never makes or reads that copy (evaluationCopy below).
+ *   - A device nobody signed in can open — handed to another facility, set
+ *     up by a district officer, or every PIN on it lost — can be started over
+ *     for its new user (lib/db.ts startDeviceOver), but only while nothing on
+ *     it is waiting to reach the district service.
  *
  * HONEST LIMITS
  * -------------
@@ -68,6 +76,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { relayBaseUrl } from '@/lib/relayUrl';
 import { blockedAsMixedContent } from '@/lib/cloudEndpoint';
 import { deviceId } from '@/lib/device/deviceId';
+import { PRODUCTION } from '@/lib/config/mode';
 
 export type VaultState = 'pending' | 'unsupported' | 'none' | 'locked' | 'unlocked';
 
@@ -81,6 +90,10 @@ export class VaultLockedError extends Error {
 
 /** PBKDF2 rounds for a new PIN wrap. Each wrap records its own, so this can be raised later. */
 export const KDF_ITERATIONS = 310_000;
+/** The evaluation copy's "PIN" is public: rounds would only slow the demo down. */
+const EVALUATION_ITERATIONS = 1_000;
+/** The wrap that holds an evaluation build's shared copy of the key. Never a user id. */
+const EVALUATION_COPY = '__evaluation__';
 const VAULT_DB = 'nalammesh-vault';
 const META_KEY = 'vault';
 const ESCROW_INFO = 'nalammesh vault escrow v1';
@@ -134,7 +147,7 @@ export interface VaultUser {
 }
 
 export type VaultOpenResult =
-    | { state: 'unlocked'; how: 'created' | 'unwrapped' | 'recovered' | 'already-open' }
+    | { state: 'unlocked'; how: 'created' | 'unwrapped' | 'recovered' | 'already-open' | 'evaluation' }
     /** pin-changed: this user has a copy of the key, but it was made with a PIN they no longer use. */
     | { state: 'locked'; reason: 'not-enrolled' | 'pin-changed' }
     | { state: 'none' | 'unsupported' };
@@ -174,14 +187,17 @@ const utf8 = (text: string): Uint8Array<ArrayBuffer> => {
 };
 
 /**
- * JSON that keeps Dates as Dates. IndexedDB stores a record by structured
- * clone, so a field the app wrote as a Date comes back as one; the sealed copy
- * must give back the same thing, not a string where code calls getTime().
+ * JSON that keeps Dates as Dates, and NaN and Infinity as themselves.
+ * IndexedDB stores a record by structured clone, so a field the app wrote as a
+ * Date comes back as one, and a vital that is NaN stays NaN; the sealed copy
+ * must give back the same thing — not a string where code calls getTime(), nor
+ * a null where a check such as `spo2 < 90` would read it as 0.
  */
 function encodeRecord(value: unknown): string {
     return JSON.stringify(value, function (this: Record<string, unknown>, key: string, v: unknown) {
         const raw = this[key];
         if (raw instanceof Date) return { $date: Number.isNaN(raw.getTime()) ? null : raw.toISOString() };
+        if (typeof raw === 'number' && !Number.isFinite(raw)) return { $num: String(raw) };
         return v;
     });
 }
@@ -192,6 +208,7 @@ function decodeRecord(text: string): unknown {
             const o = v as Record<string, unknown>;
             const keys = Object.keys(o);
             if (keys.length === 1 && keys[0] === '$date') return new Date(o.$date === null ? NaN : String(o.$date));
+            if (keys.length === 1 && keys[0] === '$num' && (o.$num === 'NaN' || o.$num === 'Infinity' || o.$num === '-Infinity')) return Number(o.$num);
         }
         return v;
     });
@@ -249,14 +266,42 @@ let dataKey: CryptoKey | null = null;
 const postings = new Map<string, string | null>();
 /** Someone whose PIN was proven while the vault stayed locked: given a copy of the key once it opens. */
 let pending: { userId: string; salt: Uint8Array<ArrayBuffer>; kek: CryptoKey } | null = null;
-let colleagueFailures = 0;
-let colleagueLockedUntil = 0;
+/** Evaluation builds keep a shared demonstration copy of the key; production builds never do. */
+let evaluationCopies = !PRODUCTION;
 /** The last sign-in whose PIN was proven but could not open the vault: the lock screen offers the other ways. */
 let needsHelp: { userId: string; reason: 'not-enrolled' | 'pin-changed' } | null = null;
 let channel: BroadcastChannel | null = null;
 
 type Listener = (state: VaultState) => void;
 const listeners = new Set<Listener>();
+
+/**
+ * Wrong colleague PINs on this device: five, then a five-minute wait. Kept in
+ * localStorage, so a reload does not give five more tries.
+ */
+const COLLEAGUE_LIMIT_KEY = 'nalammesh-vault-colleague-failures';
+const COLLEAGUE_MAX_FAILURES = 5;
+const COLLEAGUE_WAIT_MS = 5 * 60_000;
+
+function colleagueLimit(): { failures: number; lockedUntil: number } {
+    try {
+        const raw = JSON.parse(localStorage.getItem(COLLEAGUE_LIMIT_KEY) ?? 'null') as { failures?: unknown; lockedUntil?: unknown } | null;
+        const failures = typeof raw?.failures === 'number' && raw.failures >= 0 ? raw.failures : 0;
+        const lockedUntil = typeof raw?.lockedUntil === 'number' ? raw.lockedUntil : 0;
+        return { failures, lockedUntil };
+    } catch {
+        return { failures: 0, lockedUntil: 0 };
+    }
+}
+
+function setColleagueLimit(next: { failures: number; lockedUntil: number } | null): void {
+    try {
+        if (next) localStorage.setItem(COLLEAGUE_LIMIT_KEY, JSON.stringify(next));
+        else localStorage.removeItem(COLLEAGUE_LIMIT_KEY);
+    } catch {
+        /* private mode: the limit lasts for this page */
+    }
+}
 
 function setState(next: VaultState): void {
     if (state === next) return;
@@ -424,10 +469,69 @@ async function getWrap(userId: string): Promise<UserWrap | undefined> {
 
 function adoptKey(key: CryptoKey): void {
     dataKey = key;
-    colleagueFailures = 0;
+    setColleagueLimit(null);
     needsHelp = null;
     settle();
-    void enrolPending();
+    void enrolPending().then(evaluationCopies ? ensureEvaluationCopy : dropEvaluationCopy);
+}
+
+// ── the evaluation build's shared copy ───────────────────────────────────────
+
+/**
+ * An evaluation build's data is fictional and its demo accounts all sign in
+ * on the public PIN, so a copy of the key bound to one person protects
+ * nothing there, while binding the records to whoever signed in first would
+ * lock every other role tried on the same browser out of them. So it also
+ * keeps the key wrapped with this fixed, public secret: anyone signed in opens
+ * the records, which are still encrypted at rest. Never in a production build.
+ */
+const evaluationSecret = (device: string) => `nalammesh evaluation build, not a secret: ${device}`;
+
+async function evaluationWrap(key: CryptoKey, device: string): Promise<UserWrap> {
+    const salt = random(16);
+    return wrapWith(EVALUATION_COPY, await deriveKek(evaluationSecret(device), salt, EVALUATION_ITERATIONS), salt, EVALUATION_ITERATIONS, key);
+}
+
+/** A vault made before evaluation builds kept the shared copy gets one the first time it opens. */
+async function ensureEvaluationCopy(): Promise<void> {
+    if (!evaluationCopies || !dataKey || !meta || enrolled.has(EVALUATION_COPY)) return;
+    try {
+        await saveWrap(await evaluationWrap(dataKey, meta.deviceId));
+    } catch (error) {
+        console.warn('[vault] could not keep the evaluation copy of the key:', error);
+    }
+}
+
+/**
+ * A production build that finds an evaluation build's shared copy (the same
+ * address served one before) removes it once the records are open, so the
+ * public secret stops opening them. It stays only if it is the last way in.
+ */
+async function dropEvaluationCopy(): Promise<void> {
+    if (evaluationCopies || !enrolled.has(EVALUATION_COPY)) return;
+    if (![...enrolled].some(id => id !== EVALUATION_COPY)) return;
+    try {
+        await (await vaultDb()).delete('wraps', EVALUATION_COPY);
+        enrolled.delete(EVALUATION_COPY);
+        announce();
+    } catch (error) {
+        console.warn('[vault] could not remove the evaluation copy of the key:', error);
+    }
+}
+
+async function openWithEvaluationCopy(): Promise<boolean> {
+    if (!evaluationCopies || !meta) return false;
+    const wrap = await getWrap(EVALUATION_COPY);
+    if (!wrap) return false;
+    const key = await unwrap(wrap, evaluationSecret(meta.deviceId));
+    if (!key || !(await isVaultKey(key))) return false;
+    adoptKey(key);
+    return true;
+}
+
+/** For the verify scripts: production builds' rules (no evaluation copy), or evaluation builds'. */
+export function setEvaluationCopiesForTests(on: boolean): void {
+    evaluationCopies = on;
 }
 
 /**
@@ -438,7 +542,7 @@ function adoptKey(key: CryptoKey): void {
  * staff member's hash is deliberately never left on a device.
  */
 export function mayKeepCopyFor(user: VaultUser): boolean {
-    if (!meta) return true;
+    if (!meta || evaluationCopies) return true;
     if (user.userId === meta.createdBy) return true;
     return user.facilityId !== null && user.facilityId === meta.facilityId;
 }
@@ -476,10 +580,12 @@ async function ensureEnrolled(userId: string, pin: string): Promise<void> {
  * transaction — two tabs signing in at once must not each make a key, or the
  * records one sealed could never be opened by the other's.
  */
-async function createVault(user: VaultUser, pin: string): Promise<boolean> {
+async function createVault(user: VaultUser, pin: string, replace = false): Promise<boolean> {
     const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
     const salt = random(16);
-    const wrap = await wrapWith(user.userId, await deriveKek(pin, salt, KDF_ITERATIONS), salt, KDF_ITERATIONS, key);
+    const device = deviceId();
+    const wraps = [await wrapWith(user.userId, await deriveKek(pin, salt, KDF_ITERATIONS), salt, KDF_ITERATIONS, key)];
+    if (evaluationCopies) wraps.push(await evaluationWrap(key, device));
     const checkIv = random(12);
     const check = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: checkIv }, key, utf8(CHECK_TEXT));
     const made: VaultMeta = {
@@ -488,27 +594,63 @@ async function createVault(user: VaultUser, pin: string): Promise<boolean> {
         createdAt: new Date().toISOString(),
         createdBy: user.userId,
         facilityId: user.facilityId,
-        deviceId: deviceId(),
+        deviceId: device,
         checkIv: b64(checkIv),
         check: b64(check),
     };
     const db = await vaultDb();
     const tx = db.transaction(['meta', 'wraps'], 'readwrite');
-    if (await tx.objectStore('meta').get(META_KEY)) {
+    if (!replace && (await tx.objectStore('meta').get(META_KEY))) {
         await tx.done;
         return false;
     }
-    // Copies left from a vault that was removed would open nothing; start clean.
+    // Copies left from a vault that was removed (or is being replaced) would open nothing; start clean.
     await tx.objectStore('wraps').clear();
     await tx.objectStore('meta').put(made, META_KEY);
-    await tx.objectStore('wraps').put(wrap);
+    for (const wrap of wraps) await tx.objectStore('wraps').put(wrap);
     await tx.done;
     meta = made;
-    enrolled = new Set([user.userId]);
+    enrolled = new Set(wraps.map(w => w.userId));
     dataKey = key;
+    pending = null;
+    needsHelp = null;
     settle();
     announce();
     return true;
+}
+
+/**
+ * Replace this device's vault with a new one for `user`, who has just proven
+ * `pin`: the second half of starting a device over. lib/db.ts startDeviceOver
+ * clears the encrypted stores first, and only when nothing in them is waiting
+ * to upload. Other tabs see the new key id and lock (readStoredVault).
+ */
+export async function replaceVaultFor(user: VaultUser, pin: string): Promise<void> {
+    const current = await initVault();
+    if (current === 'unsupported') return;
+    postings.set(user.userId, user.facilityId);
+    if (!encryptionEnabled()) {
+        const db = await vaultDb();
+        const tx = db.transaction(['meta', 'wraps'], 'readwrite');
+        await tx.objectStore('meta').delete(META_KEY);
+        await tx.objectStore('wraps').clear();
+        await tx.done;
+        meta = null;
+        enrolled = new Set();
+        dataKey = null;
+        pending = null;
+        needsHelp = null;
+        settle();
+        announce();
+        return;
+    }
+    await createVault(user, pin, true);
+    void escrowIfDue();
+}
+
+/** Who this device's records belong to: the facility it was set up for (null: a district office), and by whom. */
+export function vaultOwner(): { facilityId: string | null; createdBy: string } | null {
+    return meta ? { facilityId: meta.facilityId, createdBy: meta.createdBy } : null;
 }
 
 // ── signing in ───────────────────────────────────────────────────────────────
@@ -554,6 +696,10 @@ export async function openVaultForUser(user: VaultUser, pin: string, token?: str
     }
     if (mayKeepCopyFor(user)) await holdForEnrolment(user.userId, pin);
     else pending = null;
+    if (await openWithEvaluationCopy()) {
+        void escrowIfDue();
+        return { state: 'unlocked', how: 'evaluation' };
+    }
     if (token) {
         const recovered = await recoverWithRelay(token);
         if (recovered.ok) return { state: 'unlocked', how: 'recovered' };
@@ -572,6 +718,7 @@ export async function openVaultForUser(user: VaultUser, pin: string, token?: str
 export async function openVaultWithOwnCopy(userId: string, pin: string): Promise<boolean> {
     await initVault();
     if (dataKey) return true;
+    if (userId === EVALUATION_COPY) return false;
     const wrap = await getWrap(userId);
     if (!wrap) return false;
     const key = await unwrap(wrap, pin);
@@ -593,18 +740,20 @@ export function vaultNeedsHelp(userId: string): 'not-enrolled' | 'pin-changed' |
 export async function openVaultWithColleague(colleagueUserId: string, pin: string): Promise<{ ok: true } | { ok: false; message: string }> {
     await initVault();
     if (dataKey) return { ok: true };
-    if (Date.now() < colleagueLockedUntil) return { ok: false, message: 'Too many wrong PINs — try again in a few minutes' };
+    const limit = colleagueLimit();
+    if (Date.now() < limit.lockedUntil) return { ok: false, message: 'Too many wrong PINs — try again in a few minutes' };
+    if (colleagueUserId === EVALUATION_COPY) return { ok: false, message: 'That colleague has not opened the records on this device' };
     const wrap = await getWrap(colleagueUserId);
     if (!wrap) return { ok: false, message: 'That colleague has not opened the records on this device' };
     const key = await unwrap(wrap, pin);
     if (!key || !(await isVaultKey(key))) {
-        colleagueFailures += 1;
-        if (colleagueFailures >= 5) {
-            colleagueLockedUntil = Date.now() + 5 * 60_000;
-            colleagueFailures = 0;
+        const failures = limit.failures + 1;
+        if (failures >= COLLEAGUE_MAX_FAILURES) {
+            setColleagueLimit({ failures: 0, lockedUntil: Date.now() + COLLEAGUE_WAIT_MS });
             return { ok: false, message: 'Too many wrong PINs — try again in a few minutes' };
         }
-        return { ok: false, message: `Wrong PIN — ${5 - colleagueFailures} attempt(s) left` };
+        setColleagueLimit({ failures, lockedUntil: 0 });
+        return { ok: false, message: `Wrong PIN — ${COLLEAGUE_MAX_FAILURES - failures} attempt(s) left` };
     }
     adoptKey(key);
     void escrowIfDue();
@@ -621,7 +770,7 @@ export function lockVault(): void {
 
 /** Who has a copy of the key here (user ids), and whether the relay holds a recovery copy. */
 export function vaultSummary(): { state: VaultState; enrolled: string[]; escrowed: boolean; createdAt: string | null } {
-    return { state, enrolled: [...enrolled], escrowed: Boolean(meta?.escrow), createdAt: meta?.createdAt ?? null };
+    return { state, enrolled: [...enrolled].filter(id => id !== EVALUATION_COPY), escrowed: Boolean(meta?.escrow), createdAt: meta?.createdAt ?? null };
 }
 
 /** Is `userId` able to open this device's records with their own PIN? */
@@ -633,15 +782,18 @@ export function isEnrolled(userId: string): boolean {
  * Remove an account's copy of the key: when the account is deactivated, or
  * re-posted so this device may no longer keep its PIN hash. Its PIN then no
  * longer opens this device's records, even outside the app — unless it is the
- * only way left in (no other copy, no recovery copy), when removing it would
- * lock everyone out of records that may never have reached the district.
+ * last copy on the device. A recovery copy at the relay does not count: the
+ * relay's key may have changed since it was made, or the relay may be out of
+ * reach for days, and the outbox may hold records that exist nowhere else.
+ * The app refuses a deactivated account's PIN anyway (components/auth/SessionLock.tsx).
  */
 export async function forgetVaultUser(userId: string): Promise<boolean> {
     try {
         await initVault();
-        if (!meta || !enrolled.has(userId)) return false;
-        const others = [...enrolled].filter(id => id !== userId).length;
-        if (others === 0 && !meta.escrow) return false;
+        if (!meta || !enrolled.has(userId) || userId === EVALUATION_COPY) return false;
+        // A production build never opens with the evaluation copy, so it is no way in there.
+        const others = [...enrolled].filter(id => id !== userId && (evaluationCopies || id !== EVALUATION_COPY)).length;
+        if (others === 0) return false;
         await (await vaultDb()).delete('wraps', userId);
         enrolled.delete(userId);
         announce();
@@ -656,6 +808,12 @@ export async function forgetVaultUser(userId: string): Promise<boolean> {
 interface EscrowKey {
     kid: string;
     publicKey: string;
+}
+
+/** The relay's name for an escrow key: the first 16 hex digits of SHA-256 of the raw public key (server/relay/escrow.ts). */
+async function escrowKeyId(publicKey: string): Promise<string> {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', unb64(publicKey)));
+    return [...digest.subarray(0, 8)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
 async function fetchEscrowKey(): Promise<EscrowKey | null> {
@@ -674,7 +832,14 @@ async function fetchEscrowKey(): Promise<EscrowKey | null> {
             console.error('[vault] the relay offered an escrow key other than the one this build pins — no recovery copy made');
             return null;
         }
-        return { kid: body.kid, publicKey: body.publicKey };
+        // The key id is worked out here, never taken on trust: a copy filed
+        // under a wrong id would be refused by the relay as made for another key.
+        const kid = await escrowKeyId(body.publicKey);
+        if (body.kid !== kid) {
+            console.error('[vault] the relay named its escrow key wrongly — no recovery copy made');
+            return null;
+        }
+        return { kid, publicKey: body.publicKey };
     } catch {
         return null;
     } finally {
@@ -844,8 +1009,6 @@ export async function resetVaultMemoryForTests(): Promise<void> {
     meta = null;
     enrolled = new Set();
     initPromise = null;
-    colleagueFailures = 0;
-    colleagueLockedUntil = 0;
     needsHelp = null;
     postings.clear();
     const open = dbPromise;

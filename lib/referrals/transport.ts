@@ -19,6 +19,7 @@
 
 import { getSocket, redialIfGaveUp, relayBaseUrl, relayUsesSockets, reportRelayReachable } from '@/lib/socket';
 import { onVaultChange } from '@/lib/security/vault';
+import { REFERRAL_SYNC_KEY } from '@/lib/sync/syncPoints';
 import { useAuthStore, type StaffSession } from '@/stores/authStore';
 import { blockedAsMixedContent } from '@/lib/cloudEndpoint';
 import { REFERRAL_TIMING } from './config';
@@ -66,7 +67,7 @@ export function wireOf(s: StaffSession | null): WireActor | null {
 }
 
 const CHANNEL_NAME = 'nalammesh-sync';
-const LAST_SEEN_KEY = 'nalammesh-referral-sync-at';
+const LAST_SEEN_KEY = REFERRAL_SYNC_KEY;
 
 /**
  * A subscriber may return whether the message is now stored on this device:

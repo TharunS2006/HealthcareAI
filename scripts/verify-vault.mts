@@ -24,7 +24,16 @@
  *  10. RECOVERY       the relay holds a recovery copy and opens it only for
  *                     the device's facility or a district role, with a token
  *  11. TRUST          no recovery copy is sent to a key fetched over plain
- *                     HTTP from another machine, unless the build pins it
+ *                     HTTP from another machine, unless the build pins it,
+ *                     and the key's id is worked out, never taken on trust
+ *  12. START OVER     a device nobody signed in can open is cleared and set up
+ *                     for its new user — never while anything waits to upload
+ *  13. EVALUATION     an evaluation build keeps a shared copy, so every demo
+ *                     role opens the records; a production build ignores it
+ *                     and removes it
+ *  14. LOCKED ARRIVALS  an alert that arrives while the records are locked is
+ *                     held and counted; nothing is pushed or overwritten from
+ *                     a store that has not loaded
  */
 
 import 'fake-indexeddb/auto';
@@ -42,6 +51,20 @@ function check(label: string, condition: boolean, detail = ''): void {
 }
 for (const level of ['info', 'warn', 'error', 'log', 'debug'] as const) console[level] = () => {};
 Object.defineProperty(globalThis.navigator, 'onLine', { value: true, configurable: true, writable: true });
+// Node (before 25) has no localStorage; a browser does, and the vault keeps its colleague-PIN limit there.
+if (typeof (globalThis as { localStorage?: unknown }).localStorage === 'undefined') {
+    const items = new Map<string, string>();
+    (globalThis as { localStorage?: unknown }).localStorage = {
+        getItem: (k: string) => items.get(k) ?? null,
+        setItem: (k: string, v: string) => void items.set(k, String(v)),
+        removeItem: (k: string) => void items.delete(k),
+        clear: () => items.clear(),
+        key: (i: number) => [...items.keys()][i] ?? null,
+        get length() {
+            return items.size;
+        },
+    };
+}
 
 const SECRET = 'verify-vault-secret-' + 'v'.repeat(24);
 const { createRelay } = await import('../server/relay/app');
@@ -62,6 +85,8 @@ globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
 
 const DB = await import('../lib/db');
 const V = await import('../lib/security/vault');
+// Sections 1–12 are a production build's rules: no shared evaluation copy (section 13 is the evaluation build's).
+V.setEvaluationCopiesForTests(false);
 const { SEED_PATIENTS } = await import('../lib/data/facilities');
 const { openDB } = await import('idb');
 
@@ -136,6 +161,12 @@ const sealedBefore = await raw('patients', before.id);
 check('a record stored before the vault is sealed once it opens', V.isSealedRow(sealedBefore) && !JSON.stringify(sealedBefore).includes('Before Vault'));
 const back = await DB.getPatient(before.id);
 check('…and reads back exactly, Dates as Dates', back?.name === before.name && back?.timestamp instanceof Date && (back.timestamp as Date).getTime() === before.timestamp.getTime());
+const odd = { ...SEED_PATIENTS[2], id: 'p-vault-odd', vitals: { ...SEED_PATIENTS[2].vitals, spo2: NaN, heartRate: Infinity } };
+await DB.savePatient(odd as never);
+const oddBack = await DB.getPatient(odd.id);
+check('…NaN and Infinity as themselves, never null (a null SpO\u2082 reads as 0 in `spo2 < 90`)',
+    Number.isNaN(oddBack?.vitals?.spo2 as number) && oddBack?.vitals?.heartRate === Infinity, JSON.stringify(oddBack?.vitals));
+await DB.deletePatient(odd.id);
 await DB.savePatient(after as never);
 const atRest = JSON.stringify(await raw('patients', after.id));
 check('a new record is sealed as it is written: no name, village or vitals at rest',
@@ -174,7 +205,11 @@ const nurseFirst = await V.openVaultForUser(NURSE, '1357', null);
 check('a new user at the facility, offline, cannot open it alone', nurseFirst.state === 'locked' && 'reason' in nurseFirst && nurseFirst.reason === 'not-enrolled');
 check('…and the lock screen is told why', V.vaultNeedsHelp(NURSE.userId) === 'not-enrolled');
 const wrongColleague = await V.openVaultWithColleague(MO.userId, '0000');
-check("a colleague's wrong PIN does not open it, and counts down", !wrongColleague.ok && /attempt/.test(wrongColleague.ok ? '' : wrongColleague.message));
+check("a colleague's wrong PIN does not open it, and counts down", !wrongColleague.ok && /4 attempt/.test(wrongColleague.ok ? '' : wrongColleague.message));
+await reload();
+await V.openVaultForUser(NURSE, '1357', null);
+const afterReload = await V.openVaultWithColleague(MO.userId, '0000');
+check('…and a reload does not give the tries back', !afterReload.ok && /3 attempt/.test(afterReload.ok ? '' : afterReload.message), afterReload.ok ? '' : afterReload.message);
 check('a colleague who has not used this device cannot', !(await V.openVaultWithColleague('u-anm-kothi', PIN)).ok);
 check("a colleague's right PIN opens it", (await V.openVaultWithColleague(MO.userId, PIN)).ok && V.vaultState() === 'unlocked');
 await new Promise(res => setTimeout(res, 50));
@@ -221,8 +256,13 @@ await rawPut('patients', flipped);
 let alteredOpened = true;
 try { await DB.getPatient(after.id); } catch { alteredOpened = false; }
 check('an altered record does not open', !alteredOpened);
+const listed = await DB.getAllPatients();
+check('…but one bad record does not empty the register: the rest are listed, it is left out and counted',
+    listed.length > 0 && !listed.some(p => p.id === after.id) && listed.some(p => p.id === before.id) && DB.unreadableRecordCount() === 2, String(DB.unreadableRecordCount()));
 await rawPut('patients', sealed);
 await DB.deletePatient('p-vault-moved');
+await DB.getAllPatients();
+check('…and the count clears once the store reads clean', DB.unreadableRecordCount() === 0, String(DB.unreadableRecordCount()));
 const db = await openDB('nalammesh-rural-db');
 await db.delete('referrals', after.id);
 db.close();
@@ -230,14 +270,11 @@ db.close();
 print('\n9. FORGETTING');
 await V.escrowIfDue();
 check("a deactivated user's copy is removed", await V.forgetVaultUser(NURSE.userId));
-// The relay's recovery copy is a way in too; without it, MO's copy is the last.
 const withEscrow = (await vaultDbRows()).meta;
 check('(the relay holds a recovery copy by now: every unlock online makes sure of it)', Boolean(withEscrow.escrow));
-await putVaultMeta({ ...withEscrow, escrow: undefined });
+// The relay's key may have changed since that copy was made, or the relay be out of reach for days.
 await reload();
-check('…but never the last way in (no other copy, no recovery copy)', !(await V.forgetVaultUser(MO.userId)) && V.isEnrolled(MO.userId));
-await putVaultMeta(withEscrow);
-await reload();
+check('…but never the last copy on the device, recovery copy or not, and not while locked', !(await V.forgetVaultUser(MO.userId)) && V.isEnrolled(MO.userId));
 await V.openVaultWithOwnCopy(MO.userId, '9753');
 
 print('\n10. RECOVERY');
@@ -275,6 +312,44 @@ const malformed = await realFetch(`http://127.0.0.1:${port}/api/vault/recover`, 
     body: JSON.stringify({ escrow: { kid: 'x' } }),
 });
 check('a malformed request is 400', malformed.status === 400, String(malformed.status));
+// The relay's recovery secret is set (or rotated) later: copies sealed to the earlier pair still open.
+const rotated = createServer(createRelay({ store: new MemoryStore(), secret: SECRET, escrowSecret: 'rotated-recovery-' + 'q'.repeat(24) }).app);
+await new Promise<void>(res => rotated.listen(0, '127.0.0.1', () => res()));
+const rotatedUrl = `http://127.0.0.1:${(rotated.address() as AddressInfo).port}`;
+const rotatedKey = await (await realFetch(`${rotatedUrl}/api/vault/escrow-key`)).json() as { kid: string };
+const afterRotation = await realFetch(`${rotatedUrl}/api/vault/recover`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token('u-mo-bhamragad', 'MO', 'phc-bhamragad')}` },
+    body: JSON.stringify({ escrow: escrowed }),
+});
+check('a relay given its own recovery secret later still opens copies sealed before (to the sign-in secret\u2019s key)',
+    rotatedKey.kid !== escrowed.kid && afterRotation.status === 200, String(afterRotation.status));
+const previous = createServer(createRelay({ store: new MemoryStore(), secret: SECRET, escrowSecret: 'third-recovery-' + 't'.repeat(24), escrowPreviousSecrets: ['rotated-recovery-' + 'q'.repeat(24)] }).app);
+await new Promise<void>(res => previous.listen(0, '127.0.0.1', () => res()));
+const previousUrl = `http://127.0.0.1:${(previous.address() as AddressInfo).port}`;
+// The device checks in with the rotated relay and seals a new copy to its key…
+process.env.NEXT_PUBLIC_MESH_URL = rotatedUrl;
+await V.escrowIfDue();
+const resealed = (await vaultDbRows()).meta.escrow;
+check('once open, a device seals a fresh copy to the relay\u2019s new key', resealed?.kid === rotatedKey.kid);
+process.env.NEXT_PUBLIC_MESH_URL = `http://127.0.0.1:${port}`;
+// …and that secret is rotated again, the old one named as previous.
+const throughPrevious = await realFetch(`${previousUrl}/api/vault/recover`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token('u-mo-bhamragad', 'MO', 'phc-bhamragad')}` },
+    body: JSON.stringify({ escrow: resealed }),
+});
+check('a copy sealed to a key named in NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS still opens', throughPrevious.status === 200, String(throughPrevious.status));
+const unknownKey = await realFetch(`${previousUrl}/api/vault/recover`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token('u-dho', 'DHO', null)}` },
+    body: JSON.stringify({ escrow: { ...escrowed, kid: '0123456789abcdef' } }),
+});
+check('…and one it never had is still 409', unknownKey.status === 409, String(unknownKey.status));
+rotated.close();
+previous.close();
+
+const relayKid = keyAnswer.kid;
 
 print('\n11. TRUST');
 // No recovery copy yet, and the relay only reachable over plain HTTP on another machine.
@@ -295,6 +370,116 @@ await V.escrowIfDue();
 const pinnedEscrow = (await vaultDbRows()).meta.escrow;
 check('…and uses the one it pins', Boolean(pinnedEscrow) && pinnedEscrow.kid === keyAnswer.kid, JSON.stringify(pinnedEscrow ?? null));
 delete process.env.NEXT_PUBLIC_VAULT_ESCROW_KEY;
+// A relay (or anyone in between) naming its key wrongly: the copy would be filed under an id nothing opens.
+const honestFetch = globalThis.fetch;
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await honestFetch(input, init);
+    if (!String(input).endsWith('/api/vault/escrow-key')) return response;
+    const body = await response.json() as { kid: string; publicKey: string };
+    return new Response(JSON.stringify({ ...body, kid: 'ffffffffffffffff' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+}) as typeof fetch;
+await reload();
+await putVaultMeta({ ...(await vaultDbRows()).meta, escrow: undefined });
+await reload();
+await V.openVaultWithOwnCopy(MO.userId, '9753'); // tries to escrow as it opens
+await V.escrowIfDue();
+check('a key offered under a wrong id gets no recovery copy', !(await vaultDbRows()).meta.escrow);
+globalThis.fetch = honestFetch;
+await V.escrowIfDue();
+check('…the right id does', (await vaultDbRows()).meta.escrow?.kid === relayKid);
+
+print('\n12. START OVER');
+const perimiliMo = { userId: 'u-mo-perimili', facilityId: 'phc-perimili' };
+await reload();
+const visitor = await V.openVaultForUser(perimiliMo, '4321', null);
+check("another facility's user cannot open this device's records", visitor.state === 'locked' && V.vaultOwner()?.facilityId === 'phc-bhamragad');
+const blockers = await DB.startOverBlockers();
+check('…and while a record waits to upload, it cannot be started over', blockers.waiting > 0);
+const refused = await DB.startDeviceOver(perimiliMo, '4321');
+check('…even if asked (checked again as it clears)', !refused.ok && refused.waiting > 0 && V.vaultOwner()?.facilityId === 'phc-bhamragad');
+check('…and nothing was cleared', await V.openVaultWithOwnCopy(MO.userId, '9753') && (await DB.getPatient(after.id))?.name === after.name);
+// Everything uploads: the outbox empties.
+for (const item of await DB.getSyncQueue()) await DB.removeFromSyncQueue(item.id);
+localStorage.setItem('nalammesh-referral-sync-at:u-mo-bhamragad', '1765000000000');
+localStorage.setItem('nalammesh-last-sync-at:u-mo-bhamragad', '1765000000000');
+await reload();
+await V.openVaultForUser(perimiliMo, '4321', null);
+const started = await DB.startDeviceOver(perimiliMo, '4321');
+check('with nothing waiting, the device is started over for its new user', started.ok && V.vaultState() === 'unlocked' && V.vaultOwner()?.facilityId === 'phc-perimili');
+check('…its records are cleared (they are all at the district service)', (await DB.getAllPatients()).length === 0 && (await raw('patients', after.id)) === undefined);
+check('…the old facility’s copies are gone', !V.isEnrolled(MO.userId) && V.isEnrolled(perimiliMo.userId));
+check('…and the catch-up starts from the beginning again', localStorage.getItem('nalammesh-referral-sync-at:u-mo-bhamragad') === null && localStorage.getItem('nalammesh-last-sync-at:u-mo-bhamragad') === null);
+await DB.savePatient({ ...after, id: 'p-after-start-over', name: 'New Facility Patient' } as never);
+check('…new records are sealed with the new key', V.isSealedRow(await raw('patients', 'p-after-start-over')));
+await reload();
+check('…which the new user’s PIN opens after a reload', await V.openVaultWithOwnCopy(perimiliMo.userId, '4321') && (await DB.getPatient('p-after-start-over'))?.name === 'New Facility Patient');
+check('…and the old one does not', (await (async () => { await reload(); return !(await V.openVaultWithOwnCopy(MO.userId, '9753')); })()));
+
+print('\n13. EVALUATION BUILD');
+V.setEvaluationCopiesForTests(true);
+await reload();
+await V.openVaultWithOwnCopy(perimiliMo.userId, '4321');
+await DB.deletePatient('p-after-start-over');
+for (const item of await DB.getSyncQueue()) await DB.removeFromSyncQueue(item.id);
+const evalStart = await DB.startDeviceOver(MO, PIN);
+const evalWraps = (await vaultDbRows()).wraps.map((w: { userId: string }) => w.userId);
+check('an evaluation build keeps a shared copy beside the user’s', evalStart.ok && evalWraps.includes('__evaluation__') && evalWraps.includes(MO.userId));
+check('…which is not listed as anyone’s', !V.vaultSummary().enrolled.includes('__evaluation__'));
+await DB.savePatient(after as never);
+check('…and the records are still sealed at rest', V.isSealedRow(await raw('patients', after.id)));
+await reload();
+const dhoEval = await V.openVaultForUser(DHO, '1212', null);
+check('a district officer tried on the same browser opens them, offline', dhoEval.state === 'unlocked' && 'how' in dhoEval && dhoEval.how === 'evaluation');
+await reload();
+const otherEval = await V.openVaultForUser(perimiliMo, '4321', null);
+check('…and so does another facility’s demo account', otherEval.state === 'unlocked');
+check('the shared copy cannot be removed, or used as a colleague', !(await V.forgetVaultUser('__evaluation__')) && !(await (async () => { await reload(); return (await V.openVaultWithColleague('__evaluation__', PIN)).ok; })()));
+V.setEvaluationCopiesForTests(false);
+await reload();
+const prodRules = await V.openVaultForUser({ userId: 'u-anm-kothi', facilityId: 'sc-kothi' }, '8642', null);
+check('a production build ignores the shared copy', prodRules.state === 'locked');
+const demoCopies = (await vaultDbRows()).wraps.map((w: { userId: string }) => w.userId).filter((id: string) => id !== '__evaluation__' && id !== MO.userId);
+for (const id of demoCopies) await V.forgetVaultUser(id);
+check('…does not count it as a way in, so the last account’s copy stays', demoCopies.length > 0 && !(await V.forgetVaultUser(MO.userId)));
+await reload();
+await V.openVaultWithOwnCopy(MO.userId, PIN);
+await new Promise(res => setTimeout(res, 50));
+const prodWraps = (await vaultDbRows()).wraps.map((w: { userId: string }) => w.userId);
+check('…and removes it once a real copy opens the records', !prodWraps.includes('__evaluation__') && prodWraps.includes(MO.userId));
+
+print('\n14. LOCKED ARRIVALS');
+const { useReferralStore } = await import('../stores/referralStore');
+const { SEED_REFERRALS } = await import('../lib/data/referralSeed');
+const { REFERRALS_PUSHED_KEY } = await import('../lib/sync/syncPoints');
+const seedReferral = SEED_REFERRALS.find(r => r.timeline.length > 0)!;
+// Accepted here while the relay was out of reach: one step more than the mesh has.
+const madeHere = { ...seedReferral, id: 'REF-MADE-HERE', timeline: [...seedReferral.timeline, { ...seedReferral.timeline[seedReferral.timeline.length - 1], id: 'ev-made-here' }] };
+const meshCopy = { ...seedReferral, id: 'REF-MADE-HERE' };
+await DB.saveReferral(madeHere as never);
+const pushMark = String(Date.now() - 2 * 3600_000);
+localStorage.setItem(REFERRALS_PUSHED_KEY, pushMark);
+await reload();
+useReferralStore.setState({ referrals: [], notifications: [], heldAlerts: [], loaded: false });
+await useReferralStore.getState().loadReferrals();
+check('a load while the records are locked leaves the store marked not loaded', !useReferralStore.getState().loaded);
+const fetchesBefore = fetched.length;
+await useReferralStore.getState().pushPending();
+check('…so a reconnect pushes nothing and keeps the mark, and the change made here is offered later', localStorage.getItem(REFERRALS_PUSHED_KEY) === pushMark && fetched.length === fetchesBefore);
+const alert = { id: 'n-held-1', recipient_user_id: MO.userId, facility_id: MO.facilityId, referral_id: 'REF-EMERGENCY-IN', type: 'NEW_REFERRAL', message: 'EMERGENCY referral: patient name here', is_read: false, created_at: new Date().toISOString(), priority: 'EMERGENCY' };
+const emergency = { ...seedReferral, id: 'REF-EMERGENCY-IN', priority: 'EMERGENCY', status: 'SENT', timeline: [{ ...seedReferral.timeline[0], id: 'ev-emergency-in' }] };
+const storedWhileLocked = await useReferralStore.getState().ingest(emergency as never, [alert as never]);
+const held = useReferralStore.getState().heldAlerts;
+check('an alert that arrives while the records are locked is held, to be sounded and counted', !storedWhileLocked && held.length === 1 && held[0].id === alert.id && held[0].priority === 'EMERGENCY');
+check('…with nothing from the message kept', !JSON.stringify(held).includes('patient name'));
+await V.openVaultWithOwnCopy(MO.userId, PIN);
+// Opened, not yet loaded: an older copy from the mesh is judged against what is stored.
+await useReferralStore.getState().ingest(meshCopy as never, []);
+const afterMesh = await DB.getReferral('REF-MADE-HERE');
+check('an older copy from the mesh before the load never replaces the change made here', Boolean(afterMesh?.timeline.some(e => e.id === 'ev-made-here')));
+await useReferralStore.getState().loadReferrals();
+check('once open, the load marks the store loaded, with the change made here', useReferralStore.getState().loaded && useReferralStore.getState().referrals.some(r => r.id === 'REF-MADE-HERE' && r.timeline.some(e => e.id === 'ev-made-here')));
+const storedOnResend = await useReferralStore.getState().ingest(emergency as never, [alert as never]);
+check('…and the relay’s resent alert is stored and no longer held', storedOnResend && useReferralStore.getState().notifications.some(n => n.id === alert.id) && useReferralStore.getState().heldAlerts.length === 0);
 
 server.close();
 print(failures === 0 ? '\nAll vault checks passed.' : `\n${failures} vault check(s) FAILED.`);

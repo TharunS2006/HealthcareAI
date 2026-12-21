@@ -248,6 +248,11 @@ class DeviceStatus(SQLModel, table=True):
     blocked: int = 0
     oldest_pending_at: Optional[datetime] = None
     last_upload_at: Optional[datetime] = None
+    # SHA-256 of the secret the device sent with its first check-in: later
+    # check-ins under this id must send the same one (lib/device/deviceId.ts).
+    secret_hash: Optional[str] = None
+    # Whether the device holds a recovery copy of its records key at the relay.
+    recoverable: Optional[bool] = None
     # Whether the device keeps its records encrypted with the app's own key.
     encrypted: Optional[bool] = None
     app_version: Optional[str] = None

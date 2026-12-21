@@ -189,6 +189,15 @@ def is_quiet(reported_at: Optional[datetime], now: datetime, quiet_hours: int) -
     return now - reported >= timedelta(hours=quiet_hours)
 
 
+def held_back(d) -> int:
+    """
+    Records a device holds that the district service does not: waiting to
+    upload, and refused by this service (kept on the device, not sent again
+    until a fixed build). The devices panel counts the same.
+    """
+    return (d.pending or 0) + (d.blocked or 0)
+
+
 def device_summary(devices: Iterable, now: datetime, quiet_hours: int) -> dict:
     """Devices that checked in, those gone quiet, and what they still hold back."""
     reporting = quiet = unsent = unsent_quiet = unencrypted = 0
@@ -197,11 +206,11 @@ def device_summary(devices: Iterable, now: datetime, quiet_hours: int) -> dict:
         reporting += 1
         silent = is_quiet(d.reported_at, now, quiet_hours)
         quiet += 1 if silent else 0
-        unsent += d.pending
-        unsent_quiet += d.pending if silent else 0
+        unsent += held_back(d)
+        unsent_quiet += held_back(d) if silent else 0
         unencrypted += 1 if d.encrypted is False else 0
         at = d.oldest_pending_at
-        if d.pending > 0 and at is not None:
+        if held_back(d) > 0 and at is not None:
             at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
             oldest = at if oldest is None or at < oldest else oldest
     return {
@@ -247,7 +256,7 @@ def facility_rows(patients: list, patient_facility: dict, referrals: list, token
             "essential_medicines_pct": meds["availability_pct"],
             "devices": len(here_devices),
             "quiet_devices": sum(1 for d in here_devices if is_quiet(d.reported_at, now, quiet_hours)),
-            "unsent_records": sum(d.pending for d in here_devices),
+            "unsent_records": sum(held_back(d) for d in here_devices),
             "last_received_at": received.get(fid),
         })
     return rows

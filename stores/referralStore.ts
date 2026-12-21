@@ -27,6 +27,7 @@ import { REFERRAL_TIMING } from '@/lib/referrals/config';
 import {
     getAllReferrals,
     getNotifications,
+    getReferral,
     markNotificationsRead,
     saveNotifications,
     saveReferral,
@@ -34,6 +35,7 @@ import {
 import { actorOf } from '@/lib/auth/session';
 import { publishReferral, wireOf, type RelayOutcome, type WireActor } from '@/lib/referrals/transport';
 import { queueReferral } from '@/lib/sync/outbox';
+import { REFERRALS_PUSHED_KEY } from '@/lib/sync/syncPoints';
 import { useDirectoryStore } from './directoryStore';
 import { useResourceStore } from './resourceStore';
 import type { StaffSession } from './authStore';
@@ -50,7 +52,7 @@ export interface DeliveryState {
     at: string;
 }
 
-const PUSHED_AT_KEY = 'nalammesh-referrals-pushed-at';
+const PUSHED_AT_KEY = REFERRALS_PUSHED_KEY;
 
 /** Referrals being opened right now — two views of one referral must not record two openings. */
 const opening = new Set<string>();
@@ -70,6 +72,37 @@ const deferred = new Map<string, { actor: WireActor | null; attempts: number; ti
 
 const byNewest = (a: NotificationRecord, b: NotificationRecord) => Date.parse(b.created_at) - Date.parse(a.created_at);
 
+/**
+ * An alert that reached this device while its records were locked. It could
+ * not be stored, so the catch-up asks for it again once they open; until then
+ * the lock screen counts it and an Emergency still sounds. Memory only, and no
+ * patient detail: a locked screen may be in front of anyone.
+ */
+export interface HeldAlert {
+    id: string;
+    referralId: string;
+    recipientUserId: string;
+    type: NotificationRecord['type'];
+    priority: NotificationRecord['priority'];
+    at: string;
+}
+
+const MAX_HELD_ALERTS = 100;
+
+/**
+ * The device's stored copies, with anything newer already in memory kept: a
+ * copy from the mesh stored while the read was under way must not be put back
+ * to the older one by it.
+ */
+function mergeLoaded(stored: ReferralRecord[], inMemory: ReferralRecord[]): ReferralRecord[] {
+    const byId = new Map(stored.map(r => [r.id, r]));
+    for (const r of inMemory) {
+        const kept = byId.get(r.id);
+        if (!kept || wf.isNewer(kept, r)) byId.set(r.id, r);
+    }
+    return [...byId.values()];
+}
+
 function referralId(): string {
     const d = new Date();
     const ymd = `${d.getFullYear() % 100}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
@@ -81,9 +114,14 @@ interface ReferralStore {
     notifications: NotificationRecord[];
     delivery: Record<string, DeliveryState>;
     isLoading: boolean;
+    /** True once this device's stored referrals are in memory. False while its records are locked. */
     loaded: boolean;
+    /** Alerts that arrived while the records were locked (see HeldAlert). */
+    heldAlerts: HeldAlert[];
 
     loadReferrals: () => Promise<void>;
+    /** The records locked: what is in memory is no longer what this device may show or push. */
+    unload: () => void;
     /**
      * Raise a referral. With no session — the public 108 / 102 SOS screen — it is
      * raised by the automatic dispatch actor instead of a named user.
@@ -121,6 +159,19 @@ interface ReferralStore {
 
 export const useReferralStore = create<ReferralStore>((set, get) => {
     const directory = () => useDirectoryStore.getState().users;
+
+    /** Count and sound what could not be stored while the records are locked: type, priority and time only. */
+    const holdAlerts = (notifications: NotificationRecord[]) => {
+        if (notifications.length === 0) return;
+        set(state => {
+            const known = new Set(state.heldAlerts.map(a => a.id));
+            const fresh: HeldAlert[] = notifications
+                .filter(n => !known.has(n.id) && !n.is_read)
+                .map(n => ({ id: n.id, referralId: n.referral_id, recipientUserId: n.recipient_user_id, type: n.type, priority: n.priority, at: n.created_at }));
+            if (fresh.length === 0) return state;
+            return { heldAlerts: [...fresh, ...state.heldAlerts].slice(0, MAX_HELD_ALERTS) };
+        });
+    };
 
     /** Steps 2 and 3. Throws on a failed write so the caller can say so. */
     const persist = async (next: ReferralRecord, notifications: NotificationRecord[]) => {
@@ -186,16 +237,25 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
         delivery: {},
         isLoading: false,
         loaded: false,
+        heldAlerts: [],
 
         loadReferrals: async () => {
             set({ isLoading: true });
             try {
                 const [referrals, notifications] = await Promise.all([getAllReferrals(), getNotifications()]);
-                set({ referrals, notifications, isLoading: false, loaded: true });
+                const stored = new Set(notifications.map(n => n.id));
+                set(state => ({
+                    referrals: mergeLoaded(referrals, state.referrals),
+                    notifications,
+                    heldAlerts: state.heldAlerts.filter(a => !stored.has(a.id)),
+                    isLoading: false,
+                    loaded: true,
+                }));
             } catch (error) {
                 // Locked: the lock screen says so, and they load when it opens.
+                // Not loaded: nothing may be pushed or swept from an empty list.
                 if (error instanceof VaultLockedError) {
-                    set({ isLoading: false });
+                    set({ isLoading: false, loaded: false });
                     return;
                 }
                 console.error('Failed to load referrals:', error);
@@ -353,21 +413,31 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
             set(state => ({ notifications: state.notifications.map(n => (read.has(n.id) ? { ...n, is_read: true } : n)) }));
         },
 
+        // Kept out of memory too: the next person to open the records may not be allowed them.
+        unload: () => set({ loaded: false, referrals: [], notifications: [] }),
+
         ingest: async (referral, notifications) => {
-            const local = get().referrals.find(r => r.id === referral.id);
-            if (wf.isNewer(local, referral)) {
-                const merged = wf.mergeReferral(local, referral);
-                try {
+            let local = get().referrals.find(r => r.id === referral.id);
+            try {
+                // Until this device's referrals are in memory, memory is not what
+                // is stored: judge the copy against the stored one, so an older
+                // copy from the mesh never replaces a newer one made here.
+                if (!get().loaded) local = (await getReferral(referral.id)) ?? local;
+                if (wf.isNewer(local, referral)) {
+                    const merged = wf.mergeReferral(local, referral);
                     await saveReferral(merged);
                     set(state => ({ referrals: [merged, ...state.referrals.filter(r => r.id !== merged.id)] }));
-                } catch (error) {
-                    // Locked: asked for again once this device's records open (the catch-up point holds).
-                    if (!(error instanceof VaultLockedError)) {
-                        console.error('Failed to store a referral from the mesh:', error);
-                        toast.error(`A referral update for ${referral.patientName} could not be saved on this device`);
-                    }
+                }
+            } catch (error) {
+                // Locked: asked for again once this device's records open (the
+                // catch-up point holds). Its alerts are counted and sounded now.
+                if (error instanceof VaultLockedError) {
+                    holdAlerts(notifications);
                     return false;
                 }
+                console.error('Failed to store a referral from the mesh:', error);
+                toast.error(`A referral update for ${referral.patientName} could not be saved on this device`);
+                return false;
             }
             if (notifications.length) {
                 // Re-read rather than append what was newly written: another tab
@@ -376,9 +446,12 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                 // written" does not mean "nothing new for this tab".
                 try {
                     await saveNotifications(notifications);
-                    set({ notifications: await getNotifications() });
+                    const stored = await getNotifications();
+                    const ids = new Set(stored.map(n => n.id));
+                    set(state => ({ notifications: stored, heldAlerts: state.heldAlerts.filter(a => !ids.has(a.id)) }));
                 } catch (error) {
-                    console.error('Failed to store notifications from the mesh:', error);
+                    if (error instanceof VaultLockedError) holdAlerts(notifications);
+                    else console.error('Failed to store notifications from the mesh:', error);
                     return false;
                 }
             }
@@ -401,6 +474,10 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
         },
 
         pushPending: async () => {
+            // Not loaded (the records are locked, or still loading): an empty
+            // list would push nothing and move the mark past every change made
+            // offline, so none of them would ever be offered again.
+            if (!get().loaded) return;
             let pushedAt = 0;
             try {
                 pushedAt = Number(localStorage.getItem(PUSHED_AT_KEY)) || 0;

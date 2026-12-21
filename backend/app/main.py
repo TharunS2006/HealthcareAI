@@ -33,6 +33,8 @@ continues: devices keep working, uploads wait in their outbox, and every screen
 that reads from here says it could not be reached rather than showing nothing.
 """
 
+import hashlib
+import hmac
 import json
 import os
 from contextlib import asynccontextmanager
@@ -88,6 +90,22 @@ def _aware(value: Optional[datetime]) -> Optional[datetime]:
     return value.replace(tzinfo=timezone.utc)
 
 
+# How far ahead of this service's clock a device's change time may be before it
+# is taken for a wrong clock. Last-write-wins trusts device times: one phone
+# dated a day ahead would otherwise win over every real change until that day
+# came, and a replacement phone would restore its copy over newer work.
+CLOCK_SKEW = timedelta(minutes=5)
+
+
+def _change_time(value: Optional[datetime]) -> Optional[datetime]:
+    """A device's change time as last-write-wins compares it: one dated past now (beyond CLOCK_SKEW) counts as now."""
+    value = _aware(value)
+    if value is None:
+        return None
+    now = datetime.now(timezone.utc)
+    return now if value > now + CLOCK_SKEW else value
+
+
 def _record_columns(payload) -> dict:
     """
     Column projection for a patient upload.
@@ -102,7 +120,7 @@ def _record_columns(payload) -> dict:
         "age": payload.age,
         "gender": payload.gender,
         "triage_priority": payload.triage_priority,
-        "updated_at": _aware(payload.updated_at),
+        "updated_at": _change_time(payload.updated_at),
         "payload": json.dumps(payload.payload),
     }
 
@@ -120,7 +138,7 @@ def _referral_columns(payload) -> dict:
         "transport_mode": payload.transport_mode,
         "eta_minutes": payload.eta_minutes,
         "raised_at": _aware(payload.raised_at),
-        "updated_at": _aware(payload.updated_at),
+        "updated_at": _change_time(payload.updated_at),
         "payload": json.dumps(payload.payload),
     }
 
@@ -371,7 +389,7 @@ def ingest_referral(payload: ReferralIn, session: Session = Depends(get_session)
 def upload_patient_record(payload: PatientRecordIn, session: Session = Depends(get_session),
                           request: Request = None):  # type: ignore[assignment]  # injected by FastAPI
     _note(request, f"patient {payload.id}")
-    incoming = _aware(payload.updated_at)
+    incoming = _change_time(payload.updated_at)
     existing = session.get(PatientRecord, payload.id)
     if existing:
         stored = _aware(existing.updated_at)
@@ -405,7 +423,7 @@ def upload_patient_record(payload: PatientRecordIn, session: Session = Depends(g
 def upload_care_referral(payload: CareReferralIn, session: Session = Depends(get_session),
                          request: Request = None):  # type: ignore[assignment]  # injected by FastAPI
     _note(request, f"referral {payload.id} for patient {payload.patient_id}")
-    incoming = _aware(payload.updated_at)
+    incoming = _change_time(payload.updated_at)
     existing = session.get(CareReferral, payload.id)
     if existing:
         stored = _aware(existing.updated_at)
@@ -669,7 +687,7 @@ def _upload_facility_record(kind: str, payload: FacilityRecordIn, session: Sessi
     if record_facility is not None and record_facility != payload.facility_id:
         raise HTTPException(422, f"The {label}'s payload is filed under {record_facility!r}, not {payload.facility_id!r}")
     _note(request, f"{label} {payload.id} of {payload.facility_id}")
-    incoming = _aware(payload.updated_at)
+    incoming = _change_time(payload.updated_at)
     columns = {
         "facility_id": payload.facility_id,
         "status": payload.status,
@@ -799,11 +817,20 @@ def _quiet_hours() -> int:
 def device_heartbeat(payload: DeviceHeartbeatIn, session: Session = Depends(get_session),
                      request: Request = None):  # type: ignore[assignment]  # injected by FastAPI
     who = _caller(request)
-    _note(request, f"device {payload.device_id}: {payload.pending} waiting, {payload.blocked} refused")
     row = session.get(DeviceStatus, payload.device_id)
+    presented = hashlib.sha256(payload.device_secret.encode()).hexdigest() if payload.device_secret else None
+    # Anyone signed in can see a device's id on the devices panel; only the
+    # device holds its secret. A check-in that cannot show it would let
+    # someone else make a quiet phone holding unsent records look fine.
+    if row is not None and row.secret_hash and not (presented and hmac.compare_digest(row.secret_hash, presented)):
+        _note(request, f"device {payload.device_id}: check-in refused, not from that device")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This device id belongs to another device")
+    _note(request, f"device {payload.device_id}: {payload.pending} waiting, {payload.blocked} refused")
     fresh = row is None
     if row is None:
         row = DeviceStatus(device_id=payload.device_id)
+    if presented and not row.secret_hash:
+        row.secret_hash = presented
     # Filed under whoever is signed in on it now: a phone handed to another
     # facility shows up there, not where it used to be.
     row.facility_id = who.facility_id if who else None
@@ -814,6 +841,7 @@ def device_heartbeat(payload: DeviceHeartbeatIn, session: Session = Depends(get_
     row.oldest_pending_at = _aware(payload.oldest_pending_at)
     row.last_upload_at = _aware(payload.last_upload_at)
     row.encrypted = payload.encrypted
+    row.recoverable = payload.recoverable
     row.app_version = payload.app_version
     row.reported_at = datetime.now(timezone.utc)
     session.add(row)
@@ -841,7 +869,14 @@ def list_devices(
         query = query.where(DeviceStatus.facility_id == scope)
     now = datetime.now(timezone.utc)
     quiet_hours = _quiet_hours()
-    rows = sorted(session.exec(query).all(), key=lambda d: _aware(d.reported_at) or now)
+    # Quiet devices still holding records first (the ones to go and find), then quietest first.
+    rows = sorted(
+        session.exec(query).all(),
+        key=lambda d: (
+            0 if district.is_quiet(_aware(d.reported_at), now, quiet_hours) and district.held_back(d) > 0 else 1,
+            _aware(d.reported_at) or now,
+        ),
+    )
     _note(request, f"{len(rows)} device(s){f' of {scope}' if scope else ''}")
     return DeviceList(
         generated_at=now,
@@ -849,7 +884,7 @@ def list_devices(
         facility_id=scope,
         count=len(rows),
         devices=[
-            DeviceStatusOut(**row.model_dump(), quiet=district.is_quiet(_aware(row.reported_at), now, quiet_hours))
+            DeviceStatusOut(**row.model_dump(exclude={"secret_hash"}), quiet=district.is_quiet(_aware(row.reported_at), now, quiet_hours))
             for row in rows
         ],
     )

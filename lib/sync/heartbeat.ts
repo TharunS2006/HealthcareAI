@@ -21,8 +21,8 @@
  * @module lib/sync/heartbeat
  */
 
-import { deviceId } from '@/lib/device/deviceId';
-import { escrowIfDue, initVault, onVaultChange, vaultState } from '@/lib/security/vault';
+import { deviceId, deviceSecret } from '@/lib/device/deviceId';
+import { escrowIfDue, initVault, onVaultChange, vaultState, vaultSummary } from '@/lib/security/vault';
 import { hasCloudIdentity, sendHeartbeat, type DeviceReport } from './cloudRecords';
 import { onOutboxChange, outboxSummary, type OutboxSummary } from './outbox';
 
@@ -32,7 +32,13 @@ export const HEARTBEAT_INTERVAL_MS = 15 * 60_000;
 const SETTLE_MS = 5_000;
 
 /** The check-in for this device, from what its outbox holds. */
-export function buildReport(summary: OutboxSummary, encrypted: boolean | null, id: string = deviceId()): DeviceReport {
+export function buildReport(
+    summary: OutboxSummary,
+    encrypted: boolean | null,
+    id: string = deviceId(),
+    recoverable: boolean | null = null,
+    secret: string = deviceSecret(),
+): DeviceReport {
     return {
         device_id: id,
         pending: summary.pending,
@@ -40,7 +46,9 @@ export function buildReport(summary: OutboxSummary, encrypted: boolean | null, i
         oldest_pending_at: summary.oldestPendingAt,
         last_upload_at: summary.lastUploadAt,
         encrypted,
+        recoverable,
         app_version: process.env.NEXT_PUBLIC_BUILD_DATE ? `build ${process.env.NEXT_PUBLIC_BUILD_DATE}` : null,
+        device_secret: secret,
     };
 }
 
@@ -53,18 +61,22 @@ function encryptedAtRest(): boolean | null {
 }
 
 /**
- * Send one check-in now, if it can be: online, signed in with a token, and the
- * outbox readable (not while the vault is locked). Resolves to whether the
- * district service took it.
+ * Send one check-in now, if it can be: online and signed in with a token. It
+ * works while the records are locked too (the counts are read from the fields
+ * kept readable beside each queued change): a phone reloaded and left at the
+ * lock screen is exactly one the district should still hear from. Resolves to
+ * whether the district service took it.
  */
 export async function checkIn(): Promise<boolean> {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
     if (!hasCloudIdentity()) return false;
     await initVault().catch(() => undefined);
-    if (vaultState() === 'locked' || vaultState() === 'pending') return false;
+    if (vaultState() === 'pending') return false;
     const summary = await outboxSummary();
     if (!summary) return false;
-    const outcome = await sendHeartbeat(buildReport(summary, encryptedAtRest()));
+    const state = vaultState();
+    const recoverable = state === 'locked' || state === 'unlocked' ? vaultSummary().escrowed : null;
+    const outcome = await sendHeartbeat(buildReport(summary, encryptedAtRest(), deviceId(), recoverable));
     // A good moment to make sure the relay holds this device's recovery key copy.
     if (outcome.ok) void escrowIfDue();
     return outcome.ok;

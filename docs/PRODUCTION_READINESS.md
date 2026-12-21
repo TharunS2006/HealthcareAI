@@ -170,9 +170,14 @@ Numbered in the order they block. None of these can be closed by changing code.
   served over plain HTTP from another machine, or an old browser, cannot
   encrypt at all: that device stores records as before and says so on the
   devices panel. The relay's recovery key is derived from
-  `NALAMMESH_VAULT_ESCROW_SECRET` (else the token secret): rotating it leaves
-  phones with a recovery copy the relay can no longer open until they next
-  check in unlocked.
+  `NALAMMESH_VAULT_ESCROW_SECRET`, which a production relay requires. To
+  rotate it, move the old value to `NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS`:
+  the relay still opens copies sealed to the old key, and each phone re-seals
+  its copy to the new one the next time its records are open with signal. A
+  relay reached over plain HTTP (a clinic LAN) sends a recovered key back
+  unencrypted, as it already does the sign-in token; a production Android
+  build that reaches its relay that way must pin the relay's key, and the
+  build refuses otherwise.
 - **Lockout counts** reset when the relay restarts (accounts and referrals do
   not).
 - **Session tokens** are valid for 12 hours. With `NALAMMESH_RELAY_URL` set,
@@ -198,19 +203,24 @@ repository-root [`.env.example`](../.env.example) and
 3. **Mesh relay**: set `NALAMMESH_DEPLOYMENT_MODE=production`,
    `NALAMMESH_BOOTSTRAP_ADMIN_PIN` (six digits), `NALAMMESH_AUTH_SECRET` and
    `NALAMMESH_RELAY_STORE_FILE`; run `npm run server` as a service behind TLS
-   (it uses websockets). It refuses to start if any of these is missing. Also
-   set `NALAMMESH_VAULT_ESCROW_SECRET`, a second 32+ character secret kept
-   apart from the token secret: the phones' recovery copies of their keys are
-   sealed to the key pair derived from it, so keep it as long as any phone may
-   need recovering. `NALAMMESH_DISTRICT_DEVICE_RECORDS=all` sends district
-   officers' phones every patient, as before; leave it unset for only the
-   patients the district acts on.
+   (it uses websockets), and `NALAMMESH_VAULT_ESCROW_SECRET`, a second 32+
+   character secret that is not the token secret: the phones' recovery copies
+   of their keys are sealed to the key pair derived from it. It refuses to
+   start if any of these is missing. When you rotate the recovery secret, put
+   the old value in `NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS` and keep it as
+   long as any phone may need recovering. At start the relay prints its
+   recovery public key; that goes into the app's build in step 4.
+   `NALAMMESH_DISTRICT_DEVICE_RECORDS=all` sends district officers' phones
+   every patient, as before; leave it unset for only the patients the district
+   acts on.
 4. **The app**: `NEXT_PUBLIC_DEPLOYMENT_MODE=production`, with
    `NEXT_PUBLIC_MESH_URL`, `NEXT_PUBLIC_REPORTING_URL` and
    `NEXT_PUBLIC_CHAT_URL` set to the HTTPS addresses above, and
-   `NEXT_PUBLIC_VAULT_ESCROW_KEY` set to the `publicKey` the relay serves at
-   `/api/vault/escrow-key`, so a phone seals its recovery copy only to the
-   department's relay; then `npm ci && npm run build`, and serve `out/` over
+   `NEXT_PUBLIC_VAULT_ESCROW_KEY` set to the recovery key the relay printed
+   (the `publicKey` it serves at `/api/vault/escrow-key`), so a phone seals
+   its recovery copy only to the department's relay. A production Android
+   build whose relay address is plain HTTP and not this machine refuses to
+   build without it. Then `npm ci && npm run build`, and serve `out/` over
    HTTPS (the service worker and the encryption both need it) with the headers
    in `vercel.json`.
 5. **Android**: build with the same settings (`npm run cap:sync`), sign the APK

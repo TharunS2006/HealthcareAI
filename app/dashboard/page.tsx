@@ -77,8 +77,13 @@ export default function DashboardPage() {
     const serviceAnswer = overviewState.status === 'ok' ? overviewState : overviewState.status === 'failed' ? overviewState.last : null;
     const deviceFigures = useMemo(() => districtFigures(patients, referrals, queue, medicines), [patients, referrals, queue, medicines]);
     const fig = serviceAnswer ? figuresFromOverview(serviceAnswer.overview) : deviceFigures;
-    const source: 'service' | 'stale' | 'device' | 'loading' =
-        overviewState.status === 'ok' ? 'service' : serviceAnswer ? 'stale' : overviewState.status === 'loading' ? 'loading' : 'device';
+    // 'local': the district service was never asked (no session yet, or a role it does not answer).
+    const source: 'service' | 'stale' | 'device' | 'loading' | 'local' =
+        overviewState.status === 'ok' ? 'service'
+            : serviceAnswer ? 'stale'
+            : overviewState.status === 'loading' ? 'loading'
+            : overviewState.status === 'off' ? 'local'
+            : 'device';
 
     const redCount = fig.triage.red;
     const pendingRefs = fig.openReferrals;
@@ -132,24 +137,26 @@ export default function DashboardPage() {
         // Metrics
         patientsToday: isEn ? 'Patients in System' : isHi ? 'सिस्टम में कुल मरीज' : 'प्रणालीतील एकूण रुग्ण',
         // Where the district figures come from — always said, never assumed.
-        // Where the district figures come from — always said, never assumed.
+        // The newest record the service has received: when it last heard anything, not a promise that nothing is missing.
         figuresMeta: source === 'service'
-            ? (isEn ? `District service${through ? ` · records up to ${dateTime(through)}` : ''}`
-                : isHi ? `ज़िला सेवा${through ? ` · ${dateTime(through)} तक के अभिलेख` : ''}`
-                : `जिल्हा सेवा${through ? ` · ${dateTime(through)} पर्यंतच्या नोंदी` : ''}`)
+            ? (isEn ? `District service${through ? ` · newest record ${dateTime(through)}` : ''}`
+                : isHi ? `ज़िला सेवा${through ? ` · नवीनतम अभिलेख ${dateTime(through)}` : ''}`
+                : `जिल्हा सेवा${through ? ` · नवीनतम नोंद ${dateTime(through)}` : ''}`)
             : source === 'stale'
             ? (isEn ? `District service, at ${clockTime(fetchedAt ?? undefined)}` : isHi ? `ज़िला सेवा, ${clockTime(fetchedAt ?? undefined)} पर` : `जिल्हा सेवा, ${clockTime(fetchedAt ?? undefined)} वाजता`)
             : source === 'loading'
-            ? (isEn ? 'Asking the district service…' : isHi ? 'ज़िला सेवा से पूछा जा रहा है…' : 'जिल्हा सेवेकडे विचारणा सुरू आहे…')
+            ? (isEn ? 'Asking the district service… (this device meanwhile)' : isHi ? 'ज़िला सेवा से पूछा जा रहा है… (तब तक यह डिवाइस)' : 'जिल्हा सेवेकडे विचारणा सुरू आहे… (तोपर्यंत हे उपकरण)')
             : (isEn ? 'Records on this device' : isHi ? 'इस डिवाइस के अभिलेख' : 'या उपकरणावरील नोंदी'),
         figuresNotice: source === 'stale'
             ? (isEn ? `The district service cannot be reached now: these are its figures from ${clockTime(fetchedAt ?? undefined)}.`
                 : isHi ? `अभी ज़िला सेवा से संपर्क नहीं हो पा रहा: ये ${clockTime(fetchedAt ?? undefined)} के उसके आँकड़े हैं।`
                 : `सध्या जिल्हा सेवेशी संपर्क होत नाही: हे ${clockTime(fetchedAt ?? undefined)} वाजताचे तिचे आकडे आहेत.`)
-            : source === 'device'
-            ? (isEn ? 'The district service could not be reached, so these are counted from the records on this device. A district officer\'s device holds only the patients the district acts on, so they may be low.'
-                : isHi ? 'ज़िला सेवा से संपर्क नहीं हो सका, इसलिए ये इस डिवाइस के अभिलेखों से गिने गए हैं। ज़िला अधिकारी के डिवाइस पर केवल वे मरीज़ रहते हैं जिन पर ज़िले को कार्रवाई करनी है, इसलिए ये कम हो सकते हैं।'
-                : 'जिल्हा सेवेशी संपर्क झाला नाही, म्हणून हे या उपकरणावरील नोंदींवरून मोजले आहेत. जिल्हा अधिकाऱ्याच्या उपकरणावर फक्त ज्या रुग्णांवर जिल्ह्याला कारवाई करायची आहे तेच असतात, त्यामुळे हे कमी असू शकतात.')
+            : source === 'device' || source === 'loading'
+            ? (isEn ? `${source === 'loading' ? 'Until the district service answers' : 'The district service could not be reached, so'} these are counted from the records on this device. A district officer's device usually holds only the patients the district acts on (ever RED, high-risk or referred), so the counts may be low and the mix may lean towards urgent cases.`
+                : isHi ? `${source === 'loading' ? 'ज़िला सेवा के उत्तर तक' : 'ज़िला सेवा से संपर्क नहीं हो सका, इसलिए'} ये इस डिवाइस के अभिलेखों से गिने गए हैं। ज़िला अधिकारी के डिवाइस पर आम तौर पर केवल वे मरीज़ रहते हैं जिन पर ज़िले को कार्रवाई करनी है (कभी RED, उच्च जोखिम या रेफर किए गए), इसलिए संख्याएँ कम हो सकती हैं और अनुपात गंभीर मामलों की ओर झुका हो सकता है।`
+                : `${source === 'loading' ? 'जिल्हा सेवेचे उत्तर येईपर्यंत' : 'जिल्हा सेवेशी संपर्क झाला नाही, म्हणून'} हे या उपकरणावरील नोंदींवरून मोजले आहेत. जिल्हा अधिकाऱ्याच्या उपकरणावर सहसा फक्त ज्या रुग्णांवर जिल्ह्याला कारवाई करायची आहे तेच असतात (कधी RED, उच्च जोखमीचे किंवा संदर्भित), त्यामुळे संख्या कमी असू शकतात आणि प्रमाण गंभीर रुग्णांकडे झुकलेले असू शकते.`)
+            : source === 'local'
+            ? (isEn ? 'Counted from the records on this device.' : isHi ? 'इस डिवाइस के अभिलेखों से गिने गए।' : 'या उपकरणावरील नोंदींवरून मोजले.')
             : null,
         triageMix: isEn
             ? `${fig.triage.red} red · ${fig.triage.yellow} yellow · ${fig.triage.green} green`

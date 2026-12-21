@@ -7,6 +7,7 @@ import { Patient } from '@/types/patient';
 import { savePatient, getAllPatients, getPatient, getUnsyncedPatients, resetToDefaultSeed } from '@/lib/db';
 import { PRODUCTION } from '@/lib/config/mode';
 import { queuePatient } from '@/lib/sync/outbox';
+import { PATIENT_SYNC_KEY } from '@/lib/sync/syncPoints';
 import { isNewerPatient, stampChange } from '@/lib/sync/patientVersion';
 import { useAuthStore } from '@/stores/authStore';
 import { onVaultChange } from '@/lib/security/vault';
@@ -57,7 +58,7 @@ export const usePatientStore = create<PatientStore>((set, get) => ({
             // not stand for another's, and a batch is filed under the user the relay
             // says it was for — never under nobody, so a signed-out request cannot
             // move anyone's cursor past records they have not received.
-            const LAST_SYNC_KEY = 'nalammesh-last-sync-at';
+            const LAST_SYNC_KEY = PATIENT_SYNC_KEY;
             const cursorKey = (userId: string) => `${LAST_SYNC_KEY}:${userId}`;
             const readLastSync = (userId: string): number => {
                 try { return Number(localStorage.getItem(cursorKey(userId))) || 0; } catch { return 0; }

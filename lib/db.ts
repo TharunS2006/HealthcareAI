@@ -26,7 +26,8 @@ import { SEED_REFERRALS, SEED_NOTIFICATIONS } from '@/lib/data/referralSeed';
 import { SEED_RESOURCES, SEED_MAINTENANCE } from '@/lib/data/resources';
 import { RETIRED_FACILITY_IDS, remapRetiredFacilityIds } from '@/lib/data/facilityIds';
 import { PLACE_NAME_STORES, restorePlaceNames } from '@/lib/data/placeNames';
-import { isSealedRow, onVaultChange, openRow, sealRow, vaultState } from '@/lib/security/vault';
+import { isSealedRow, onVaultChange, openRow, replaceVaultFor, sealRow, vaultState, VaultLockedError, type VaultUser } from '@/lib/security/vault';
+import { forgetSyncPoints } from '@/lib/sync/syncPoints';
 
 /** Seeded accounts as they were before the demo moved to Sangamner (2026-10-22). */
 const OLD_SEED_STAFF: Record<string, { staffId: string; name: string }> = {
@@ -598,7 +599,7 @@ const isSealedStore = (store: string): store is SealedStore => (SEALED_STORES as
  * change's id and time inside one transaction (settleSyncItem), where nothing
  * can be decrypted; a random id and when a change was made name no patient.
  */
-const CLEAR_FIELDS: Partial<Record<SealedStore, readonly string[]>> = { syncQueue: ['createdAt', 'changeId'] };
+const CLEAR_FIELDS: Partial<Record<SealedStore, readonly string[]>> = { syncQueue: ['createdAt', 'changeId', 'waitingSince', 'blocked'] };
 
 /** The row to store for `value`: sealed in an encrypted store when the vault is open. */
 async function seal<S extends Store>(store: S, value: Value<S>): Promise<Value<S>> {
@@ -617,10 +618,54 @@ async function readOne<S extends Store>(store: S, key: string): Promise<Value<S>
     return raw === undefined ? undefined : unseal(store, raw);
 }
 
+// ── records that will not open ───────────────────────────────────────────────
+// A row that does not decrypt (damaged, or sealed with a key this device no
+// longer has) is left as it is and out of what is read, so one bad row never
+// makes a whole store look empty or stops the outbox sending the rest. They
+// are counted, by store, for the screen to say so (components/shared/UnsentWarning.tsx).
+
+const unreadable = new Map<string, Set<string>>();
+type UnreadableListener = (count: number) => void;
+const unreadableListeners = new Set<UnreadableListener>();
+
+/** How many stored records this device could not open, as of the last read of each store. */
+export function unreadableRecordCount(): number {
+    let count = 0;
+    unreadable.forEach(ids => (count += ids.size));
+    return count;
+}
+
+export function onUnreadableChange(listener: UnreadableListener): () => void {
+    unreadableListeners.add(listener);
+    return () => unreadableListeners.delete(listener);
+}
+
+function noteUnreadable(store: string, ids: string[]): void {
+    const before = unreadableRecordCount();
+    if (ids.length > 0) unreadable.set(store, new Set(ids));
+    else unreadable.delete(store);
+    const after = unreadableRecordCount();
+    if (after !== before) unreadableListeners.forEach(l => l(after));
+}
+
 async function readAll<S extends Store>(store: S): Promise<Value<S>[]> {
     const db = await getDB();
     const rows = await db.getAll(store);
-    return Promise.all(rows.map(row => unseal(store, row)));
+    if (!isSealedStore(store)) return rows;
+    const opened = await Promise.allSettled(rows.map(row => unseal(store, row)));
+    const records: Value<S>[] = [];
+    const bad: string[] = [];
+    for (let i = 0; i < opened.length; i++) {
+        const result = opened[i];
+        if (result.status === 'fulfilled') records.push(result.value);
+        else if (result.reason instanceof VaultLockedError) throw result.reason;
+        else {
+            bad.push(String((rows[i] as { id?: unknown }).id ?? i));
+            console.error(`[db] ${store}: a record could not be opened and is left out`, result.reason);
+        }
+    }
+    noteUnreadable(store, bad);
+    return records;
 }
 
 /** Sealed first, then written: nothing may be awaited inside an IndexedDB transaction but IndexedDB. */
@@ -679,6 +724,37 @@ async function updateRows<S extends Store>(
     }
     if (left.length > 0) throw new DatabaseError(`${store} ${left.join(', ')} kept changing — not updated`);
     return written;
+}
+
+/**
+ * Store a record restored from the district service, but only while what this
+ * device holds is still what `wanted` judged: the stored copy is read, judged,
+ * and the new one written only if the stored row has not changed meanwhile
+ * (three tries), like updateRows. A token called or a stock line counted at
+ * the moment of restoring is never put back to the district's older copy.
+ * Resolves to the copy it replaced (undefined: there was none), or null when
+ * it left the record as it is.
+ */
+async function restoreIfStill<S extends 'queue' | 'appointments' | 'medicineStock'>(
+    store: S,
+    record: Value<S>,
+    wanted: (current: Value<S> | undefined) => Promise<boolean>,
+): Promise<{ replaced: Value<S> | undefined } | null> {
+    const id = (record as { id: string }).id;
+    for (let attempt = 0; attempt < 3; attempt++) {
+        const db = await getDB();
+        const raw = await db.get(store, id);
+        const current = raw === undefined ? undefined : await unseal(store, raw);
+        if (!(await wanted(current))) return null;
+        const row = await seal(store, record);
+        const tx = db.transaction(store, 'readwrite');
+        const now = await tx.store.get(id);
+        const same = sameRow(now, raw);
+        if (same) await tx.store.put(row);
+        await tx.done;
+        if (same) return { replaced: current };
+    }
+    return null; // it kept changing here: left as it is, and the next restore looks again
 }
 
 let sealing: Promise<number> | null = null;
@@ -1099,10 +1175,16 @@ export async function getAppointment(id: string): Promise<Appointment | undefine
     return readOne('appointments', id);
 }
 
-/** Store an appointment restored from the district service — audited as a restore, not a booking. */
-export async function restoreAppointment(appt: Appointment): Promise<void> {
-    await writeOne('appointments', appt);
+/**
+ * Store an appointment restored from the district service — audited as a
+ * restore, not a booking — if `wanted` still holds for the copy stored here.
+ * Resolves to whether it was stored.
+ */
+export async function restoreAppointment(appt: Appointment, wanted: (current: Appointment | undefined) => Promise<boolean> = async () => true): Promise<boolean> {
+    const done = await restoreIfStill('appointments', appt, wanted);
+    if (!done) return false;
     await logAudit('APPOINTMENT', appt.id, 'RESTORED FROM DISTRICT', { after: { status: appt.status } });
+    return true;
 }
 
 /** Persist a citizen booking and record it in the audit trail. */
@@ -1159,6 +1241,11 @@ export async function getQueueEntry(id: string): Promise<QueueEntry | undefined>
 /** Persist one OPD queue token. */
 export async function saveQueueEntry(entry: QueueEntry): Promise<void> {
     await writeOne('queue', entry);
+}
+
+/** Store a queue token restored from the district service, if `wanted` still holds for the copy stored here. */
+export async function restoreQueueEntry(entry: QueueEntry, wanted: (current: QueueEntry | undefined) => Promise<boolean> = async () => true): Promise<boolean> {
+    return Boolean(await restoreIfStill('queue', entry, wanted));
 }
 
 /**
@@ -1221,14 +1308,15 @@ export async function getMedicine(id: string): Promise<MedicineStockItem | undef
  * Store a stock line restored from the district service. Audited as a restore,
  * not as a count: nobody counted anything on this device.
  */
-export async function restoreMedicine(medicine: MedicineStockItem): Promise<void> {
-    const db = await getDB();
-    const existing = await db.get('medicineStock', medicine.id);
-    await db.put('medicineStock', medicine);
+export async function restoreMedicine(medicine: MedicineStockItem, wanted: (current: MedicineStockItem | undefined) => Promise<boolean> = async () => true): Promise<boolean> {
+    const done = await restoreIfStill('medicineStock', medicine, wanted);
+    if (!done) return false;
+    const existing = done.replaced;
     await logAudit('MEDICINE', medicine.id, 'RESTORED FROM DISTRICT', {
         ...(existing ? { before: { stock: existing.currentStock, status: existing.status } } : {}),
         after: { name: medicine.name, stock: medicine.currentStock, status: medicine.status },
     });
+    return true;
 }
 
 /**
@@ -1283,7 +1371,36 @@ export async function saveFacility(facility: Facility): Promise<void> {
 // -------------------------------------------------------------
 
 export async function addToSyncQueue(item: SyncQueueItem): Promise<void> {
-    await writeOne('syncQueue', item);
+    // A later change to a record still waiting replaces the queued one, but the
+    // record has been on this device only since the first: keep that time, or
+    // editing a never-sent record would hide how long it has waited.
+    const db = await getDB();
+    const before = await db.get('syncQueue', item.id);
+    const since = [before?.waitingSince, before?.createdAt, item.waitingSince, item.createdAt]
+        .map(t => (t === undefined ? NaN : new Date(t).getTime()))
+        .filter(Number.isFinite);
+    const waitingSince = since.length > 0 ? new Date(Math.min(...since)).toISOString() : undefined;
+    await writeOne('syncQueue', { ...item, ...(waitingSince ? { waitingSince } : {}) });
+}
+
+/**
+ * What the outbox holds, from the fields kept readable beside each sealed
+ * row: counts and times only, so the device check-in and the unsent warning
+ * work while this device's records are locked.
+ */
+export async function syncQueueOverview(): Promise<{ pending: number; blocked: number; oldestWaitingAt: string | null }> {
+    const db = await getDB();
+    const rows = (await db.getAll('syncQueue')) as Array<Partial<SyncQueueItem>>;
+    let pending = 0;
+    let blocked = 0;
+    let oldest = Infinity;
+    for (const row of rows) {
+        if (row.blocked || row.blockedReason) blocked += 1;
+        else pending += 1;
+        const t = new Date((row.waitingSince ?? row.createdAt) as string).getTime();
+        if (Number.isFinite(t) && t < oldest) oldest = t;
+    }
+    return { pending, blocked, oldestWaitingAt: Number.isFinite(oldest) ? new Date(oldest).toISOString() : null };
 }
 
 const changeTime = (t: Date | string | undefined): number => (t === undefined ? NaN : new Date(t).getTime());
@@ -1334,6 +1451,48 @@ export async function removeFromSyncQueue(id: string): Promise<void> {
 export async function getSyncQueueDepth(): Promise<number> {
     const db = await getDB();
     return db.count('syncQueue');
+}
+
+// ── starting a device over ───────────────────────────────────────────────────
+
+/**
+ * What stops this device being started over: records waiting to upload, which
+ * exist nowhere else, and — in a production build, which seeds none — lab
+ * orders, which this app does not upload. Counted without opening anything,
+ * so it works while the records are locked.
+ */
+export async function startOverBlockers(): Promise<{ waiting: number; labOrders: number }> {
+    const db = await getDB();
+    const [waiting, labOrders] = await Promise.all([db.count('syncQueue'), PRODUCTION ? db.count('diagnostics') : Promise.resolve(0)]);
+    return { waiting, labOrders };
+}
+
+/**
+ * Clear this device's encrypted records and set it up again for `user`, who
+ * has just proven `pin`: for a device handed to another facility, set up by a
+ * district officer, or whose staff have all lost their way in. Allowed only
+ * while startOverBlockers finds nothing — checked again in the transaction
+ * that clears, so a record queued a moment before stops it. Every record that
+ * was here is then at the district service, and the user's own come back
+ * through Restore records and the relay's catch-up, which starts from the
+ * beginning again. Audited.
+ */
+export async function startDeviceOver(user: VaultUser, pin: string): Promise<{ ok: true } | { ok: false; waiting: number; labOrders: number }> {
+    const db = await getDB();
+    const tx = db.transaction([...SEALED_STORES], 'readwrite');
+    const waiting = await tx.objectStore('syncQueue').count();
+    const labOrders = PRODUCTION ? await tx.objectStore('diagnostics').count() : 0;
+    if (waiting > 0 || labOrders > 0) {
+        await tx.done;
+        return { ok: false, waiting, labOrders };
+    }
+    await Promise.all(SEALED_STORES.map(store => tx.objectStore(store).clear()));
+    await tx.done;
+    SEALED_STORES.forEach(store => noteUnreadable(store, []));
+    forgetSyncPoints();
+    await replaceVaultFor(user, pin);
+    await logAudit('SESSION', user.userId, 'DEVICE STARTED OVER', { after: { facilityId: user.facilityId } });
+    return { ok: true };
 }
 
 /**

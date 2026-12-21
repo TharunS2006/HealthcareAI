@@ -18,17 +18,14 @@
 import {
     getAllMedicines,
     getAllPatients,
-    getAppointment,
     getAppointments,
-    getMedicine,
     getPatient,
     getQueueEntries,
-    getQueueEntry,
     getSyncQueue,
     restoreAppointment,
     restoreMedicine,
+    restoreQueueEntry,
     savePatient,
-    saveQueueEntry,
 } from '@/lib/db';
 import type { Patient } from '@/types/patient';
 import type { MedicineStockItem, QueueEntry } from '@/types/facility';
@@ -106,8 +103,12 @@ interface KindRules {
     /** The outbox key prefix of this kind (lib/sync/outbox.ts). */
     outboxKey: string;
     held: (facilityId: string) => Promise<FacilityRecord[]>;
-    one: (id: string) => Promise<FacilityRecord | undefined>;
-    save: (record: FacilityRecord) => Promise<void>;
+    /**
+     * Store the district's copy if `wanted` still holds for what this device
+     * holds at that moment (a compare-and-swap in lib/db.ts). Resolves to
+     * whether it was stored.
+     */
+    restore: (record: FacilityRecord, wanted: (current: FacilityRecord | undefined) => Promise<boolean>) => Promise<boolean>;
 }
 
 const KINDS: Record<FacilityRecordKind, KindRules> = {
@@ -115,22 +116,19 @@ const KINDS: Record<FacilityRecordKind, KindRules> = {
         permission: 'queue:manage',
         outboxKey: 'queue',
         held: facilityId => getQueueEntries(facilityId),
-        one: getQueueEntry,
-        save: record => saveQueueEntry(record as QueueEntry),
+        restore: (record, wanted) => restoreQueueEntry(record as QueueEntry, wanted),
     },
     stock: {
         permission: 'stock:manage',
         outboxKey: 'stock',
         held: async facilityId => (await getAllMedicines()).filter(m => m.facilityId === facilityId),
-        one: getMedicine,
-        save: record => restoreMedicine(record as MedicineStockItem),
+        restore: (record, wanted) => restoreMedicine(record as MedicineStockItem, wanted),
     },
     appointments: {
         permission: 'appointments:manage',
         outboxKey: 'appointment',
         held: facilityId => getAppointments(facilityId),
-        one: getAppointment,
-        save: record => restoreAppointment(record as Appointment),
+        restore: (record, wanted) => restoreAppointment(record as Appointment, wanted),
     },
 };
 
@@ -220,15 +218,17 @@ export async function restoreFacilityRecords(
             if (!record?.id || !found.wanted.has(record.id)) continue;
             // Filed under this facility, or it is not this facility's to take.
             if (record.facilityId !== facilityId) continue;
-            const unsent = (await unsentKeys()).has(`${rules.outboxKey}:${record.id}`);
-            if (!districtCopyWanted(page.versions[i] ?? '', await rules.one(record.id), unsent)) {
-                found.wanted.delete(record.id);
-                continue;
-            }
-            // Its version is the district's, so the next check does not offer it again.
-            await rules.save({ ...record, updatedAt: record.updatedAt ?? page.versions[i] } as FacilityRecord);
+            const version = page.versions[i] ?? '';
+            // Judged against what the device holds at the moment of saving, and
+            // saved only if that is still so: a token called meanwhile stays called.
+            const wanted = async (current: FacilityRecord | undefined) =>
+                districtCopyWanted(version, current, (await unsentKeys()).has(`${rules.outboxKey}:${record.id}`));
+            // Its version is the district's (the time the service files it under,
+            // never later than the service's own clock), so the next check does
+            // not offer it again, and a copy from a phone whose clock ran ahead
+            // does not stop this device taking later changes.
+            if (await rules.restore({ ...record, updatedAt: version || record.updatedAt } as FacilityRecord, wanted)) restored += 1;
             found.wanted.delete(record.id);
-            restored += 1;
         }
     }
     return { ok: true, restored };

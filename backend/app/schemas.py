@@ -378,7 +378,10 @@ class DeviceHeartbeatIn(BaseModel):
     oldest_pending_at: Optional[datetime] = Field(default=None, description="When the oldest waiting record was made")
     last_upload_at: Optional[datetime] = Field(default=None, description="When this device last uploaded a record")
     encrypted: Optional[bool] = Field(default=None, description="Records encrypted at rest with the app's own key")
+    recoverable: Optional[bool] = Field(default=None, description="The relay holds a recovery copy of the device's records key")
     app_version: Optional[str] = Field(default=None, max_length=40)
+    device_secret: Optional[str] = Field(default=None, min_length=32, max_length=128, pattern=r"^[0-9a-f]+$",
+                                         description="Proves the check-in comes from the device that first used this id")
 
 
 class DeviceStatusOut(BaseModel):
@@ -391,6 +394,7 @@ class DeviceStatusOut(BaseModel):
     oldest_pending_at: Optional[datetime] = None
     last_upload_at: Optional[datetime] = None
     encrypted: Optional[bool] = None
+    recoverable: Optional[bool] = None
     app_version: Optional[str] = None
     reported_at: datetime
     # Not heard from within quiet_hours: lost, broken, switched off or out of signal.

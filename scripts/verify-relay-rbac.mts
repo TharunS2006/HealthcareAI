@@ -663,9 +663,16 @@ check('…and the removed ones are gone from the relay while the rest remain',
     pruned.removed.every(id => !afterPrune.includes(id)) && pruned.kept.every(id => afterPrune.includes(id))
     && beforePrune.filter(id => seededIds.has(id)).every(id => afterPrune.includes(id)));
 
+const namesPin = (env: Record<string, string>) => relayModeFromEnv(env).problems.some(p => /BOOTSTRAP_ADMIN_PIN/.test(p));
+const namesEscrow = (env: Record<string, string>) => relayModeFromEnv(env).problems.some(p => /VAULT_ESCROW_SECRET/.test(p));
+const RECOVERY_SECRET = 'recovery-secret-' + 'r'.repeat(24);
 check('a production relay without a bootstrap PIN will not serve',
-    relayModeFromEnv({ NALAMMESH_DEPLOYMENT_MODE: 'production' }).problems.length === 1
-    && relayModeFromEnv({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '2468' }).problems.length === 1);
+    namesPin({ NALAMMESH_DEPLOYMENT_MODE: 'production' }) && namesPin({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '2468' }));
+check('…nor one without a recovery secret of its own (32+ characters, not the sign-in secret)',
+    namesEscrow({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '135790' })
+    && namesEscrow({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '135790', NALAMMESH_VAULT_ESCROW_SECRET: 'short' })
+    && namesEscrow({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '135790', NALAMMESH_VAULT_ESCROW_SECRET: SECRET, NALAMMESH_AUTH_SECRET: SECRET })
+    && relayModeFromEnv({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '135790', NALAMMESH_VAULT_ESCROW_SECRET: RECOVERY_SECRET, NALAMMESH_AUTH_SECRET: SECRET }).problems.length === 0);
 check('…nor one that would keep its staff directory in memory',
     durabilityProblem({ production: true }, 'memory') !== null
     && durabilityProblem({ production: true }, 'file') === null && durabilityProblem({ production: true }, 'upstash') === null

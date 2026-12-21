@@ -252,7 +252,10 @@ answer = () => json({ accepted: true, duplicate: false, updated: false }, 202);
 const tenHoursAgo = at(600);
 const report = buildReport({ pending: 4, blocked: 1, oldestPendingAt: tenHoursAgo, lastUploadAt: at(5) }, true, 'device-abc-123');
 check('the report carries counts, times and whether the device encrypts', report.device_id === 'device-abc-123' && report.pending === 4 && report.blocked === 1 && report.encrypted === true && report.oldest_pending_at === tenHoursAgo, JSON.stringify(report));
-check('…and nothing else', Object.keys(report).sort().join() === 'app_version,blocked,device_id,encrypted,last_upload_at,oldest_pending_at,pending');
+check('…whether the relay holds its recovery copy, and the secret that proves it is this device — nothing else',
+    Object.keys(report).sort().join() === 'app_version,blocked,device_id,device_secret,encrypted,last_upload_at,oldest_pending_at,pending,recoverable'
+    && /^[0-9a-f]{64}$/.test(report.device_secret), Object.keys(report).sort().join());
+check('the secret stays the same from one check-in to the next', buildReport({ pending: 0, blocked: 0, oldestPendingAt: null, lastUploadAt: null }, true).device_secret === report.device_secret);
 Object.defineProperty(globalThis.navigator, 'onLine', { value: false, configurable: true, writable: true });
 check('offline, no check-in is attempted', !(await checkIn()) && calls.length === 0);
 Object.defineProperty(globalThis.navigator, 'onLine', { value: true, configurable: true, writable: true });
@@ -277,6 +280,16 @@ check('waiting past the line: warned, with how many and how long', warned?.recor
 check('the outbox unreadable (vault locked): no warning rather than a wrong one', unsentWarning(null, now, 12) === null);
 check('NEXT_PUBLIC_UNSENT_WARN_HOURS=0 turns it off', unsentWarning(waiting(300), now, unsentWarnHours('0')) === null);
 check('…unset or nonsense means 12 hours, a number sets it', unsentWarnHours(undefined) === 12 && unsentWarnHours('') === 12 && unsentWarnHours('soon') === 12 && unsentWarnHours('-4') === 12 && unsentWarnHours('6') === 6);
+// A record changed again before it was ever sent has still been on this device only since its first change.
+const twoDaysAgo = new Date(now - 48 * 3_600_000).toISOString();
+const waitingItem = { id: 'patient:p-waiting-long', patientId: 'p-waiting-long', entityType: 'PATIENT' as const, data: { id: 'p-waiting-long' }, retryCount: 0 };
+await DB.addToSyncQueue({ ...waitingItem, createdAt: twoDaysAgo, changeId: 'w-1' });
+await DB.addToSyncQueue({ ...waitingItem, createdAt: new Date(now).toISOString(), changeId: 'w-2' });
+const longWait = await outboxSummary();
+check('editing a never-sent record keeps how long it has waited (the warning does not reset)',
+    longWait?.oldestPendingAt === twoDaysAgo && (unsentWarning(longWait, now, 12)?.hours ?? 0) >= 48, JSON.stringify(longWait));
+check('…while the queued change is the latest one', (await DB.getSyncQueue()).find(i => i.id === waitingItem.id)?.changeId === 'w-2');
+await DB.removeFromSyncQueue(waitingItem.id);
 
 print(failures === 0 ? '\nAll facility-sync checks passed.' : `\n${failures} facility-sync check(s) FAILED.`);
 process.exit(failures === 0 ? 0 : 1);

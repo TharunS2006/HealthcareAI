@@ -8,6 +8,12 @@
  *                                  Admin's PIN; used only while no Super
  *                                  Admin exists
  *   NALAMMESH_BOOTSTRAP_ADMIN_NAME production, optional
+ *   NALAMMESH_VAULT_ESCROW_SECRET  production: 32+ characters, not the sign-in
+ *                                  secret — what the key that recovers a
+ *                                  device's encrypted records comes from
+ *                                  (./escrow.ts). The district service holds
+ *                                  the sign-in secret too, so a recovery key
+ *                                  derived from it could be used there, unlogged.
  *
  * An evaluation relay signs in the seeded demo roster on the public PIN. A
  * production relay never does, and will not start without the bootstrap PIN
@@ -27,11 +33,17 @@ export function relayModeFromEnv(env: Record<string, string | undefined>): Relay
     const production = env.NALAMMESH_DEPLOYMENT_MODE?.trim().toLowerCase() === 'production';
     if (!production) return { production, demoAccounts: true, bootstrapAdmin: null, problems: [] };
     const pin = env.NALAMMESH_BOOTSTRAP_ADMIN_PIN?.trim() ?? '';
-    const problems = /^\d{6}$/.test(pin) ? [] : ['NALAMMESH_BOOTSTRAP_ADMIN_PIN (exactly 6 digits) — a production relay has no demo accounts, so it needs the first Super Admin\'s PIN'];
+    const pinOk = /^\d{6}$/.test(pin);
+    const problems: string[] = [];
+    if (!pinOk) problems.push('NALAMMESH_BOOTSTRAP_ADMIN_PIN (exactly 6 digits) — a production relay has no demo accounts, so it needs the first Super Admin\'s PIN');
+    const escrow = env.NALAMMESH_VAULT_ESCROW_SECRET?.trim() ?? '';
+    if (escrow.length < 32 || escrow === env.NALAMMESH_AUTH_SECRET?.trim()) {
+        problems.push('NALAMMESH_VAULT_ESCROW_SECRET (32+ random characters, not the sign-in secret) — it makes the key that recovers a device\'s encrypted records, which the district service, holding the sign-in secret, must not be able to make');
+    }
     return {
         production,
         demoAccounts: false,
-        bootstrapAdmin: problems.length === 0 ? { pin, name: env.NALAMMESH_BOOTSTRAP_ADMIN_NAME } : null,
+        bootstrapAdmin: pinOk ? { pin, name: env.NALAMMESH_BOOTSTRAP_ADMIN_NAME } : null,
         problems,
     };
 }

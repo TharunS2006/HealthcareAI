@@ -26,6 +26,34 @@ function randomId(): string {
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+const SECRET_KEY = 'nalammesh-device-secret';
+let cachedSecret: string | null = null;
+
+/**
+ * A random secret only this device holds, kept beside its id. The district
+ * service files a device's check-ins under its id, and anyone signed in could
+ * name another device's id (the devices panel shows them): the first check-in
+ * registers this secret's hash, and a check-in without it is refused, so a
+ * quiet phone cannot be made to look fine by someone else.
+ */
+export function deviceSecret(): string {
+    if (cachedSecret) return cachedSecret;
+    const make = () => {
+        const bytes = new Uint8Array(32);
+        globalThis.crypto?.getRandomValues?.(bytes);
+        return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    };
+    try {
+        const stored = localStorage.getItem(SECRET_KEY);
+        if (stored && /^[0-9a-f]{64}$/.test(stored)) return (cachedSecret = stored);
+        const made = make();
+        localStorage.setItem(SECRET_KEY, made);
+        return (cachedSecret = made);
+    } catch {
+        return (cachedSecret = make());
+    }
+}
+
 /** This device's id. Stable across calls; a new one only if storage is refused (private mode). */
 export function deviceId(): string {
     if (cached) return cached;

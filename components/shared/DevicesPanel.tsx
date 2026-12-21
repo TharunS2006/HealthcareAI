@@ -6,8 +6,9 @@
  * device therefore checks in with the district service (lib/sync/heartbeat.ts):
  * how many records it is holding, since when, when it last got one out, and
  * whether its records are encrypted at rest. This panel shows the last check-in
- * of each, quietest first, so a phone that has gone quiet with records on it is
- * looked for while there may still be time.
+ * of each: first the quiet ones still holding records, then the rest, quietest
+ * first, so a phone that has gone quiet with records on it is looked for while
+ * there may still be time.
  *
  * A facility's Medical Officer sees that facility's devices; the District
  * Health Officer sees every device. Counts and times only: no record is shown.
@@ -87,10 +88,16 @@ export default function DevicesPanel({ facilityId, title = 'Devices and unsent r
         );
     }
 
-    const devices = result.devices;
+    // Quiet and holding records first: those are the ones to go and find.
+    const devices = [...result.devices].sort((a, b) => {
+        const ra = a.quiet && waiting(a) > 0 ? 0 : 1;
+        const rb = b.quiet && waiting(b) > 0 ? 0 : 1;
+        return ra - rb || Date.parse(a.reported_at) - Date.parse(b.reported_at);
+    });
     const atRisk = devices.filter(d => d.quiet && waiting(d) > 0);
     const unsent = devices.reduce((sum, d) => sum + waiting(d), 0);
     const unencrypted = devices.filter(d => d.encrypted === false).length;
+    const unrecoverable = devices.filter(d => d.encrypted === true && d.recoverable === false).length;
     const meta = `${devices.length} device${devices.length === 1 ? '' : 's'} · ${unsent} record${unsent === 1 ? '' : 's'} not yet at the district · quiet after ${result.quietHours} h`;
 
     return (
@@ -106,6 +113,11 @@ export default function DevicesPanel({ facilityId, title = 'Devices and unsent r
             {unencrypted > 0 && (
                 <p className="px-3 py-2 text-[12px] bg-amber-50 text-amber-900 border-b border-amber-200">
                     {unencrypted} device{unencrypted === 1 ? ' stores' : 's store'} records unencrypted (an old browser, or a page served over plain HTTP).
+                </p>
+            )}
+            {unrecoverable > 0 && (
+                <p className="px-3 py-2 text-[12px] bg-amber-50 text-amber-900 border-b border-amber-200">
+                    {unrecoverable} encrypted device{unrecoverable === 1 ? ' has' : 's have'} no recovery copy at the relay: if every PIN on {unrecoverable === 1 ? 'it' : 'them'} is forgotten, records not yet sent cannot be opened. Connect {unrecoverable === 1 ? 'it' : 'them'} to the relay over HTTPS, or use a build that pins the relay&rsquo;s recovery key.
                 </p>
             )}
             {devices.length === 0 ? (
@@ -146,7 +158,10 @@ export default function DevicesPanel({ facilityId, title = 'Devices and unsent r
                                             {timeAgo(d.reported_at)}
                                             {d.quiet && <span className={`block text-[10px] font-bold ${risk ? 'text-red-800' : 'text-amber-800'}`}>quiet</span>}
                                         </td>
-                                        <td className="text-[11.5px]">{d.encrypted === null ? '—' : d.encrypted ? 'Yes' : <span className="font-bold text-amber-800">No</span>}</td>
+                                        <td className="text-[11.5px]">
+                                            {d.encrypted === null ? '—' : d.encrypted ? 'Yes' : <span className="font-bold text-amber-800">No</span>}
+                                            {d.encrypted && d.recoverable === false && <span className="block text-[10px] font-bold text-amber-800">no recovery copy</span>}
+                                        </td>
                                     </tr>
                                 );
                             })}

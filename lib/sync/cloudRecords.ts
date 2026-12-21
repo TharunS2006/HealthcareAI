@@ -580,7 +580,11 @@ export interface DeviceReport {
     oldest_pending_at: string | null;
     last_upload_at: string | null;
     encrypted: boolean | null;
+    /** The relay holds a recovery copy of this device's records key (null: no vault). */
+    recoverable: boolean | null;
     app_version: string | null;
+    /** Proves this check-in comes from the device that first used this id (lib/device/deviceId.ts). */
+    device_secret: string;
 }
 
 /** Report this device's backlog to the district service. Never throws; the outcome says whether to try again. */
@@ -599,6 +603,8 @@ export interface DeviceCheckIn {
     oldest_pending_at: string | null;
     last_upload_at: string | null;
     encrypted: boolean | null;
+    /** The relay holds a recovery copy of the device's records key (null: no vault, or an older build). */
+    recoverable?: boolean | null;
     app_version: string | null;
     reported_at: string;
     /** Not heard from within quietHours: lost, broken, switched off or out of signal. */

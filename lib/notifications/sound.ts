@@ -30,7 +30,7 @@ export function setAlertSoundEnabled(on: boolean): void {
 }
 
 /** The notifications that warrant a sound: an Emergency arriving or going unanswered. */
-export function isAudibleAlert(n: NotificationRecord): boolean {
+export function isAudibleAlert(n: Pick<NotificationRecord, 'priority' | 'type'>): boolean {
     return n.priority === 'EMERGENCY' && ['REFERRAL_RECEIVED', 'EMERGENCY_REMINDER', 'EMERGENCY_ESCALATION'].includes(n.type);
 }
 

@@ -12,6 +12,21 @@
 
 import { writeFileSync } from 'node:fs';
 
+// A production APK that reaches its relay over plain HTTP must pin the relay's
+// recovery key (NEXT_PUBLIC_VAULT_ESCROW_KEY, which the relay prints at start):
+// a key fetched over plain HTTP could be anyone's on the LAN, so without the pin
+// the phone keeps no recovery copy, and a phone whose staff all forget or reset
+// their PINs would lose any record still waiting to upload (lib/security/vault.ts).
+{
+    const production = process.env.NEXT_PUBLIC_DEPLOYMENT_MODE?.trim().toLowerCase() === 'production';
+    const relay = process.env.NEXT_PUBLIC_MESH_URL?.trim();
+    const local = (host: string) => host === 'localhost' || host === '127.0.0.1' || host === '10.0.2.2';
+    if (production && relay && new URL(relay).protocol === 'http:' && !local(new URL(relay).hostname) && !process.env.NEXT_PUBLIC_VAULT_ESCROW_KEY?.trim()) {
+        console.error(`\nA production build that reaches its relay over plain HTTP (${relay}) must pin the relay's recovery key: set NEXT_PUBLIC_VAULT_ESCROW_KEY to the key the relay prints at start, and build again.\n`);
+        process.exit(1);
+    }
+}
+
 const hosts = new Set<string>(['localhost', '10.0.2.2']);
 const skipped: string[] = [];
 for (const name of ['NEXT_PUBLIC_MESH_URL', 'NEXT_PUBLIC_REPORTING_URL'] as const) {

@@ -242,4 +242,13 @@ export interface SyncQueueItem {
      * Cleared on app start, so a fixed build retries it.
      */
     blockedReason?: string;
+    /** True while blockedReason is set: the reason stays sealed, this stays readable for the counts. */
+    blocked?: boolean;
+    /**
+     * When this record first had a change waiting here. Kept as later changes
+     * replace the queued one (createdAt is the latest change's time), so the
+     * unsent warning and the device check-in measure how long the record has
+     * been on this device only.
+     */
+    waitingSince?: string;
 }

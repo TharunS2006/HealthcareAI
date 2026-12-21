@@ -112,6 +112,20 @@ with TestClient(app) as client:
         r = client.post(f"/api/v1/records/{kind}", json=wrong_facility, headers=MO)
         check(f"{kind}: a payload naming another facility than it is filed under is refused", r.status_code == 422, r.text)
 
+    # A phone whose clock runs a year ahead must not freeze a record at the service.
+    ahead = stock("stock-clock")
+    ahead["updated_at"] = (NOW + timedelta(days=365)).isoformat()
+    ahead["payload"]["currentStock"] = 999
+    client.post("/api/v1/records/stock", json=ahead, headers=MO)
+    real = stock("stock-clock")
+    real["updated_at"] = (datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat()
+    real["payload"]["currentStock"] = 5
+    r = client.post("/api/v1/records/stock", json=real, headers=MO)
+    kept = next(x for x in client.get("/api/v1/records/stock?facility_id=phc-bhamragad", headers=MO).json()["records"]
+                if x["id"] == "stock-clock")
+    check("a copy dated in the future counts as received now, so a real change after it still wins",
+          r.status_code == 202 and r.json()["updated"] and kept["currentStock"] == 5, f"{r.text} {kept}")
+
     print("\n2. SCOPE")
     r = client.post("/api/v1/records/queue", json=token("queue-perimili", facility="phc-perimili"), headers=MO)
     check("a facility cannot file a token under another facility", r.status_code == 403, r.text)
@@ -144,8 +158,10 @@ with TestClient(app) as client:
           json.dumps(ids)[:200])
 
     print("\n4. DEVICES")
+    secret_mo = "a1" * 32
     beat = {"device_id": "dev-mo-phone-1", "pending": 4, "blocked": 1, "oldest_pending_at": iso(300),
-            "last_upload_at": iso(400), "encrypted": True, "app_version": "test"}
+            "last_upload_at": iso(400), "encrypted": True, "recoverable": False, "app_version": "test",
+            "device_secret": secret_mo}
     r = client.post("/api/v1/devices/heartbeat", json={**beat, "facility_id": "dh-district"}, headers=MO)
     check("a device checks in", r.status_code == 202, r.text)
     client.post("/api/v1/devices/heartbeat",
@@ -169,6 +185,20 @@ with TestClient(app) as client:
     check("a device silent for 30 hours is quiet; one that just checked in is not",
           by_id["dev-quiet-1"]["quiet"] and not by_id["dev-mo-phone-1"]["quiet"])
     check("quietest first", everyone["devices"][0]["device_id"] == "dev-quiet-1")
+    check("quiet devices still holding records come first",
+          [d["device_id"] for d in everyone["devices"]][0] == "dev-quiet-1")
+    check("…a device without a recovery copy says so", by_id["dev-mo-phone-1"]["recoverable"] is False)
+    check("…and no device's secret, or its hash, is ever listed", "secret" not in json.dumps(everyone))
+    forged = client.post("/api/v1/devices/heartbeat", json={"device_id": "dev-mo-phone-1", "pending": 0}, headers=ANM)
+    check("someone else naming a device's id cannot check in for it (it has a secret)", forged.status_code == 403, forged.text)
+    forged = client.post("/api/v1/devices/heartbeat",
+                         json={"device_id": "dev-mo-phone-1", "pending": 0, "device_secret": "b2" * 32}, headers=MO)
+    check("…not even with a secret of their own", forged.status_code == 403, forged.text)
+    still = {d["device_id"]: d for d in client.get("/api/v1/devices", headers=MO).json()["devices"]}["dev-mo-phone-1"]
+    check("…and the device's last check-in stands", still["pending"] == 4 and still["facility_id"] == "phc-bhamragad", json.dumps(still))
+    r = client.post("/api/v1/devices/heartbeat", json={**beat, "pending": 2}, headers=MO)
+    check("the device itself, with its secret, checks in as before", r.status_code == 202, r.text)
+    r = client.post("/api/v1/devices/heartbeat", json={**beat, "pending": 4}, headers=MO)
     r = client.get("/api/v1/devices", headers=ANM)
     check("an ANM (no resources:view) cannot list devices", r.status_code == 403, r.text)
     r = client.post("/api/v1/devices/heartbeat", json={"device_id": "bad id!", "pending": 0}, headers=MO)
@@ -237,6 +267,8 @@ with TestClient(app) as client:
     check("devices: 3 reporting, 1 quiet holding 7 unsent, 1 not encrypting",
           (o["devices"]["reporting"], o["devices"]["quiet"], o["devices"]["unsent_on_quiet_devices"], o["devices"]["unencrypted"])
           == (3, 1, 7, 1), json.dumps(o["devices"]))
+    check("unsent counts refused records too, as the devices panel does (4 waiting + 1 refused + 7)",
+          o["devices"]["unsent_records"] == 12, json.dumps(o["devices"]))
     rows = {f["facility_id"]: f for f in o["facilities"]}
     check("a row per facility, with its own counts",
           rows.get("sc-kothi", {}).get("patients") == 3 and rows.get("phc-bhamragad", {}).get("referrals_in") == 4
