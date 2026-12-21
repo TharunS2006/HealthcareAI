@@ -138,11 +138,13 @@ jobs:
       # version, such as 37.2 or 36.1. The emulator then takes it for a very
       # old Android and leaves out graphics features the image needs: on
       # android-37.2 the display server crashed every 20 seconds, and the APK
-      # never installed. Version 20 and newer write the image's version.
+      # never installed. Version 20 and newer write the image's version; the
+      # emulator step checks what its AVD says before starting it.
       - name: Android command-line tools
         run: |
           TOOLS="${ANDROID_HOME:?}/cmdline-tools"
-          version() { "$TOOLS/latest/bin/sdkmanager" --version 2>/dev/null | grep -oE '^[0-9]+(\.[0-9]+)*' | tail -1; }
+          # The package's version (sdkmanager --version has its own numbering).
+          version() { sed -n 's/^Pkg\.Revision=//p' "$TOOLS/latest/source.properties" 2>/dev/null; }
           echo "The runner's Android command-line tools: $(version)"
           "$TOOLS/latest/bin/sdkmanager" --install 'cmdline-tools;latest' > /dev/null
           # sdkmanager does not replace the copy it runs from: a newer one lands
@@ -151,12 +153,7 @@ jobs:
             mv "$TOOLS/latest" "${RUNNER_TEMP:?}/runner-cmdline-tools"
             mv "$TOOLS/latest-2" "$TOOLS/latest"
           fi
-          VERSION=$(version)
-          echo "Android command-line tools now: $VERSION"
-          [ "${VERSION%%.*}" -ge 20 ] 2>/dev/null || {
-            echo "::error::Android command-line tools ${VERSION:-of no known version} are older than 20, and name the wrong Android version in an emulator made from a minor-version image"
-            exit 1
-          }
+          echo "Android command-line tools now: $(version)"
 
       # The newest image by version, minor versions included (36.1 is newer
       # than 36), and an SDK platform the runner action can install with it:
