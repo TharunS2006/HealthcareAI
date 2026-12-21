@@ -91,6 +91,50 @@ try {
 const webview = await device.webView({ pkg: PKG }, { timeout: 120_000 });
 const page = await webview.page();
 
+/** What the page and the device showed when a step failed: the page's state, the screen, the focus and the logs. */
+async function explain() {
+    const facts = await withTimeout(page.evaluate(() => {
+        const header = document.querySelector('header');
+        const style = header && getComputedStyle(header);
+        return {
+            url: location.href,
+            visibility: document.visibilityState,
+            focus: document.hasFocus(),
+            viewport: `${innerWidth}×${innerHeight} at ${devicePixelRatio}x`,
+            header: header && { box: header.getBoundingClientRect().toJSON(), display: style.display, visibility: style.visibility },
+            rootStyle: document.documentElement.getAttribute('style'),
+        };
+    }), 10_000, 'Reading the page').catch(error => `unreadable (${error.message})`);
+    console.log(`  page: ${JSON.stringify(facts)}`);
+    const screen = `${OUT}/${FORM}-at-failure.png`;
+    await withTimeout(device.screenshot({ path: screen }), 20_000, 'A screenshot of the device')
+        .then(() => console.log(`  screen: ${screen}`), error => console.log(`  screen: (${error.message})`));
+    const commands = [
+        'dumpsys window | grep -E "mCurrentFocus|mFocusedApp"',
+        'dumpsys activity activities | grep -E "ResumedActivity"',
+        'dumpsys power | grep -E "mWakefulness="',
+        `pidof ${PKG} || echo "${PKG} is not running"`,
+        `logcat -d -t 2000 | grep -iE "${PKG}|chromium|webview|sandboxed_process|lowmemorykiller|lmkd|has died|Killing " | tail -60`,
+    ];
+    for (const command of commands) {
+        const out = await shell(command).catch(error => `(${error.message})`);
+        console.log(`  $ ${command}\n${out.split('\n').map(line => `    ${line}`).join('\n')}`);
+    }
+    await diagnose();
+}
+
+// A step that throws ends the run here, with what the page and the device showed.
+let failing = false;
+async function failWith(error) {
+    if (failing) return;
+    failing = true;
+    console.log(`FAIL ${error?.stack ?? error}`);
+    await withTimeout(explain(), 120_000, 'Collecting what the device showed').catch(e => console.log(`  (${e.message})`));
+    process.exit(1);
+}
+process.on('uncaughtException', failWith);
+process.on('unhandledRejection', failWith);
+
 const pageErrors = [];
 page.on('pageerror', error => pageErrors.push(`${new URL(page.url()).pathname}: ${error.message}`));
 page.on('console', message => {
