@@ -56,8 +56,38 @@ if (!device) {
 }
 console.log(`Device: ${device.model()} (${device.serial()})`);
 
-await device.installApk(APK);
-await device.shell(`am start -W -n ${PKG}/.MainActivity`);
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const withTimeout = (promise, ms, what) => Promise.race([
+    promise,
+    sleep(ms).then(() => { throw new Error(`${what} took longer than ${ms / 1000} s`); }),
+]);
+const shell = (command, ms = 20_000) => withTimeout(device.shell(command), ms, command).then(out => out.toString().trim());
+
+/** What the device says about itself, for a run that cannot start the app. */
+async function diagnose() {
+    for (const command of ['getprop sys.boot_completed', 'pm path android', `pm path ${PKG}`, 'logcat -d -b crash -t 40']) {
+        const out = await shell(command).catch(error => `(${error.message})`);
+        console.log(`  $ ${command}\n${out.split('\n').map(line => `    ${line}`).join('\n')}`);
+    }
+}
+
+// An image can report boot complete before its package manager takes an
+// install, and Playwright's install then waits for an answer forever: wait for
+// the package manager, and give up on a step that hangs, with what the device says.
+let ready = false;
+for (const started = Date.now(); !ready && Date.now() - started < 300_000;) {
+    ready = (await shell('pm path android').catch(() => '')).includes('package:');
+    if (!ready) await sleep(3000);
+}
+try {
+    if (!ready) throw new Error('The package manager did not answer within 300 s');
+    await withTimeout(device.installApk(APK), 300_000, 'Installing the APK');
+    await shell(`am start -W -n ${PKG}/.MainActivity`, 120_000);
+} catch (error) {
+    console.log(`FAIL ${error.message}`);
+    await diagnose();
+    process.exit(1);
+}
 const webview = await device.webView({ pkg: PKG }, { timeout: 120_000 });
 const page = await webview.page();
 
