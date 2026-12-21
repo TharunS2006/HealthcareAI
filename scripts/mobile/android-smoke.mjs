@@ -21,9 +21,10 @@
  * web view inside them and the sizes are 0. This checks whichever way the
  * emulator's WebView takes. Phones update their WebView from Google Play, so
  * most run the first way, but an emulator keeps the WebView its image shipped
- * with, and the Android 15 and 16 images ship one older than 140. On the
- * newest image (NEWEST_IMAGE=1, set by the workflow) a WebView older than 140
- * is reported as a warning on the run: the first way then went unchecked.
+ * with: the Android 15 and 16 images ship one older than 140, Android 17's
+ * ships 149. On the newest image (NEWEST_IMAGE=1, set by the workflow) a
+ * WebView older than 140 is reported as a warning on the run: the first way
+ * would then go unchecked.
  *
  * Expects the relay on the emulator host's port 3001 (10.0.2.2 inside the
  * emulator), as the workflow starts it.

@@ -200,12 +200,13 @@ saved at that moment could be lost.
   depends on the WebView: before version 140 Capacitor fits the web view
   inside them; from 140, as on phones that update their WebView from Google
   Play, the web view runs under them and the page pads itself by the sizes it
-  is told. An emulator keeps the WebView its image shipped with, and Android
-  15's (124) and 16's (133) are older than 140. So the Android 15 runs check
-  the first way, the newest image's run checks whichever way its WebView takes
-  and carries a warning while that is still the first, and the second way, the
-  one most phones take, is checked by emulation on every pull request and by
-  hand on a phone, both described below. It checks that the native bridge
+  is told. An emulator keeps the WebView its image shipped with: Android
+  15's (124) is older than 140, and Android 17's (149), the newest image at
+  the time of writing, is not. So the Android 15 runs check the first way and
+  the newest image's run checks the second, the one most phones take (it
+  warns on the run if a newer image ever ships a WebView older than 140). The
+  second way is also checked by emulation on every pull request and by hand on
+  a phone, both described below. It checks that the native bridge
   loads, the page clears the system bars, nothing scrolls sideways, each
   screen loaded at its own address renders itself, an address with no screen
   ends on the home screen instead of reloading again and again, Android back

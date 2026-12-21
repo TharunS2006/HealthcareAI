@@ -82,10 +82,11 @@ jobs:
         # How the page clears the system bars depends on the WebView: before
         # 140 Capacitor pads the web view; from 140 the page pads itself, as on
         # phones that update their WebView from Google Play. An emulator keeps
-        # the WebView its image shipped with, and Android 15's (124) and 16's
-        # (133) are older than 140. The smoke test checks whichever way the
-        # WebView takes, and on the newest image warns on the run when it is
-        # still older than 140, as the other way then went unchecked.
+        # the WebView its image shipped with: Android 15's (124) is older than
+        # 140, and Android 17's (149), the newest image in December 2026, is
+        # not. The smoke test checks whichever way the WebView takes, and on
+        # the newest image warns on the run if it is older than 140, as the
+        # other way would then go unchecked.
         include:
           - name: phone
             form: phone
