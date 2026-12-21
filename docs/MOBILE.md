@@ -193,25 +193,26 @@ saved at that moment could be lost.
 
 `.github/workflows/mobile.yml` runs on every pull request:
 
-- **Android**: builds the debug APK, and the release APK and bundle (unsigned),
-  then runs the debug APK with a relay on the host on three emulators: a
-  Pixel 7 and a Pixel Tablet on Android 15, and a Pixel 7 on the newest
-  Android image the SDK offers. How the app clears the system bars depends on
-  the WebView: before version 140 Capacitor fits the web view inside them;
-  from 140, as on phones that update their WebView from Google Play, the web
-  view runs under them and the page pads itself by the sizes it is told. An
-  emulator keeps the WebView its image shipped with, and Android 15's (124)
-  and 16's (133) are older than 140. So the Android 15 runs check the first
-  way, the newest image's run checks whichever way its WebView takes and
-  carries a warning while that is still the first, and the second way, the
-  one most phones take, is checked by hand (below). It checks that the native
-  bridge loads, the page clears the system bars, nothing scrolls sideways,
-  each screen loaded at its own address renders itself, an address with no
-  screen ends on the home screen instead of reloading again and again,
-  Android back goes back, the relay answers over plain HTTP, there is no
-  service worker, an ANM and a DHO sign in through the relay, and no page
-  throws an error. Screenshots of each screen, and the phone in landscape, are
-  attached to the run (`scripts/mobile/android-smoke.mjs`).
+- **Android**: builds the debug APK, and the release APK and bundle
+  (unsigned), then runs the debug APK with a relay on the host on three
+  emulators: a Pixel 7 and a Pixel Tablet on Android 15, and a Pixel 7 on the
+  newest Android image the SDK offers. How the app clears the system bars
+  depends on the WebView: before version 140 Capacitor fits the web view
+  inside them; from 140, as on phones that update their WebView from Google
+  Play, the web view runs under them and the page pads itself by the sizes it
+  is told. An emulator keeps the WebView its image shipped with, and Android
+  15's (124) and 16's (133) are older than 140. So the Android 15 runs check
+  the first way, the newest image's run checks whichever way its WebView takes
+  and carries a warning while that is still the first, and the second way, the
+  one most phones take, is checked by emulation on every pull request and by
+  hand on a phone, both described below. It checks that the native bridge
+  loads, the page clears the system bars, nothing scrolls sideways, each
+  screen loaded at its own address renders itself, an address with no screen
+  ends on the home screen instead of reloading again and again, Android back
+  goes back, the relay answers over plain HTTP, there is no service worker, an
+  ANM and a DHO sign in through the relay, and no page throws an error.
+  Screenshots of each screen, and the phone in landscape, are attached to the
+  run (`scripts/mobile/android-smoke.mjs`).
 - **iOS**: builds for the simulator and, unsigned, for devices, then opens the
   app on an iPhone and an iPad simulator at four screens, each at its own
   address as when iOS reloads the page, and at an address with no screen
@@ -226,6 +227,15 @@ saved at that moment could be lost.
   with no screen, that the app ends on the home screen and stays there.
   Screenshots are attached. Signing in on iOS is not automated; check it by
   hand.
+
+`.github/workflows/ci.yml` also runs `npm run check:app-shell` on every pull
+request: Chromium, with the export served as Capacitor serves it and each
+platform's bridge on the page, opens screens at their own address and an
+address with no screen, and sets the system bars' sizes on the page as
+Capacitor does with WebView 140 or newer, checking that the page pads itself
+clear of them on a phone upright and turned and on a tablet
+(`scripts/check-app-shell.mjs`). It is an emulation: the runs above are the
+test of the real web views.
 
 None of these runs checks `FLAG_SECURE`, the app-switcher cover or the backup
 exclusions: check those by hand. The run also attaches the debug APK and the
