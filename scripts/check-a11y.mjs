@@ -7,6 +7,11 @@
  * needs one, and runs axe-core's WCAG 2.1 A and AA rules on every page listed
  * below. Any violation fails the check, with the element and the reason.
  *
+ * Each page is a full load, which locks the records on the device
+ * (lib/security/vault.ts): the check runs axe on that lock screen once per
+ * role, then opens the records with the PIN, as staff would, and checks the
+ * page itself. A signed-in page load that does not lock fails the check.
+ *
  * It needs an evaluation build (the default: it has the demo accounts) and a
  * Chromium that Playwright can launch — `npx playwright install chromium`
  * once, or PLAYWRIGHT_BROWSERS_PATH where one is already installed.
@@ -59,6 +64,44 @@ const server = createServer(async (req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const BASE = `http://127.0.0.1:${server.address().port}`;
 
+// lib/auth/users.ts DEMO_PIN: the evaluation accounts' public PIN.
+const DEMO_PIN = '2468';
+
+/** The records lock after a full page load: true when the lock screen came up. */
+async function lockedRecords(page) {
+    return page.locator('#session-lock-pin').waitFor({ state: 'visible', timeout: 6000 }).then(() => true, () => false);
+}
+
+/** Open the records with the PIN; true when the lock screen went away. */
+async function openRecords(page) {
+    await page.locator('#session-lock-pin').fill(DEMO_PIN);
+    await page.getByRole('button', { name: /^Open records$/ }).click();
+    return page.locator('#nalammesh-session-lock').waitFor({ state: 'detached', timeout: 20000 }).then(() => true, () => false);
+}
+
+async function axeViolations(page) {
+    await page.addScriptTag({ content: AXE });
+    return page.evaluate(async () => {
+        // eslint-disable-next-line no-undef
+        const result = await axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } });
+        return result.violations.map(v => ({
+            id: v.id, impact: v.impact, help: v.help,
+            nodes: v.nodes.slice(0, 5).map(n => `${n.target.join(' ')} — ${(n.any[0] ?? n.all[0] ?? n.none[0])?.message ?? ''}`),
+        }));
+    });
+}
+
+function report(role, path, violations) {
+    checked += 1;
+    if (violations.length === 0) {
+        console.log(` PASS ${role.padEnd(24)} ${path}`);
+        return;
+    }
+    failed += 1;
+    console.log(` FAIL ${role.padEnd(24)} ${path}`);
+    for (const v of violations) console.log(`      [${v.impact}] ${v.id}: ${v.help}\n        ${v.nodes.join('\n        ')}`);
+}
+
 const browser = await chromium.launch();
 let failed = 0;
 let checked = 0;
@@ -71,27 +114,29 @@ try {
             await page.getByRole('button', { name: new RegExp(role.replace(/[/]/g, '\\/')) }).first().click();
             await page.waitForURL(url => !url.pathname.startsWith('/staff/login'), { timeout: 20000 });
         }
+        let lockScreenChecked = false;
         for (const path of paths) {
             await page.goto(`${BASE}${path}`);
+            if (role !== 'visitor') {
+                if (!(await lockedRecords(page))) {
+                    failed += 1;
+                    console.log(` FAIL ${role.padEnd(24)} ${path} — the page load did not lock the records`);
+                    continue;
+                }
+                if (!lockScreenChecked) {
+                    await page.waitForTimeout(600);
+                    report(role, '(the records lock screen)', await axeViolations(page));
+                    lockScreenChecked = true;
+                }
+                if (!(await openRecords(page))) {
+                    failed += 1;
+                    console.log(` FAIL ${role.padEnd(24)} ${path} — the PIN did not open the records`);
+                    continue;
+                }
+            }
             await page.waitForLoadState('networkidle').catch(() => {});
             await page.waitForTimeout(800);
-            await page.addScriptTag({ content: AXE });
-            const violations = await page.evaluate(async () => {
-                // eslint-disable-next-line no-undef
-                const result = await axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } });
-                return result.violations.map(v => ({
-                    id: v.id, impact: v.impact, help: v.help,
-                    nodes: v.nodes.slice(0, 5).map(n => `${n.target.join(' ')} — ${(n.any[0] ?? n.all[0] ?? n.none[0])?.message ?? ''}`),
-                }));
-            });
-            checked += 1;
-            if (violations.length === 0) {
-                console.log(` PASS ${role.padEnd(24)} ${path}`);
-            } else {
-                failed += 1;
-                console.log(` FAIL ${role.padEnd(24)} ${path}`);
-                for (const v of violations) console.log(`      [${v.impact}] ${v.id}: ${v.help}\n        ${v.nodes.join('\n        ')}`);
-            }
+            report(role, path, await axeViolations(page));
         }
         await context.close();
     }

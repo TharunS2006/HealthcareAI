@@ -1,6 +1,6 @@
 # NalamMesh — production readiness and government handover
 
-*Status as of 26 October 2026. Read this before NalamMesh is used for any real patient.*
+*Status as of 21 December 2026. Read this before NalamMesh is used for any real patient.*
 
 ## 1. Where it stands
 
@@ -26,23 +26,25 @@ unless marked otherwise.
 
 | Area | What holds | Checked by |
 |---|---|---|
-| The whole system | A production build, the relay on its store file and the district service, driven in a browser: the Super Admin creates staff; an ANM on a new device registers a RED patient and the referral goes up a tier; the receiving MO sees the patient on the Pre-Arrival Board; the DHO sees the access log; a deactivated MO is refused by both servers; a restarted relay keeps every account; a replacement phone restores a record only the district service held | `check:production` (browser) |
-| Replacement phones | A phone that replaces a lost one restores its facility's records from the district service — only what it lacks, never overwriting — and the offer appears on the ANM dashboard and OPD screen | `verify:cloud-records`, `verify:access-api`, `check:production` |
+| The whole system | A production build, the relay on its store file and the district service, driven in a browser: the Super Admin creates staff; an ANM on a new device registers a RED patient and the referral goes up a tier, the record sealed on the phone; the receiving MO sees the patient on the Pre-Arrival Board; the DHO's command centre takes its totals from the district service and lists the phones that checked in; the DHO sees the access log; a deactivated MO is refused by both servers and their PIN no longer opens their phone's records; a restarted relay keeps every account; a replacement phone restores a record only the district service held | `check:production` (browser) |
+| Replacement phones | A phone that replaces a lost one restores its facility's records from the district service — patients only where it lacks them; OPD queue tokens, stock counts and appointments also where its copy is older, never over a change of its own still waiting to upload — and the offer appears on the ANM dashboard and OPD screen | `verify:cloud-records`, `verify:facility-sync`, `verify:facility-records`, `verify:access-api`, `check:production` |
+| Records not yet sent | Every phone reports to the district service how many records it is holding back and since when — counts and times, never a record. The devices panel (command centre; facility resources for a facility's staff) puts a phone that has been quiet for 24 hours with records on it first, in red, while it may still be found; staff see a warning on their own phone once a record has waited 12 hours | `verify:facility-sync`, `verify:facility-records`, `check:production` |
+| District totals | The command centre's figures are computed by the district service from every record the phones uploaded, not from what the officer's phone holds; the app's own rules give the same answer on the same records, field by field. A district officer's phone receives only patients the district acts on: ever RED, ever flagged high-risk, or ever referred | `verify:district-overview`, `verify:facility-records`, `verify:relay`, `check:production` |
 | Sign-in | PIN checked by the relay; five wrong tries lock the account for five minutes (unknown Staff IDs too); signed 12-hour session tokens; a device holds PIN hashes of its own facility's staff only | `verify:relay`, `verify:permissions` |
-| Roles and scope | Six roles; every screen, action and server route checks the role and the posting — a PHC reads its own pre-arrival board, not the District Hospital's. A patient's record reaches only the devices of the registering facility, of facilities on the patient's referrals, and of district officers, and only they may change it | `verify:permissions`, `verify:access-api`, `verify:referral-flow`, `verify:relay` |
+| Roles and scope | Six roles; every screen, action and server route checks the role and the posting — a PHC reads its own pre-arrival board, not the District Hospital's. A patient's record reaches only the devices of the registering facility, of facilities on the patient's referrals, and of district officers (those the district acts on, above), and only they may change it | `verify:permissions`, `verify:access-api`, `verify:referral-flow`, `verify:relay` |
 | Production mode | No demo patients, accounts or pages; the first Super Admin from a bootstrap PIN, ignored once one exists; demonstration referrals refused | `verify:production-mode`, `verify:relay` |
 | Server state survives restarts | A production relay keeps staff accounts and referrals in transit in an atomically written, owner-only file, and refuses to start with them in memory | `verify:relay` (a real restart) |
 | District record service | A relay-signed token on every record route; every request access-logged (refused ones too) and readable by the DHO on the Audit screen; revoked accounts refused at once; 2 MB body limit; record responses never cached; API docs can be turned off | `verify:backend-hardening`, `verify:cloud-records`, `verify:access-api` |
 | PostgreSQL | The district service runs against a real PostgreSQL 16 | `verify:postgres` (CI service) |
 | Offline | An installed app opens every ANM screen with the server stopped; uploads wait in a durable outbox, oldest first, and are never dropped; every database version a phone may hold upgrades cleanly | `check:offline` (browser), `verify:service-worker`, `verify:outbox`, `verify:db-upgrade` |
-| On the device | Idle screens lock behind the PIN (15 minutes); on Android no screenshots or recent-apps thumbnail, and app data is excluded from cloud backup and device transfer | `verify:session-lock`; Android flags by inspection |
+| On the device | Patient records — patients, referrals, queue, appointments, diagnostics, notifications and the upload queue — are encrypted at rest (AES-256-GCM, each record bound to its store and id). The key exists in memory only: a staff PIN opens it (PBKDF2, 310,000 rounds), and copies are kept only for staff the device may keep a PIN hash for (its facility's); a recovery copy is sealed to the relay, which opens it only for the facility's staff or a district role. A page load or sign-out locks the records; the lock screen keeps 108 and 102 call buttons. Idle screens lock behind the PIN (15 minutes); on Android no screenshots or recent-apps thumbnail, and app data is excluded from cloud backup and device transfer | `verify:vault`, `verify:session-lock`, `check:offline`, `check:production`; Android flags by inspection |
 | No invented figures | Every number on a screen comes from a record or says "not recorded" — vitals, stock, queue waits, follow-ups, scorecards | `verify:intake`, `verify:stock`, `verify:queue-tokens`, `verify:followup`, `verify:metrics` |
 | Triage safety | Danger-sign rules can only raise urgency, never lower it; with the model unavailable the rules alone decide, and give every test case the same acuity; the result slip says it is decision support and the health worker or MO decides | `verify:triage` (21 cases, all three decision paths) |
 | Data notice and consent | Every new registration records the basis for processing — the patient's consent, a parent's or guardian's for a child under 18, or a medical emergency (care never waits; consent is completed later from the patient's record) — with the notice language (Marathi, Hindi, English), notice version, worker and time; it travels with the record to the district service | `verify:consent`, `check:production` (browser) |
 | Measuring the triage | The examining worker or MO records their own acuity beside the tool's on the triage slip (a more urgent rating raises priority, a less urgent one never lowers it); the DHO's Data Inspector shows under-triage, over-triage, RED caught and median referral times — from every record the district service holds, merged with the device's own — and exports a de-identified CSV for the pilot | `verify:pilot-metrics`, `verify:store-api`, `check:production` (browser) |
 | Edits reach every device | A record changed after registration (consent, a clinician's triage, a follow-up visit) reaches every device that holds it; an older copy from an offline phone never replaces a newer one | `verify:relay`, `verify:consent`, `check:production` |
 | Assistant | Phone, Aadhaar and ABHA numbers removed before a question leaves the device, and again on the server; rate limits; answers only NalamMesh and rural public health; a self-hosted model keeps questions in-house | `verify:chat-redaction`, `verify:chat-guard`, `verify:chat-scope`, `verify:chat-safety` |
-| Accessibility floor | No axe-core WCAG 2.1 A/AA violation on 29 pages, signed in per role, and on the triage slip, Pre-Arrival Board, Audit screen and restore offer with real data | `check:a11y`, `check:production` (browser) |
+| Accessibility floor | No axe-core WCAG 2.1 A/AA violation on 29 pages, signed in per role, on the records lock screen, and on the triage slip, Pre-Arrival Board, command centre, Audit screen and restore offer with real data | `check:a11y`, `check:production` (browser) |
 | Dependencies | No known vulnerability in production npm dependencies or the Python services | `npm audit`, `pip-audit` |
 | Wristbands | QR codes decode to the patient's id | `verify:qr` |
 
@@ -113,8 +115,13 @@ Numbered in the order they block. None of these can be closed by changing code.
    of clinical instructions is not acceptable.
 10. **Devices (department).** Facility-owned Android devices under mobile device
     management: encryption, a screen lock, remote wipe, and controlled app
-    updates. The app locks idle screens and blocks screenshots, but it cannot
-    wipe a lost phone. On shared PCs, one OS account per person.
+    updates. The app encrypts its patient records, locks idle screens and
+    blocks screenshots, but it cannot wipe a lost phone, and a short PIN is
+    the only thing between someone holding a copy of the phone's storage and
+    its records (section 4). On shared PCs, one OS account per person, and
+    staff sign out when they leave. Decide whether district officers need
+    every patient's record on their devices; by default they get only those
+    the district acts on (`NALAMMESH_DISTRICT_DEVICE_RECORDS`).
 11. **The assistant (department).** Either a model the department hosts
     (`CHAT_BASE_URL`) or the offline answers only. If an external provider is
     used: a data-protection impact assessment, a spending cap on the account,
@@ -133,20 +140,39 @@ Numbered in the order they block. None of these can be closed by changing code.
 
 ## 4. Known limitations of the software
 
-- **A lost phone's unsent records are lost with it.** A replacement phone
-  restores everything its facility's devices uploaded, but records still
-  waiting in the lost phone's outbox never reached the district service.
-  Queue tokens, stock movements and appointments live on the device only and
-  are not restored.
-- **District aggregates are computed on the DHO's device**, from what the relay
-  delivers. The district service's de-identified reporting endpoints exist, but
-  the app does not send to them yet.
+- **A lost phone's unsent records are still lost with it.** A replacement
+  phone restores everything its facility's phones uploaded — patients, OPD
+  queue tokens, stock counts and appointments — but a record still waiting in
+  the lost phone's outbox never reached anyone. What the software now does is
+  make that visible early: each phone reports how much it is holding back, so
+  a phone that goes quiet with records on it is flagged while it may still be
+  found, and staff are warned when records have waited 12 hours. Handing
+  records from phone to phone without any network is not built; build it only
+  if the pilot shows long stretches with no signal at all.
+- **District totals need the district service.** When it cannot be reached
+  the command centre keeps its last answer, saying how old it is, or counts
+  the records on the officer's own phone and says those may be low. The
+  travel-burden panel and the facility scorecards are still computed on the
+  device. A district officer's phone that already holds every patient (from
+  before this change) keeps them until its app data is cleared once.
 - **No audio or video teleconsultation** — by design, the teleconsult screen is a
   structured record beside an eSanjeevani call.
 - **No ambulance dispatch** — 108 and 102 are called by phone; the app records
   the vehicle and the transit time.
-- **Data on the device** is protected by the phone's own encryption and the
-  app's lock, not by encryption of its own.
+- **On-device encryption has limits.** The key is protected by the staff
+  PIN, not by the Android Keystore or a hardware module: someone with a copy
+  of the phone's or browser's storage can try every 4–6 digit PIN offline
+  (310,000 PBKDF2 rounds slow each guess, they do not stop it). The phone's
+  own encryption and device management remain the first line. While the
+  records are open the key is in the page's memory. The staff directory (with
+  its PIN hashes, as before), facilities, stock and the audit log (ids and
+  statuses; a referral note's first 140 characters) are not encrypted. A page
+  served over plain HTTP from another machine, or an old browser, cannot
+  encrypt at all: that device stores records as before and says so on the
+  devices panel. The relay's recovery key is derived from
+  `NALAMMESH_VAULT_ESCROW_SECRET` (else the token secret): rotating it leaves
+  phones with a recovery copy the relay can no longer open until they next
+  check in unlocked.
 - **Lockout counts** reset when the relay restarts (accounts and referrals do
   not).
 - **Session tokens** are valid for 12 hours. With `NALAMMESH_RELAY_URL` set,
@@ -165,17 +191,28 @@ repository-root [`.env.example`](../.env.example) and
 2. **District record service** (`backend/`): `pip install -r
    requirements-postgres.txt`; set `DATABASE_URL` (PostgreSQL),
    `NALAMMESH_AUTH_SECRET`, `NALAMMESH_RELAY_URL`, `CORS_ORIGINS` (the app's own
-   origin), `API_DOCS=off`, and the assistant settings if any; run `uvicorn
-   app.main:app` behind a TLS reverse proxy.
+   origin), `API_DOCS=off`, and the assistant settings if any; optionally
+   `NALAMMESH_DEVICE_QUIET_HOURS` (default 24: when a phone that stopped
+   checking in is flagged); run `uvicorn app.main:app` behind a TLS reverse
+   proxy.
 3. **Mesh relay**: set `NALAMMESH_DEPLOYMENT_MODE=production`,
    `NALAMMESH_BOOTSTRAP_ADMIN_PIN` (six digits), `NALAMMESH_AUTH_SECRET` and
    `NALAMMESH_RELAY_STORE_FILE`; run `npm run server` as a service behind TLS
-   (it uses websockets). It refuses to start if any of these is missing.
+   (it uses websockets). It refuses to start if any of these is missing. Also
+   set `NALAMMESH_VAULT_ESCROW_SECRET`, a second 32+ character secret kept
+   apart from the token secret: the phones' recovery copies of their keys are
+   sealed to the key pair derived from it, so keep it as long as any phone may
+   need recovering. `NALAMMESH_DISTRICT_DEVICE_RECORDS=all` sends district
+   officers' phones every patient, as before; leave it unset for only the
+   patients the district acts on.
 4. **The app**: `NEXT_PUBLIC_DEPLOYMENT_MODE=production`, with
    `NEXT_PUBLIC_MESH_URL`, `NEXT_PUBLIC_REPORTING_URL` and
-   `NEXT_PUBLIC_CHAT_URL` set to the HTTPS addresses above; then `npm ci && npm
-   run build`, and serve `out/` over HTTPS (the service worker needs it) with
-   the headers in `vercel.json`.
+   `NEXT_PUBLIC_CHAT_URL` set to the HTTPS addresses above, and
+   `NEXT_PUBLIC_VAULT_ESCROW_KEY` set to the `publicKey` the relay serves at
+   `/api/vault/escrow-key`, so a phone seals its recovery copy only to the
+   department's relay; then `npm ci && npm run build`, and serve `out/` over
+   HTTPS (the service worker and the encryption both need it) with the headers
+   in `vercel.json`.
 5. **Android**: build with the same settings (`npm run cap:sync`), sign the APK
    with the department's key, and distribute it through device management.
 6. **First accounts**: sign in with Staff ID `ADMIN-01` and the bootstrap PIN;

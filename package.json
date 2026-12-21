@@ -50,6 +50,8 @@
     "verify:intake": "tsx scripts/verify-intake.mts",
     "verify:queue-tokens": "tsx scripts/verify-queue-tokens.mts",
     "verify:session-lock": "tsx scripts/verify-session-lock.mts",
+    "verify:vault": "tsx scripts/verify-vault.mts",
+    "verify:facility-sync": "tsx scripts/verify-facility-sync.mts",
     "verify:stock": "tsx scripts/verify-stock.mts",
     "verify:qr": "tsx scripts/verify-qr.mts",
     "verify:production-mode": "tsx scripts/verify-production-mode.mts",
@@ -63,6 +65,8 @@
     "android:network-config": "tsx scripts/android-network-config.mts",
     "export:permissions": "tsx scripts/export-permissions.mts",
     "verify:access-api": "cd backend && python3 scripts/verify_access.py",
+    "verify:facility-records": "cd backend && python3 scripts/verify_facility_records.py",
+    "verify:district-overview": "tsx scripts/verify-district-overview.mts",
     "verify:backend-hardening": "cd backend && python3 scripts/verify_hardening.py",
     "verify:postgres": "cd backend && python3 scripts/verify_postgres.py"
   },

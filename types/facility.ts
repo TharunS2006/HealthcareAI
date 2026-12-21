@@ -73,6 +73,12 @@ export interface QueueEntry {
      * (lib/queue/stats.ts). Kept optional because records already on devices carry it.
      */
     estimatedWaitMinutes?: number;
+    /**
+     * When this token last changed on a device (ISO). The district service keeps
+     * the newest copy by it, and a replacement device restores a token only when
+     * the service's copy is newer than its own. Absent on tokens from older builds.
+     */
+    updatedAt?: string;
 }
 
 export interface MedicineStockItem {
@@ -90,6 +96,8 @@ export interface MedicineStockItem {
     expiryDate: string;              // YYYY-MM-DD
     status: 'ADEQUATE' | 'LOW' | 'OUT_OF_STOCK' | 'NEAR_EXPIRY';
     lastRestocked: string;
+    /** When this line's count last changed on a device (ISO); see QueueEntry.updatedAt. */
+    updatedAt?: string;
 }
 
 export interface DiagnosticOrder {

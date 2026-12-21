@@ -203,6 +203,7 @@ export default function DataInspectorPage() {
                                     label={STORE_LABELS[snapshot.name] ?? snapshot.name}
                                     technical={snapshot.name}
                                     count={snapshot.count}
+                                    sealed={snapshot.sealed}
                                     truncated={snapshot.truncated}
                                     shown={snapshot.rows.length}
                                     isOpen={Boolean(open[`local:${snapshot.name}`])}
@@ -385,12 +386,15 @@ function StoreRow({
     onToggle,
     rows,
     tagFor,
+    sealed = 0,
 }: {
     label: string;
     technical: string;
     count: number;
     shown: number;
     truncated: boolean;
+    /** Rows shown that are stored encrypted on this device. */
+    sealed?: number;
     isOpen: boolean;
     onToggle: () => void;
     rows: unknown[];
@@ -406,7 +410,14 @@ function StoreRow({
             >
                 <span className="min-w-0">
                     <span className="block text-sm font-bold text-txt-primary">{label}</span>
-                    <span className="block font-mono text-[0.6875rem] text-txt-muted">{technical}</span>
+                    <span className="block font-mono text-[0.6875rem] text-txt-muted">
+                        {technical}
+                        {sealed > 0 && (
+                            <span className="ml-2 rounded-sm bg-gov-green-bg px-1.5 py-0.5 font-sans text-[0.625rem] font-bold text-gov-green-dark">
+                                {sealed === shown ? 'encrypted at rest' : `${sealed} of ${shown} shown encrypted at rest`}
+                            </span>
+                        )}
+                    </span>
                 </span>
                 <span className="flex shrink-0 items-center gap-3">
                     <span className="text-lg font-extrabold tabular-nums text-emerald-deep">{count}</span>

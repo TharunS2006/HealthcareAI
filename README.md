@@ -256,13 +256,30 @@ loses them. Rebuild the frontend with `NEXT_PUBLIC_MESH_URL=<relay URL>` and
   token, scoped by role and posting; every request is access-logged; revoked
   accounts are refused at once (`NALAMMESH_RELAY_URL`); bodies over 2 MB are
   refused; record responses are never cached ([`backend/README.md`](./backend/README.md)).
-- Idle screens lock behind the PIN. On Android, screenshots and the recent-apps
-  thumbnail are blocked (`FLAG_SECURE`) and app data is excluded from cloud
-  backup and device transfer.
+- Patient records on a device are encrypted at rest (`lib/security/vault.ts`):
+  AES-256-GCM, each record bound to its store and id, with a key that lives in
+  memory only. The first PIN-proven sign-in on a device makes the key; a staff
+  PIN opens it again after every page load (PBKDF2, 310,000 rounds), and copies
+  are kept only for staff the device may keep a PIN hash for — its own
+  facility's. A colleague who has used the device can open it for a new one,
+  and the relay holds a recovery copy it opens only for the device's facility
+  or a district role. Settings: `NEXT_PUBLIC_DEVICE_ENCRYPTION`,
+  `NEXT_PUBLIC_VAULT_ESCROW_KEY` (pin the relay's recovery key in production),
+  `NALAMMESH_VAULT_ESCROW_SECRET` on the relay. It needs HTTPS or localhost;
+  the PIN, not the Android Keystore, protects the key — see
+  [`docs/PRODUCTION_READINESS.md`](./docs/PRODUCTION_READINESS.md) §4.
+- Idle screens lock behind the PIN; the lock screen keeps 108 and 102 call
+  buttons. On Android, screenshots and the recent-apps thumbnail are blocked
+  (`FLAG_SECURE`) and app data is excluded from cloud backup and device
+  transfer.
 - The assistant strips phone, Aadhaar and ABHA numbers before anything leaves the
   device, and is rate-limited.
 - `npm audit --omit=dev` and `pip-audit` report no known vulnerabilities; CI
   fails on any.
+- A district officer's devices get only the patients the district acts on —
+  ever RED, ever flagged high-risk, ever referred — not every patient in the
+  district; the command centre's totals come from the district service
+  (`NALAMMESH_DISTRICT_DEVICE_RECORDS=all` restores the old behaviour).
 - Not done in code, and needed before real patients: a CERT-In-empanelled
   security audit, and device management (encryption, remote wipe) for facility
   phones — see [`docs/PRODUCTION_READINESS.md`](./docs/PRODUCTION_READINESS.md).
@@ -312,8 +329,18 @@ copied from the previous cache, so an update costs a facility only what changed.
 A phone that replaces a lost or broken one gets its facility's recent records
 from the relay at first sign-in, and the rest from the district service, which
 keeps every record the facility's devices uploaded: the ANM dashboard and the OPD
-screen offer to restore what the phone lacks. Only missing records are
-downloaded; nothing already on the phone is changed.
+screen offer to restore what the phone lacks. Patients are downloaded only when
+missing; the OPD queue, stock counts and appointments also when the district's
+copy is newer, never over a change still waiting to upload.
+
+What a lost phone had not yet uploaded is lost with it, so every phone checks
+in with the district service (`lib/sync/heartbeat.ts`): how many records it is
+holding back and since when, never the records. The devices panel on the
+command centre (and on facility resources, for a facility's own phones) puts a
+phone that has gone quiet with records on it first, and staff see a warning on
+their own phone once a record has waited 12 hours
+(`NEXT_PUBLIC_UNSENT_WARN_HOURS`; `NALAMMESH_DEVICE_QUIET_HOURS` on the district
+service sets when a phone counts as quiet).
 
 ### Checks
 
@@ -322,8 +349,8 @@ npm run lint           # ESLint over app, server and scripts, zero warnings
 npm run typecheck      # TypeScript over app, server and verify scripts
 npm run verify         # every verify:* suite below, with a summary
 npm run build          # static export to out/, then stamps the service worker
-npm run check:a11y     # axe-core WCAG 2.1 A/AA on 29 pages, signed in per role (after a build)
-npm run check:offline  # install, stop the server, open the ANM's screens from cache (after a build)
+npm run check:a11y     # axe-core WCAG 2.1 A/AA on 29 pages and the records lock screen, signed in per role (after a build)
+npm run check:offline  # install, stop the server, open the ANM's screens from cache and the records with the PIN (after a build)
 npm run check:production # production build + relay + district service: the first day's flow in a browser
 ```
 
@@ -375,6 +402,10 @@ npm run verify:pilot-metrics   # clinician vs tool triage (raise only), under-tr
 npm run verify:chat-redaction  # phone, Aadhaar and ABHA numbers are removed before a question leaves the device
 npm run verify:chat-guard      # the service redacts again, rate-limits, and applies the sign-in policy
 npm run verify:session-lock    # idle screens lock behind the PIN; queue figures come from real timestamps
+npm run verify:vault           # records sealed at rest; the PIN, a colleague or the relay's recovery copy opens them; who keeps a copy
+npm run verify:facility-sync   # queue tokens, stock and bookings reach the district and come back; device check-ins; the unsent warning
+npm run verify:facility-records # the district service's side: facility records, device check-ins, district totals
+npm run verify:district-overview # the app's district figures and the district service's agree on the same records
 npm run verify:stock           # every stock balance change is a counted receipt or issue
 npm run verify:qr              # wristband QR codes decode to the patient's id
 npm run verify:service-worker  # every role's screens are pre-cached with the build files they need

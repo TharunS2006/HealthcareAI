@@ -24,6 +24,7 @@ import { flushOutbox } from '@/lib/sync/outbox';
 import { REFERRAL_TIMING } from '@/lib/referrals/config';
 import { can } from '@/lib/auth/permissions';
 import NotificationToaster from '@/components/notifications/NotificationToaster';
+import { onVaultChange } from '@/lib/security/vault';
 
 /**
  * Confirms that a referral reached its destination: when this session belongs
@@ -101,6 +102,16 @@ export default function ReferralRuntime() {
             if (ready) void useReferralStore.getState().pushPending();
         });
 
+        // Locked records loaded as nothing; the clock waits for the real ones.
+        const stopVault = onVaultChange(state => {
+            if (state === 'locked') ready = false;
+            if (state !== 'unlocked') return;
+            void loadAll().then(() => {
+                ready = true;
+                void useReferralStore.getState().sweep();
+            });
+        });
+
         const clock = setInterval(() => {
             if (ready) void useReferralStore.getState().sweep();
         }, REFERRAL_TIMING.SWEEP_INTERVAL_MS);
@@ -108,6 +119,7 @@ export default function ReferralRuntime() {
         return () => {
             clearInterval(clock);
             stopTransport();
+            stopVault();
             unsubscribe();
         };
     }, []);

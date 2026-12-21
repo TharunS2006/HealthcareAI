@@ -23,6 +23,8 @@ export interface Appointment {
     notes?: string;
     createdAt: string;        // ISO
     tokenId?: string;         // set when converted to a live queue token
+    /** When this booking last changed on a device (ISO); see QueueEntry.updatedAt. */
+    updatedAt?: string;
 }
 
 /** Standard OPD booking slots (same across facilities; capacity varies by staffing). */

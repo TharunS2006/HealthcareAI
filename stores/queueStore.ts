@@ -6,7 +6,11 @@
 import { create } from 'zustand';
 import { QueueEntry } from '@/types/facility';
 import { getQueueEntries, saveQueueEntry, updateQueueStatus } from '@/lib/db';
+import { queueQueueEntry } from '@/lib/sync/outbox';
 import toast from 'react-hot-toast';
+
+/** The token as changed now: stamped, so the district service and a restoring device keep the newest copy. */
+const stamped = (entry: QueueEntry): QueueEntry => ({ ...entry, updatedAt: new Date().toISOString() });
 
 interface QueueStore {
     queue: QueueEntry[];
@@ -49,12 +53,15 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
         }
     },
 
-    addQueueEntry: async (entry: QueueEntry) => {
+    addQueueEntry: async (issued: QueueEntry) => {
+        const entry = stamped(issued);
         set(state => ({
             queue: [...state.queue, entry],
         }));
         try {
             await saveQueueEntry(entry);
+            // Also at the district service, so the day's queue outlives this device.
+            void queueQueueEntry(entry);
             toast.success(`Token ${entry.tokenNumber} issued to ${entry.patientName}`);
         } catch (error) {
             console.error('Failed to save queue entry:', error);
@@ -90,9 +97,9 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
         // patient again, or skips one who was never marked seen.
         try {
             if (currentServing) {
-                await updateQueueStatus(currentServing.id, 'COMPLETED');
+                void queueQueueEntry(await updateQueueStatus(currentServing.id, 'COMPLETED'));
             }
-            await updateQueueStatus(nextPatient.id, 'IN_CONSULTATION', doctorName);
+            void queueQueueEntry(await updateQueueStatus(nextPatient.id, 'IN_CONSULTATION', doctorName));
         } catch (error) {
             console.error('Failed to advance the queue:', error);
             toast.error('Could not call the next token — queue unchanged. Please retry.');
@@ -134,7 +141,9 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
         }));
 
         try {
-            await saveQueueEntry({ ...entry, priority: 'EMERGENCY' });
+            const raised = stamped({ ...entry, priority: 'EMERGENCY' });
+            await saveQueueEntry(raised);
+            void queueQueueEntry(raised);
             toast.success(`Priority Override applied for Token ${entry.tokenNumber}`);
         } catch (error) {
             console.error('Failed to apply priority override:', error);
@@ -150,7 +159,9 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
         if (!entry || rank[priority] <= rank[entry.priority]) return false;
         set(state => ({ queue: state.queue.map(q => (q.id === id ? { ...q, priority } : q)) }));
         try {
-            await saveQueueEntry({ ...entry, priority });
+            const raised = stamped({ ...entry, priority });
+            await saveQueueEntry(raised);
+            void queueQueueEntry(raised);
             return true;
         } catch (error) {
             console.error('Failed to raise queue priority:', error);
@@ -175,7 +186,7 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
         }));
 
         try {
-            await updateQueueStatus(id, status);
+            void queueQueueEntry(await updateQueueStatus(id, status));
         } catch (error) {
             console.error('Failed to update queue entry status:', error);
             set({ queue: previousQueue, currentServing: previousServing });

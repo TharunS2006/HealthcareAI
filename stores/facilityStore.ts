@@ -15,6 +15,8 @@ import {
 } from '@/lib/db';
 import toast from 'react-hot-toast';
 import { applyMovement, type StockMovementKind } from '@/lib/stock/movement';
+import { queueStockLine } from '@/lib/sync/outbox';
+import { VaultLockedError } from '@/lib/security/vault';
 
 interface FacilityStore {
     facilities: Facility[];
@@ -69,7 +71,13 @@ export const useFacilityStore = create<FacilityStore>((set, get) => ({
             const [facs, meds, diags] = await Promise.all([
                 getAllFacilities(),
                 getAllMedicines(),
-                getAllDiagnostics(),
+                // Lab orders name patients and are sealed: while this device's
+                // records are locked, the facility list and stock still load
+                // (the public pages read them), and the orders come with the PIN.
+                getAllDiagnostics().catch((error: unknown) => {
+                    if (error instanceof VaultLockedError) return get().diagnostics;
+                    throw error;
+                }),
             ]);
             set({
                 facilities: facs,
@@ -88,16 +96,19 @@ export const useFacilityStore = create<FacilityStore>((set, get) => ({
         if (!med) return 'This stock line is no longer on the device — reload the page';
         const result = applyMovement(med, kind, quantity, details);
         if (!result.ok) return result.message;
+        // Stamped, so the district service and a restoring device keep the newest count.
+        const item: MedicineStockItem = { ...result.item, updatedAt: new Date().toISOString() };
         // Written before it is shown: a balance on screen that was never saved
         // is a count the next person will trust and should not.
         try {
-            await saveMedicine(result.item);
+            await saveMedicine(item);
         } catch (error) {
             console.error('Failed to save stock movement:', error);
             return 'Could not save the stock change on this device — nothing was changed';
         }
-        set(state => ({ medicines: state.medicines.map(m => (m.id === id ? result.item : m)) }));
-        toast.success(`${kind === 'RECEIVED' ? 'Received' : 'Issued'} ${quantity} ${med.unit} of ${med.name} — ${result.item.currentStock} in stock`);
+        void queueStockLine(item);
+        set(state => ({ medicines: state.medicines.map(m => (m.id === id ? item : m)) }));
+        toast.success(`${kind === 'RECEIVED' ? 'Received' : 'Issued'} ${quantity} ${med.unit} of ${med.name} — ${item.currentStock} in stock`);
         return null;
     },
 

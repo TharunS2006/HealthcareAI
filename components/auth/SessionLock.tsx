@@ -12,6 +12,13 @@
  * Only the signed-in user can unlock (lib/auth/signIn.ts unlockWithPin). Five
  * wrong PINs here sign the session out entirely, on top of the relay's and the
  * device's own lockouts.
+ *
+ * The same screen opens this device's encrypted records (lib/security/vault.ts)
+ * when a session is signed in but the key is not in memory — after a reload,
+ * which forgets it. The PIN opens them with the user's own copy of the key.
+ * A user with no copy here (never opened them on this device, or their PIN has
+ * changed since) is offered the other two ways in: the relay's recovery copy,
+ * with signal, or a colleague who has opened them here, with their own PIN.
  */
 
 'use client';
@@ -24,6 +31,15 @@ import { useLanguageStore } from '@/stores/languageStore';
 import { useReferralStore } from '@/stores/referralStore';
 import { ROLE_LABELS } from '@/lib/auth/permissions';
 import { unlockWithPin } from '@/lib/auth/signIn';
+import { logAudit } from '@/lib/db';
+import { useVaultState } from '@/lib/security/useVaultState';
+import {
+    openVaultForUser,
+    openVaultWithColleague,
+    openVaultWithOwnCopy,
+    recoverWithRelay,
+    vaultNeedsHelp,
+} from '@/lib/security/vault';
 import {
     IDLE_LOCK_MS,
     IDLE_RESUME_EVENT,
@@ -60,6 +76,22 @@ export default function SessionLock() {
 
     const userId = session?.userId ?? null;
     const locked = Boolean(session?.locked);
+    const vault = useVaultState();
+    // Signed in, but this device's records are sealed and the key is not in memory.
+    const vaultLocked = Boolean(session) && vault === 'locked';
+    const covered = locked || vaultLocked;
+    /** The PIN was proven but opened nothing: offer the relay and a colleague. */
+    const [help, setHelp] = useState<'not-enrolled' | 'pin-changed' | null>(null);
+    const [colleagueId, setColleagueId] = useState('');
+    const [colleaguePin, setColleaguePin] = useState('');
+
+    useEffect(() => {
+        setHelp(userId && vaultLocked ? vaultNeedsHelp(userId) : null);
+        if (!vaultLocked) {
+            setColleagueId('');
+            setColleaguePin('');
+        }
+    }, [userId, vaultLocked]);
 
     // ── the clock ──────────────────────────────────────────────────────────
     useEffect(() => {
@@ -90,7 +122,7 @@ export default function SessionLock() {
 
     // ── keep the page underneath out of reach while locked ─────────────────
     useEffect(() => {
-        if (!locked) return;
+        if (!covered) return;
         const touched = new Set<Element>();
         const shut = () => {
             for (const child of Array.from(document.body.children)) {
@@ -108,22 +140,22 @@ export default function SessionLock() {
             observer.disconnect();
             touched.forEach(el => el.removeAttribute('inert'));
         };
-    }, [locked]);
+    }, [covered]);
 
     useEffect(() => {
-        if (!locked) {
+        if (!covered) {
             setPin('');
             setError(null);
             failures.current = 0;
         }
-    }, [locked]);
+    }, [covered]);
 
     const signOut = useCallback(() => {
         logout();
         router.replace('/staff/login');
     }, [logout, router]);
 
-    if (!session || !locked) return null;
+    if (!session || !covered) return null;
 
     const isEn = language === 'en';
     const isHi = language === 'hi';
@@ -139,12 +171,69 @@ export default function SessionLock() {
         unlock: isEn ? 'Unlock' : isHi ? 'अनलॉक करें' : 'अनलॉक करा',
         checking: isEn ? 'Checking…' : isHi ? 'जाँच हो रही है…' : 'तपासत आहे…',
         notYou: isEn ? 'Not you? Sign out' : isHi ? 'आप नहीं हैं? साइन आउट करें' : 'तुम्ही नाही? साइन आउट करा',
+        // A locked screen must never stand between anyone and an ambulance.
+        emergency: isEn ? 'Emergency? No PIN needed:' : isHi ? 'आपातकाल? PIN की ज़रूरत नहीं:' : 'आणीबाणी? PIN ची गरज नाही:',
+        call108: isEn ? 'Call 108 Ambulance' : isHi ? '१०८ एम्बुलेंस कॉल करें' : '१०८ रुग्णवाहिका बोलवा',
+        call102: isEn ? 'Call 102 Maternal' : isHi ? '१०२ जननी एक्सप्रेस' : '१०२ जननी-शिशु वाहन',
         alerts: (n: number) => isEn
             ? `${n} referral alert${n === 1 ? '' : 's'} waiting — unlock to view.`
             : isHi
                 ? `${n} रेफरल सूचना प्रतीक्षा में — देखने के लिए अनलॉक करें।`
                 : `${n} संदर्भ सूचना प्रतीक्षेत — पाहण्यासाठी अनलॉक करा.`,
         tooMany: isEn ? 'Too many wrong PINs — signed out.' : isHi ? 'बहुत अधिक गलत PIN — साइन आउट किया गया।' : 'खूप चुकीचे PIN — साइन आउट केले.',
+        vaultTitle: isEn ? "Open this device's records" : isHi ? 'इस डिवाइस के रिकॉर्ड खोलें' : 'या डिव्हाइसवरील नोंदी उघडा',
+        vaultWhy: isEn
+            ? 'Patient records on this device are encrypted. Enter your PIN to open them — the key is not kept when the page reloads or you sign out.'
+            : isHi
+                ? 'इस डिवाइस पर मरीज़ों के रिकॉर्ड एन्क्रिप्टेड हैं। उन्हें खोलने के लिए अपना PIN डालें — पेज दोबारा लोड होने या साइन आउट करने पर कुंजी नहीं रखी जाती।'
+                : 'या डिव्हाइसवरील रुग्णांच्या नोंदी एन्क्रिप्टेड आहेत. त्या उघडण्यासाठी तुमचा PIN टाका — पेज पुन्हा लोड झाल्यावर किंवा साइन आउट केल्यावर की ठेवली जात नाही.',
+        open: isEn ? 'Open records' : isHi ? 'रिकॉर्ड खोलें' : 'नोंदी उघडा',
+    };
+
+    const done = () => {
+        if (useAuthStore.getState().session?.locked) unlock();
+    };
+
+    /** The relay's recovery copy, with this session's token. */
+    const tryRelay = async () => {
+        if (busy || !session.token) return;
+        setBusy(true);
+        setError(null);
+        const result = await recoverWithRelay(session.token);
+        setBusy(false);
+        if (result.ok) {
+            void logAudit('SESSION', session.userId, 'DEVICE RECORDS OPENED WITH THE RELAY RECOVERY KEY');
+            done();
+            return;
+        }
+        setError(result.message);
+    };
+
+    /** A colleague who has opened the records here opens them, with their own Staff ID and PIN. */
+    const tryColleague = async (event: React.FormEvent) => {
+        event.preventDefault();
+        if (busy) return;
+        const directory = useDirectoryStore.getState();
+        if (!directory.loaded) await directory.load();
+        const wanted = colleagueId.trim().toUpperCase();
+        const colleague = useDirectoryStore.getState().users.find(u => u.staffId.trim().toUpperCase() === wanted);
+        if (!colleague || !colleague.active) {
+            setError('No active colleague with that Staff ID on this device');
+            return;
+        }
+        setBusy(true);
+        setError(null);
+        const result = await openVaultWithColleague(colleague.id, colleaguePin);
+        setBusy(false);
+        setColleaguePin('');
+        if (!result.ok) {
+            setError(result.message);
+            return;
+        }
+        void logAudit('SESSION', session.userId, 'DEVICE RECORDS OPENED BY A COLLEAGUE', { after: { by: colleague.staffId } }, {
+            actor: { actorId: colleague.id, actorRole: colleague.role, actorName: colleague.name, actorFacilityId: colleague.facilityId },
+        });
+        done();
     };
 
     const submit = async (event: React.FormEvent) => {
@@ -155,14 +244,30 @@ export default function SessionLock() {
         const directory = useDirectoryStore.getState();
         if (!directory.loaded) await directory.load();
         const deviceCopy = useDirectoryStore.getState().users.find(u => u.id === session.userId);
-        const result = await unlockWithPin(session.userId, pin, deviceCopy);
-        setBusy(false);
-        setPin('');
-        if (result.ok) {
-            if (result.mode === 'NETWORK') setToken(result.token, result.expiresAt);
-            unlock();
+        // Their own copy of the key opens the records and proves the PIN in one step —
+        // unless this device knows the account was deactivated. (Its copy is kept
+        // when it is the last way in; it opens nothing in the app until reactivated.)
+        if (vaultLocked && deviceCopy?.active !== false && (await openVaultWithOwnCopy(session.userId, pin))) {
+            setBusy(false);
+            setPin('');
+            done();
             return;
         }
+        const result = await unlockWithPin(session.userId, pin, deviceCopy);
+        if (result.ok) {
+            const token = result.mode === 'NETWORK' ? result.token : session.token;
+            if (result.mode === 'NETWORK') setToken(result.token, result.expiresAt);
+            if (vaultLocked) {
+                const opened = await openVaultForUser({ userId: session.userId, facilityId: session.facilityId }, pin, token ?? null);
+                if (opened.state === 'locked') setHelp(opened.reason);
+            }
+            setBusy(false);
+            setPin('');
+            done();
+            return;
+        }
+        setBusy(false);
+        setPin('');
         failures.current += 1;
         if (failures.current >= MAX_UNLOCK_FAILURES) {
             setError(t.tooMany);
@@ -181,9 +286,10 @@ export default function SessionLock() {
             aria-labelledby="session-lock-title"
             className="fixed inset-0 z-[10000] flex items-center justify-center bg-[#0F1F3D] px-4"
         >
-            <form onSubmit={submit} className="w-full max-w-sm rounded border border-[#B9C5D6] bg-white p-6 shadow-2xl">
-                <h2 id="session-lock-title" className="text-lg font-bold text-[#1F3A6E]">{t.title}</h2>
-                <p className="mt-1 text-[0.8125rem] leading-snug text-slate-600">{t.why}</p>
+            {/* With the help panel up, Enter submits the colleague's PIN, never an empty PIN of the user's. */}
+            <form onSubmit={vaultLocked && help ? tryColleague : submit} className="w-full max-w-sm rounded border border-[#B9C5D6] bg-white p-6 shadow-2xl">
+                <h2 id="session-lock-title" className="text-lg font-bold text-[#1F3A6E]">{vaultLocked ? t.vaultTitle : t.title}</h2>
+                <p className="mt-1 text-[0.8125rem] leading-snug text-slate-600">{vaultLocked ? t.vaultWhy : t.why}</p>
                 <p className="mt-4 rounded bg-[#F4F6FA] px-3 py-2 text-[0.8125rem] text-[#0F172A]">
                     <span className="font-semibold">{session.name}</span>
                     {' · '}
@@ -195,6 +301,22 @@ export default function SessionLock() {
                         {t.alerts(waitingAlerts)}
                     </p>
                 )}
+                {vaultLocked && help ? (
+                    <VaultHelp
+                        reason={help}
+                        hasToken={Boolean(session.token)}
+                        busy={busy}
+                        error={error}
+                        onRelay={() => void tryRelay()}
+                        colleagueId={colleagueId}
+                        colleaguePin={colleaguePin}
+                        setColleagueId={setColleagueId}
+                        setColleaguePin={setColleaguePin}
+                        onSignOut={signOut}
+                        signOutLabel={t.notYou}
+                    />
+                ) : (
+                <>
                 <label htmlFor="session-lock-pin" className="mt-4 block text-[0.75rem] font-semibold text-slate-700">{t.pin}</label>
                 <input
                     ref={pinInput}
@@ -216,7 +338,7 @@ export default function SessionLock() {
                     disabled={busy || pin.length < 4}
                     className="mt-4 w-full rounded bg-[#1F3A6E] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#162B52] disabled:cursor-not-allowed disabled:bg-slate-400"
                 >
-                    {busy ? t.checking : t.unlock}
+                    {busy ? t.checking : vaultLocked ? t.open : t.unlock}
                 </button>
                 <button
                     type="button"
@@ -225,7 +347,103 @@ export default function SessionLock() {
                 >
                     {t.notYou}
                 </button>
+                </>
+                )}
+                <p className="mt-4 border-t border-slate-200 pt-3 text-[0.75rem] font-semibold text-slate-700">{t.emergency}</p>
+                <div className="mt-1.5 grid grid-cols-2 gap-2">
+                    <a href="tel:108" className="rounded bg-red-700 px-2 py-2 text-center text-[0.75rem] font-bold text-white hover:bg-red-800 focus:outline-none focus:ring-2 focus:ring-red-900">{t.call108}</a>
+                    <a href="tel:102" className="rounded bg-emerald-800 px-2 py-2 text-center text-[0.75rem] font-bold text-white hover:bg-emerald-900 focus:outline-none focus:ring-2 focus:ring-emerald-950">{t.call102}</a>
+                </div>
             </form>
+        </div>
+    );
+}
+
+/**
+ * The PIN was right but opened nothing. Two other ways in: the relay's
+ * recovery copy (with signal and a token), or a colleague who has opened the
+ * records on this device. Once in, this user gets a copy of their own, where
+ * the device may keep one.
+ */
+function VaultHelp(props: {
+    reason: 'not-enrolled' | 'pin-changed';
+    hasToken: boolean;
+    busy: boolean;
+    error: string | null;
+    onRelay: () => void;
+    colleagueId: string;
+    colleaguePin: string;
+    setColleagueId: (v: string) => void;
+    setColleaguePin: (v: string) => void;
+    onSignOut: () => void;
+    signOutLabel: string;
+}) {
+    const field = 'mt-1 w-full rounded border border-slate-400 px-3 py-2 text-sm focus:border-[#1F3A6E] focus:outline-none focus:ring-1 focus:ring-[#1F3A6E]';
+    return (
+        <div className="mt-4 space-y-4">
+            <p className="text-[0.8125rem] leading-snug text-slate-700">
+                {props.reason === 'pin-changed'
+                    ? 'Your PIN has changed since you last opened the records on this device, so your copy of the key no longer opens them.'
+                    : 'You have not opened the patient records on this device before.'}{' '}
+                They can be opened in either of these ways.
+            </p>
+            <section aria-labelledby="vault-relay" className="rounded border border-[#B9C5D6] p-3">
+                <h3 id="vault-relay" className="text-[0.8125rem] font-bold text-[#1F3A6E]">With signal: the relay&rsquo;s recovery key</h3>
+                <p className="mt-1 text-[0.75rem] text-slate-600">
+                    {props.hasToken
+                        ? 'The district relay holds a recovery copy of this device’s key, and opens it for staff of this facility. The request is logged.'
+                        : 'Sign out and sign in again while connected to the network; the relay can then open the records.'}
+                </p>
+                {props.hasToken && (
+                    <button
+                        type="button"
+                        onClick={props.onRelay}
+                        disabled={props.busy}
+                        className="mt-2 w-full rounded bg-[#1F3A6E] px-4 py-2 text-sm font-bold text-white hover:bg-[#162B52] disabled:cursor-not-allowed disabled:bg-slate-400"
+                    >
+                        {props.busy ? 'Asking the relay…' : 'Open with the relay'}
+                    </button>
+                )}
+            </section>
+            <section aria-labelledby="vault-colleague" className="rounded border border-[#B9C5D6] p-3">
+                <h3 id="vault-colleague" className="text-[0.8125rem] font-bold text-[#1F3A6E]">A colleague who has used this device</h3>
+                <p className="mt-1 text-[0.75rem] text-slate-600">They enter their own Staff ID and PIN. It is recorded in the audit trail under their name.</p>
+                <label htmlFor="vault-colleague-id" className="mt-2 block text-[0.75rem] font-semibold text-slate-700">Colleague&rsquo;s Staff ID</label>
+                <input
+                    id="vault-colleague-id"
+                    autoComplete="off"
+                    value={props.colleagueId}
+                    onChange={e => props.setColleagueId(e.target.value)}
+                    className={`${field} font-mono uppercase`}
+                />
+                <label htmlFor="vault-colleague-pin" className="mt-2 block text-[0.75rem] font-semibold text-slate-700">Colleague&rsquo;s PIN</label>
+                <input
+                    id="vault-colleague-pin"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={6}
+                    value={props.colleaguePin}
+                    readOnly={props.busy}
+                    onChange={e => props.setColleaguePin(e.target.value.replace(/\D/g, ''))}
+                    className={`${field} font-mono tracking-widest`}
+                />
+                <button
+                    type="submit"
+                    disabled={props.busy || props.colleaguePin.length < 4 || !props.colleagueId.trim()}
+                    className="mt-2 w-full rounded border border-[#1F3A6E] px-4 py-2 text-sm font-bold text-[#1F3A6E] hover:bg-[#F4F6FA] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                    Open with a colleague&rsquo;s PIN
+                </button>
+            </section>
+            {props.error && <p role="alert" className="text-[0.8125rem] font-semibold text-red-700">{props.error}</p>}
+            <button
+                type="button"
+                onClick={props.onSignOut}
+                className="w-full rounded px-4 py-2 text-[0.8125rem] font-semibold text-[#1F3A6E] underline-offset-2 hover:underline focus:outline-none focus:ring-2 focus:ring-[#1F3A6E]"
+            >
+                {props.signOutLabel}
+            </button>
         </div>
     );
 }

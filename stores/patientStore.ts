@@ -9,6 +9,7 @@ import { PRODUCTION } from '@/lib/config/mode';
 import { queuePatient } from '@/lib/sync/outbox';
 import { isNewerPatient, stampChange } from '@/lib/sync/patientVersion';
 import { useAuthStore } from '@/stores/authStore';
+import { onVaultChange } from '@/lib/security/vault';
 import toast from 'react-hot-toast';
 
 interface PatientStore {
@@ -30,6 +31,8 @@ interface PatientStore {
 
 /** The sign-in subscription behind patient catch-up; replaced if the socket is set up again. */
 let unsubscribeSession: (() => void) | undefined;
+/** The same, for this device's records opening (lib/security/vault.ts). */
+let unsubscribeVault: (() => void) | undefined;
 
 export const usePatientStore = create<PatientStore>((set, get) => ({
     patients: [],
@@ -84,15 +87,17 @@ export const usePatientStore = create<PatientStore>((set, get) => ({
                 }
 
                 let applied = 0;
+                let failed = 0;
                 for (const patient of incoming) {
-                    // Against the stored copy too: the screen may not have loaded it yet.
-                    const existing = get().patients.find(p => p.id === patient.id) ?? (await getPatient(patient.id).catch(() => undefined));
-                    // Same last-write-wins guard the live path uses.
-                    if (!isNewerPatient(patient, existing)) continue;
                     try {
+                        // Against the stored copy too: the screen may not have loaded it yet.
+                        const existing = get().patients.find(p => p.id === patient.id) ?? (await getPatient(patient.id));
+                        // Same last-write-wins guard the live path uses.
+                        if (!isNewerPatient(patient, existing)) continue;
                         await savePatient(patient);
                         applied++;
                     } catch (err) {
+                        failed++;
                         console.error('Catch-up sync: failed to persist', patient.id, err);
                     }
                 }
@@ -101,7 +106,10 @@ export const usePatientStore = create<PatientStore>((set, get) => ({
                     await get().loadPatients();
                     toast.success(`Synced ${applied} record${applied === 1 ? '' : 's'} missed while offline`);
                 }
-                fileUnder(data?.serverTime);
+                // A record that could not be stored (storage full, the records
+                // locked) must come again: the cursor moves only past a batch
+                // that was kept whole.
+                if (failed === 0) fileUnder(data?.serverTime);
             });
 
             socket.off('connect', requestCatchUp);
@@ -110,6 +118,14 @@ export const usePatientStore = create<PatientStore>((set, get) => ({
             unsubscribeSession?.();
             unsubscribeSession = useAuthStore.subscribe((state, previous) => {
                 if (state.session?.userId !== previous.session?.userId || state.session?.token !== previous.session?.token) requestCatchUp();
+            });
+            // What arrived while the records were locked could not be stored: ask
+            // again the moment they open, and show what is there.
+            unsubscribeVault?.();
+            unsubscribeVault = onVaultChange(state => {
+                if (state !== 'unlocked') return;
+                requestCatchUp();
+                void get().loadPatients();
             });
 
             socket.off('patient:sync');

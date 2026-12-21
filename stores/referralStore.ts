@@ -18,6 +18,7 @@
  */
 
 import { create } from 'zustand';
+import { VaultLockedError } from '@/lib/security/vault';
 import { v4 as uuidv4 } from 'uuid';
 import toast from 'react-hot-toast';
 import * as wf from '@/lib/referrals/workflow';
@@ -192,6 +193,11 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                 const [referrals, notifications] = await Promise.all([getAllReferrals(), getNotifications()]);
                 set({ referrals, notifications, isLoading: false, loaded: true });
             } catch (error) {
+                // Locked: the lock screen says so, and they load when it opens.
+                if (error instanceof VaultLockedError) {
+                    set({ isLoading: false });
+                    return;
+                }
                 console.error('Failed to load referrals:', error);
                 toast.error('Could not read referrals stored on this device');
                 set({ isLoading: false, loaded: true });
@@ -355,8 +361,11 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                     await saveReferral(merged);
                     set(state => ({ referrals: [merged, ...state.referrals.filter(r => r.id !== merged.id)] }));
                 } catch (error) {
-                    console.error('Failed to store a referral from the mesh:', error);
-                    toast.error(`A referral update for ${referral.patientName} could not be saved on this device`);
+                    // Locked: asked for again once this device's records open (the catch-up point holds).
+                    if (!(error instanceof VaultLockedError)) {
+                        console.error('Failed to store a referral from the mesh:', error);
+                        toast.error(`A referral update for ${referral.patientName} could not be saved on this device`);
+                    }
                     return false;
                 }
             }

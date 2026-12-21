@@ -67,7 +67,12 @@ with TestClient(app) as client:
         ("get", "/api/v1/records/incoming?facility_id=dh-district"),
         ("get", "/api/v1/records/patients?facility_id=sc-kothi"),
         ("get", "/api/v1/district/summary"),
+        ("get", "/api/v1/district/overview"),
         ("get", "/api/v1/facilities"),
+        ("get", "/api/v1/records/queue?facility_id=phc-bhamragad"),
+        ("get", "/api/v1/records/stock?facility_id=phc-bhamragad"),
+        ("get", "/api/v1/records/appointments?facility_id=phc-bhamragad"),
+        ("get", "/api/v1/devices"),
     ]:
         r = getattr(client, method)(path)
         check(f"{method.upper()} {path} without identity → 401", r.status_code == 401, str(r.status_code))

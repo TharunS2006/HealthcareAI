@@ -354,9 +354,11 @@ check('…nor does HTTP catch-up give a Sub-Centre device anyone else\'s',
 // ---------------------------------------------------------------------------
 console.log('\n7b. PATIENT RECORDS');
 // ---------------------------------------------------------------------------
-// A patient's record goes to the facility that registered them, the facilities
-// their referrals touch, and the district-wide roles — not to every device in
-// the district.
+// A patient's record goes to the facility that registered them and the
+// facilities their referrals touch — not to every device in the district. A
+// district officer's devices get the patients the district acts on (ever RED,
+// ever high-risk, ever referred), not everyone: the district service computes
+// the totals (NALAMMESH_DISTRICT_DEVICE_RECORDS=all restores the old way).
 {
     // Tokens minted with the relay's own signer: some of these accounts are locked
     // by the PIN tests above, and the relay still checks each against its directory.
@@ -379,11 +381,24 @@ console.log('\n7b. PATIENT RECORDS');
     const record = { id: pid, name: 'Scope Test', age: 33, gender: 'F', registeredAtFacilityId: 'sc-kothi', timestamp: new Date(registeredAt).toISOString() };
     socks.kothi.emit('patient:sync', record);
     await settle();
-    check('a record registered at Pemgiri reaches the DHO', heard.dho.includes(pid), JSON.stringify(heard));
-    check('…and no device at another sub-centre or PHC', !heard.govindpur.includes(pid) && !heard.bhamragad.includes(pid) && !heard.perimili.includes(pid), JSON.stringify(heard));
-    const sinceFor = async (userId: string) => ((await (await fetch(`${BASE}/api/sync/since/0`, { headers: headersAs(userId) })).json()) as { records: Array<{ id: string }> }).records.map(r => r.id);
-    check('catch-up gives it to Pemgiri and the DHO only', (await sinceFor('u-anm-kothi')).includes(pid) && (await sinceFor('u-dho')).includes(pid)
+    check('a routine record (not RED, not high-risk, not referred) does not go to the DHO\'s devices', !heard.dho.includes(pid), JSON.stringify(heard));
+    check('…nor to any device at another sub-centre or PHC', !heard.govindpur.includes(pid) && !heard.bhamragad.includes(pid) && !heard.perimili.includes(pid), JSON.stringify(heard));
+    const sinceFor = async (userId: string, since = 0) => ((await (await fetch(`${BASE}/api/sync/since/${since}`, { headers: headersAs(userId) })).json()) as { records: Array<{ id: string }> }).records.map(r => r.id);
+    check('catch-up gives it to Pemgiri only', (await sinceFor('u-anm-kothi')).includes(pid) && !(await sinceFor('u-dho')).includes(pid)
         && !(await sinceFor('u-anm-govindpur')).includes(pid) && !(await sinceFor('u-mo-bhamragad')).includes(pid));
+    const redId = `p-red-${PORT}`;
+    const red = { ...record, id: redId, name: 'Red Scope Test', triageStatus: 'RED' };
+    socks.kothi.emit('patient:sync', red);
+    await settle();
+    check('a RED patient\'s record goes to the DHO at once', heard.dho.includes(redId), JSON.stringify(heard.dho));
+    const treated = { ...red, triageStatus: 'GREEN', updatedAt: new Date(Date.now() + 1000).toISOString() };
+    check('…and, once treated (GREEN), the newer copy is accepted', (await postAs('/api/sync/patient', treated, 'u-anm-kothi')).status === 202);
+    await settle();
+    check('…and stays the DHO\'s: the district acted on that patient', (await sinceFor('u-dho')).includes(redId) && heard.dho.filter(id => id === redId).length === 2, JSON.stringify(heard.dho));
+    const flaggedId = `p-flagged-${PORT}`;
+    socks.kothi.emit('patient:sync', { ...record, id: flaggedId, highRiskFlags: [{ type: 'MATERNAL', label: 'Severe anaemia' }] });
+    await settle();
+    check('so does a patient flagged high-risk', heard.dho.includes(flaggedId) && (await sinceFor('u-dho')).includes(flaggedId));
     const hijack = await postAs('/api/sync/patient', { ...record, name: 'Overwritten', registeredAtFacilityId: 'sc-govindpur', timestamp: new Date().toISOString() }, 'u-anm-govindpur');
     check('another facility cannot overwrite it, or claim it by renaming the facility', hijack.status === 403, String(hijack.status));
 
@@ -399,7 +414,9 @@ console.log('\n7b. PATIENT RECORDS');
     check('the referral to Dhandarphal is accepted', (await postAs('/api/referrals/publish', { referral: scoped, notifications: [] }, 'u-anm-kothi')).status === 202);
     await settle();
     check('the referral hands the record to the receiving PHC\'s devices', heard.bhamragad.includes(pid), JSON.stringify(heard));
+    check('…and to the DHO\'s: a referred patient is one the district acts on', heard.dho.includes(pid), JSON.stringify(heard.dho));
     check('…and still to no one else', !heard.govindpur.includes(pid) && !heard.perimili.includes(pid));
+    check('a DHO device whose cursor is past the registration gets it on catch-up too', (await sinceFor('u-dho', cursor)).includes(pid));
     const late = await new Promise<{ patients: Array<{ id: string }>; serverTime?: number }>(resolve => {
         socks.bhamragad.once('sync:batch', resolve);
         socks.bhamragad.emit('sync:request', { since: cursor });
@@ -434,6 +451,29 @@ console.log('\n7b. PATIENT RECORDS');
     check('a signed-out device gets no records and no server time to advance a cursor with', nothing.patients.length === 0 && nothing.serverTime === undefined, JSON.stringify(nothing));
     Object.values(socks).forEach(sock => sock.close());
     signedOut.close();
+}
+{
+    // The old way, for a deployment that wants it: every patient on the officer's devices.
+    const { createRelay, districtDeviceRecordsFromEnv } = await import('../server/relay/app');
+    const { MemoryStore } = await import('../server/relay/store');
+    check('NALAMMESH_DISTRICT_DEVICE_RECORDS: unset or unknown is "action", "all" is "all"',
+        districtDeviceRecordsFromEnv(undefined) === 'action' && districtDeviceRecordsFromEnv('everything') === 'action' && districtDeviceRecordsFromEnv(' ALL ') === 'all');
+    for (const mode of ['all', 'action'] as const) {
+        const local = createRelay({ store: new MemoryStore(), secret: SECRET, districtDeviceRecords: mode });
+        const server = createServer(local.app);
+        await new Promise<void>(res => server.listen(0, '127.0.0.1', () => res()));
+        const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+        const as = (userId: string) => {
+            const u = user(userId);
+            return { 'Content-Type': 'application/json', Authorization: `Bearer ${signToken({ sub: u.id, role: u.role, fac: u.facilityId ?? null, name: u.name }, SECRET).token}` };
+        };
+        const routine = { id: `p-${mode}-${PORT}`, name: 'Routine', age: 40, gender: 'M', registeredAtFacilityId: 'sc-kothi', timestamp: new Date().toISOString() };
+        await fetch(`${base}/api/sync/patient`, { method: 'POST', headers: as('u-anm-kothi'), body: JSON.stringify(routine) });
+        const dho = ((await (await fetch(`${base}/api/sync/since/0`, { headers: as('u-dho') })).json()) as { records: Array<{ id: string }> }).records.map(r => r.id);
+        check(mode === 'all' ? 'with "all", a routine record goes to the DHO as before' : 'with "action", it does not',
+            mode === 'all' ? dho.includes(routine.id) : !dho.includes(routine.id), JSON.stringify(dho));
+        server.close();
+    }
 }
 
 // ---------------------------------------------------------------------------

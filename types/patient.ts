@@ -211,7 +211,7 @@ export interface MeshNode {
 export interface SyncQueueItem {
     id: string;
     patientId: string;
-    entityType?: 'PATIENT' | 'VISIT' | 'REFERRAL' | 'QUEUE' | 'MEDICINE';
+    entityType?: 'PATIENT' | 'VISIT' | 'REFERRAL' | 'QUEUE' | 'MEDICINE' | 'APPOINTMENT';
     data: any;
     retryCount: number;
     /**
@@ -223,6 +223,13 @@ export interface SyncQueueItem {
      * keeps the newer copy instead of being overwritten by the replay.
      */
     createdAt: Date | string;
+    /**
+     * Names this one change. The outbox settles an item (removes it once
+     * uploaded, or stores its retry count) only while the queued change is still
+     * this one: an edit queued while the upload was on its way replaces it.
+     * Absent on items queued by older builds, which are compared by createdAt.
+     */
+    changeId?: string;
     /** Earliest time the outbox may retry this item (exponential backoff). */
     nextAttemptAt?: string;
     /** Last failure reason, kept so a stuck item can be explained rather than guessed at. */

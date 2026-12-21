@@ -33,6 +33,13 @@ export interface CachedReferral {
 export interface CachedPatient {
     patient: { id: string; [key: string]: unknown };
     ts: number;
+    /**
+     * When (relay clock) the patient first became one the district acts on —
+     * RED, flagged high-risk, or referred. Sticky: set once, never cleared. A
+     * district officer's device holds only these records unless the relay is
+     * run with NALAMMESH_DISTRICT_DEVICE_RECORDS=all (./app.ts).
+     */
+    districtScopeAt?: number;
 }
 
 export interface RelayStore {

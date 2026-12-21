@@ -16,6 +16,7 @@ import { PRODUCTION } from "@/lib/config/mode";
 import GovPortalHeader from "@/components/gov/GovPortalHeader";
 import GovPortalFooter from "@/components/gov/GovPortalFooter";
 import OfflineBanner from "@/components/gov/OfflineBanner";
+import UnsentWarning from "@/components/shared/UnsentWarning";
 import SocketInit from "@/components/shared/SocketInit";
 import PWAInstall from "@/components/shared/PWAInstall";
 import ChatAssistant from "@/components/shared/ChatAssistant";
@@ -81,6 +82,8 @@ export default function RootLayout({
 
                 {/* Offline Connectivity Notification Strip */}
                 <OfflineBanner />
+                {/* Records on this device only for too long (lib/sync/unsentWarning.ts) */}
+                <UnsentWarning />
 
                 {/* Main Content Area */}
                 <ErrorBoundary>

@@ -21,7 +21,12 @@ import type { StaffUser } from './users';
 export type SignInResult =
     | { ok: true; mode: 'NETWORK'; token: string; expiresAt: number }
     | { ok: true; mode: 'OFFLINE' }
-    | { ok: false; message: string };
+    /**
+     * `cannot-check`: no relay, and this device holds no PIN hash to check
+     * against — the PIN was neither accepted nor refused. Every other failure
+     * is a refusal.
+     */
+    | { ok: false; message: string; code?: 'cannot-check' };
 
 const LOCAL_MAX_FAILURES = 5;
 const LOCAL_LOCKOUT_MS = 5 * 60 * 1000;
@@ -103,6 +108,7 @@ async function checkOnThisDevice(user: StaffUser, pin: string): Promise<SignInRe
     if (!user.pinHash) {
         return {
             ok: false,
+            code: 'cannot-check',
             message: user.pinHashWithheld
                 ? 'This device cannot check your PIN offline — you are not posted at its facility. Sign in while connected to the network.'
                 : 'No PIN has been set for this account — ask the Super Admin to set one',
@@ -145,6 +151,7 @@ export async function unlockWithPin(userId: string, pin: string, deviceCopy: Sta
     if (!deviceCopy) {
         return {
             ok: false,
+            code: 'cannot-check',
             message: 'The network cannot be reached and this device cannot check your PIN offline. Sign out, then sign in again when connected.',
         };
     }

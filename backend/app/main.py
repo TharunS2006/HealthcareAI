@@ -16,8 +16,15 @@ Two things have no home in that design, and this service is that home:
     identified records: every route that touches them needs a relay-signed
     session token, is scoped by role and posting, and is written to the access
     log, which the District Health Officer reads.
-  - District oversight: the Data Inspector, the access log, and aggregates over
-    de-identified encounters (which the app does not send yet).
+  - A replacement device. A facility's OPD queue tokens, medicine stock and
+    appointments are uploaded too, so a phone that replaces a lost or broken
+    one restores them along with the facility's patients. Every device also
+    checks in with how many records it is still holding back, so a device that
+    goes quiet with unsent records is seen while they can still be rebuilt.
+  - District oversight: the district totals on the command centre (computed
+    here, from every uploaded record — /api/v1/district/overview), the Data
+    Inspector, the access log, and the older aggregates over de-identified
+    encounters (/api/v1/district/summary), which the app does not feed.
 
 WHAT IT IS NOT
 --------------
@@ -40,15 +47,19 @@ from starlette.concurrency import run_in_threadpool
 # Imported for its side effect — see app/env.py. Must precede the first
 # os.environ.get below, which is DATABASE_URL.
 from . import env  # noqa: F401
-from .access import identity_from_request, require
+from .access import DISTRICT_WIDE, Identity, identity_from_request, require
 from .chat_engine import _chat_completion, _resolve_provider, chat_hosting
 from .chat_guard import ChatCaller, chat_access, client_address, redact_identifiers
+from . import district
 from .hardening import BodySizeLimit, api_docs_enabled, security_headers
-from .models import (AccessLog, CareReferral, Encounter, Facility, FacilityTier,
-                     PatientRecord, Referral, ReferralStatus, TriagePriority)
+from .models import (AccessLog, AppointmentRecord, CareReferral, DeviceStatus,
+                     Encounter, Facility, FacilityTier, PatientRecord, QueueRecord,
+                     Referral, ReferralStatus, StockRecord, TriagePriority)
 from .schemas import (AccessLogEntry, AccessLogPage, CareReferralIn, ChatIn,
-                      ChatOut, DistrictSummary, EncounterIn, FacilityIn,
-                      FacilityPatients, FacilityScorecard, IncomingCase, IncomingList,
+                      ChatOut, DeviceHeartbeatIn, DeviceList, DeviceStatusOut,
+                      DistrictOverview, DistrictSummary, EncounterIn, FacilityIn,
+                      FacilityPatients, FacilityRecordIn, FacilityRecordsPage,
+                      FacilityScorecard, IncomingCase, IncomingList,
                       IngestReceipt, PatientRecordIn, ReferralIn, StoreDump, StoreRecordsPage,
                       StoredPatient, StoredReferral, TierBreakdown,
                       TriageBreakdown)
@@ -236,6 +247,12 @@ def health(session: Session = Depends(get_session)):
         # "referrals: 0" while eight uploaded cases were sitting in the store.
         "patient_records": session.exec(select(func.count()).select_from(PatientRecord)).one(),
         "care_referrals": session.exec(select(func.count()).select_from(CareReferral)).one(),
+        # What a replacement device restores besides patients, and the devices
+        # that have checked in (backend/app/models.py).
+        "queue_records": session.exec(select(func.count()).select_from(QueueRecord)).one(),
+        "stock_records": session.exec(select(func.count()).select_from(StockRecord)).one(),
+        "appointment_records": session.exec(select(func.count()).select_from(AppointmentRecord)).one(),
+        "devices": session.exec(select(func.count()).select_from(DeviceStatus)).one(),
         # Named so an operator can see, from one URL, whether the cloud
         # assistant will answer at all and which provider is going to answer —
         # the question that "the chatbot says it is unavailable" always turns
@@ -611,6 +628,233 @@ def store_dump(
         ],
     )
 
+# ──────────────── facility records: queue, stock, appointments ────────────────
+#
+# What a replacement device restores besides its patients. Uploaded through
+# the device's outbox like patients and referrals; filed under the facility
+# that holds them; restored by that facility's own staff.
+
+_FACILITY_KINDS = {
+    # kind: (table, permission to restore, what one record is called)
+    "queue": (QueueRecord, "queue:manage", "queue token"),
+    "stock": (StockRecord, "stock:manage", "stock line"),
+    "appointments": (AppointmentRecord, "appointments:manage", "appointment"),
+}
+
+
+def _caller(request: Optional[Request]) -> Optional[Identity]:
+    """
+    Who the request's token names. The route's require() dependency has already
+    verified it (and asked the relay); None only when an endpoint function is
+    called directly, as the verify scripts do.
+    """
+    return identity_from_request(request, check_relay=False) if request is not None else None
+
+
+def _upload_facility_record(kind: str, payload: FacilityRecordIn, session: Session,
+                            request: Optional[Request]) -> IngestReceipt:
+    model, _, label = _FACILITY_KINDS[kind]
+    who = _caller(request)
+    # A facility's queue, stock and bookings are its own: only its own staff,
+    # or a district-wide role, may file one under it.
+    if who is not None and who.role not in DISTRICT_WIDE and who.facility_id != payload.facility_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"Only staff of {payload.facility_id} may upload its {label}s")
+    record_id = payload.payload.get("id")
+    if record_id is not None and record_id != payload.id:
+        raise HTTPException(422, f"The {label}'s payload names id {record_id!r}, not {payload.id!r}")
+    # The record itself says whose it is; it must say the same as the column a
+    # replacement device restores by, or one facility's device would be handed
+    # a record that names another.
+    record_facility = payload.payload.get("facilityId")
+    if record_facility is not None and record_facility != payload.facility_id:
+        raise HTTPException(422, f"The {label}'s payload is filed under {record_facility!r}, not {payload.facility_id!r}")
+    _note(request, f"{label} {payload.id} of {payload.facility_id}")
+    incoming = _aware(payload.updated_at)
+    columns = {
+        "facility_id": payload.facility_id,
+        "status": payload.status,
+        "updated_at": incoming,
+        "payload": json.dumps(payload.payload),
+    }
+    existing = session.get(model, payload.id)
+    if existing:
+        # A record does not move to another facility by being sent again with one.
+        if existing.facility_id != payload.facility_id:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"{label.capitalize()} {payload.id} is filed under {existing.facility_id}")
+        stored = _aware(existing.updated_at)
+        # An offline device's old copy is acknowledged but does not overwrite a newer one.
+        if stored and incoming and incoming < stored:
+            return IngestReceipt(accepted=True, id=payload.id, kind=kind, duplicate=True)
+        for field, value in columns.items():
+            setattr(existing, field, value)
+        existing.received_at = datetime.now(timezone.utc)
+        session.add(existing)
+        session.commit()
+        return IngestReceipt(accepted=True, id=payload.id, kind=kind, updated=True)
+    session.add(model(id=payload.id, **columns))
+    session.commit()
+    return IngestReceipt(accepted=True, id=payload.id, kind=kind)
+
+
+def _facility_records_page(kind: str, facility_id: str, ids_only: bool, limit: int, offset: int,
+                           session: Session, request: Optional[Request]) -> FacilityRecordsPage:
+    model, _, label = _FACILITY_KINDS[kind]
+    base = select(model).where(model.facility_id == facility_id)
+    total = session.exec(select(func.count()).select_from(base.subquery())).one()
+    rows = session.exec(base.order_by(model.id).offset(offset).limit(limit)).all()
+    _note(request, f"{len(rows)} {label}(s) of {facility_id}{' (ids only)' if ids_only else ''}")
+    return FacilityRecordsPage(
+        kind=kind,
+        facility_id=facility_id,
+        total=total,
+        offset=offset,
+        count=len(rows),
+        ids=[r.id for r in rows],
+        updated_at=[_aware(r.updated_at) for r in rows],
+        records=[] if ids_only else [json.loads(r.payload) for r in rows],
+    )
+
+
+@app.post("/api/v1/records/queue", dependencies=[Depends(require("staff:workspace"))],
+          response_model=IngestReceipt, status_code=status.HTTP_202_ACCEPTED, tags=["records"],
+          summary="Upload an OPD queue token")
+def upload_queue_record(payload: FacilityRecordIn, session: Session = Depends(get_session),
+                        request: Request = None):  # type: ignore[assignment]  # injected by FastAPI
+    return _upload_facility_record("queue", payload, session, request)
+
+
+@app.post("/api/v1/records/stock", dependencies=[Depends(require("staff:workspace"))],
+          response_model=IngestReceipt, status_code=status.HTTP_202_ACCEPTED, tags=["records"],
+          summary="Upload a medicine stock line")
+def upload_stock_record(payload: FacilityRecordIn, session: Session = Depends(get_session),
+                        request: Request = None):  # type: ignore[assignment]  # injected by FastAPI
+    return _upload_facility_record("stock", payload, session, request)
+
+
+@app.post("/api/v1/records/appointments", dependencies=[Depends(require("staff:workspace"))],
+          response_model=IngestReceipt, status_code=status.HTTP_202_ACCEPTED, tags=["records"],
+          summary="Upload an appointment")
+def upload_appointment_record(payload: FacilityRecordIn, session: Session = Depends(get_session),
+                              request: Request = None):  # type: ignore[assignment]  # injected by FastAPI
+    return _upload_facility_record("appointments", payload, session, request)
+
+
+@app.get("/api/v1/records/queue", dependencies=[Depends(require("queue:manage", facility_query="facility_id"))],
+         response_model=FacilityRecordsPage, tags=["records"],
+         summary="A facility's OPD queue tokens, to restore a replacement device")
+def facility_queue_records(
+    facility_id: str = Query(..., description="The facility whose tokens to return"),
+    ids_only: bool = Query(False, description="Only the ids: what a device is missing, before it downloads"),
+    limit: int = Query(500, ge=1, le=2000),
+    offset: int = Query(0, ge=0),
+    session: Session = Depends(get_session),
+    request: Request = None,  # type: ignore[assignment]  # injected by FastAPI
+):
+    return _facility_records_page("queue", facility_id, ids_only, limit, offset, session, request)
+
+
+@app.get("/api/v1/records/stock", dependencies=[Depends(require("stock:manage", facility_query="facility_id"))],
+         response_model=FacilityRecordsPage, tags=["records"],
+         summary="A facility's medicine stock lines, to restore a replacement device")
+def facility_stock_records(
+    facility_id: str = Query(..., description="The facility whose stock lines to return"),
+    ids_only: bool = Query(False),
+    limit: int = Query(500, ge=1, le=2000),
+    offset: int = Query(0, ge=0),
+    session: Session = Depends(get_session),
+    request: Request = None,  # type: ignore[assignment]  # injected by FastAPI
+):
+    return _facility_records_page("stock", facility_id, ids_only, limit, offset, session, request)
+
+
+@app.get("/api/v1/records/appointments", dependencies=[Depends(require("appointments:manage", facility_query="facility_id"))],
+         response_model=FacilityRecordsPage, tags=["records"],
+         summary="A facility's appointments, to restore a replacement device")
+def facility_appointment_records(
+    facility_id: str = Query(..., description="The facility whose appointments to return"),
+    ids_only: bool = Query(False),
+    limit: int = Query(500, ge=1, le=2000),
+    offset: int = Query(0, ge=0),
+    session: Session = Depends(get_session),
+    request: Request = None,  # type: ignore[assignment]  # injected by FastAPI
+):
+    return _facility_records_page("appointments", facility_id, ids_only, limit, offset, session, request)
+
+
+# ─────────────────────────────── device check-ins ───────────────────────────────
+
+
+def _quiet_hours() -> int:
+    """NALAMMESH_DEVICE_QUIET_HOURS: how long without a check-in before a device counts as quiet (default 24)."""
+    try:
+        value = int(os.environ.get("NALAMMESH_DEVICE_QUIET_HOURS", "").strip() or 24)
+    except ValueError:
+        return 24
+    return value if value > 0 else 24
+
+
+@app.post("/api/v1/devices/heartbeat", dependencies=[Depends(require("staff:workspace"))],
+          response_model=IngestReceipt, status_code=status.HTTP_202_ACCEPTED, tags=["devices"],
+          summary="A device reports how many records it is still holding back")
+def device_heartbeat(payload: DeviceHeartbeatIn, session: Session = Depends(get_session),
+                     request: Request = None):  # type: ignore[assignment]  # injected by FastAPI
+    who = _caller(request)
+    _note(request, f"device {payload.device_id}: {payload.pending} waiting, {payload.blocked} refused")
+    row = session.get(DeviceStatus, payload.device_id)
+    fresh = row is None
+    if row is None:
+        row = DeviceStatus(device_id=payload.device_id)
+    # Filed under whoever is signed in on it now: a phone handed to another
+    # facility shows up there, not where it used to be.
+    row.facility_id = who.facility_id if who else None
+    row.user_id = who.user_id if who else None
+    row.role = who.role if who else None
+    row.pending = payload.pending
+    row.blocked = payload.blocked
+    row.oldest_pending_at = _aware(payload.oldest_pending_at)
+    row.last_upload_at = _aware(payload.last_upload_at)
+    row.encrypted = payload.encrypted
+    row.app_version = payload.app_version
+    row.reported_at = datetime.now(timezone.utc)
+    session.add(row)
+    session.commit()
+    return IngestReceipt(accepted=True, id=payload.device_id, kind="device", updated=not fresh)
+
+
+@app.get("/api/v1/devices", dependencies=[Depends(require("resources:view", facility_query="facility_id"))],
+         response_model=DeviceList, tags=["devices"],
+         summary="Each device's last check-in, quietest first")
+def list_devices(
+    facility_id: Optional[str] = Query(None, description="One facility; the district-wide roles may leave it out"),
+    session: Session = Depends(get_session),
+    request: Request = None,  # type: ignore[assignment]  # injected by FastAPI
+):
+    who = _caller(request)
+    scope = facility_id
+    # A facility's staff see their own devices, whatever they ask for.
+    if who is not None and who.role not in DISTRICT_WIDE:
+        scope = who.facility_id
+        if scope is None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Your posting names no facility")
+    query = select(DeviceStatus)
+    if scope:
+        query = query.where(DeviceStatus.facility_id == scope)
+    now = datetime.now(timezone.utc)
+    quiet_hours = _quiet_hours()
+    rows = sorted(session.exec(query).all(), key=lambda d: _aware(d.reported_at) or now)
+    _note(request, f"{len(rows)} device(s){f' of {scope}' if scope else ''}")
+    return DeviceList(
+        generated_at=now,
+        quiet_hours=quiet_hours,
+        facility_id=scope,
+        count=len(rows),
+        devices=[
+            DeviceStatusOut(**row.model_dump(), quiet=district.is_quiet(_aware(row.reported_at), now, quiet_hours))
+            for row in rows
+        ],
+    )
+
+
 # ────────────────────────────── reporting ──────────────────────────────
 
 @app.get(
@@ -684,6 +928,85 @@ def district_summary(
             )
             for t in FacilityTier
         ],
+    )
+
+
+@app.get(
+    "/api/v1/district/overview",
+    dependencies=[Depends(require("analytics:view"))],
+    response_model=DistrictOverview,
+    tags=["reporting"],
+    summary="District totals, computed here from every record the devices uploaded",
+)
+def district_overview(
+    days: int = Query(7, ge=1, le=365, description="Window for the activity counts, in days"),
+    session: Session = Depends(get_session),
+    request: Request = None,  # type: ignore[assignment]  # injected by FastAPI
+):
+    """
+    What the District Health Officer's command centre shows, computed from the
+    whole district store instead of from what one device holds. The rules are
+    the app's own (backend/app/district.py). Identified records are read to
+    compute it, but only counts leave: no name, id or record is in the answer.
+    """
+    now = datetime.now(timezone.utc)
+    quiet_hours = _quiet_hours()
+    patient_rows = session.exec(select(PatientRecord)).all()
+    referral_rows = session.exec(select(CareReferral)).all()
+    queue_rows = session.exec(select(QueueRecord)).all()
+    stock_rows = session.exec(select(StockRecord)).all()
+    appointment_count = session.exec(select(func.count()).select_from(AppointmentRecord)).one()
+    devices = session.exec(select(DeviceStatus)).all()
+
+    patients = [json.loads(r.payload) for r in patient_rows]
+    referrals = [json.loads(r.payload) for r in referral_rows]
+    tokens = [json.loads(r.payload) for r in queue_rows]
+    lines = [json.loads(r.payload) for r in stock_rows]
+
+    # When each facility's newest record arrived here, and the newest overall.
+    received: dict = {}
+    for fid, at in ([(r.facility_id, r.received_at) for r in patient_rows]
+                    + [(r.from_facility_id, r.received_at) for r in referral_rows]
+                    + [(r.facility_id, r.received_at) for r in queue_rows]
+                    + [(r.facility_id, r.received_at) for r in stock_rows]):
+        at = _aware(at)
+        if fid and at and (fid not in received or at > received[fid]):
+            received[fid] = at
+    newest = [a for a in received.values() if a]
+
+    figures = district.figures(patients, referrals, tokens, lines)
+    completion, maternal = figures["completion"], figures["maternal"]
+    _note(request, f"district overview over {len(patients)} patient(s), {len(referrals)} referral(s)")
+    return DistrictOverview(
+        generated_at=now,
+        window_days=days,
+        records_through=max(newest) if newest else None,
+        records={
+            "patients": len(patients),
+            "referrals": len(referrals),
+            "queue_tokens": len(tokens),
+            "stock_lines": len(lines),
+            "appointments": appointment_count,
+        },
+        triage=figures["triage"],
+        high_risk_patients=figures["high_risk_patients"],
+        maternal_high_risk=maternal["flagged"],
+        maternal_followup_on_schedule=maternal["on_schedule"],
+        maternal_followup_on_schedule_pct=maternal["pct"],
+        open_referrals=figures["open_referrals"],
+        in_transit=figures["in_transit"],
+        referrals_decided=completion["decided"],
+        referrals_completed=completion["completed"],
+        referral_completion_pct=completion["pct"],
+        danger_signs=figures["danger_signs"],
+        queue=figures["queue"],
+        medicines=figures["medicines"],
+        activity=district.activity(patients, referrals, now - timedelta(days=days)),
+        devices=district.device_summary(devices, now, quiet_hours),
+        facilities=district.facility_rows(
+            patients, {r.id: r.facility_id for r in patient_rows}, referrals, tokens, lines,
+            list(devices), received, now, quiet_hours,
+        ),
     )
 
 

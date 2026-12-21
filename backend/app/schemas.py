@@ -326,3 +326,184 @@ class FacilityPatients(BaseModel):
     ids: List[str]
     # Empty when ids_only was asked for.
     patients: List[dict]
+
+
+# ─────────────────── facility records (queue, stock, appointments) ───────────────────
+
+class FacilityRecordIn(BaseModel):
+    """
+    One OPD queue token, medicine stock line or appointment, as the device holds it.
+
+    Same contract as PatientRecordIn: `payload` is the record verbatim, the
+    fields beside it are what the service files and orders it by, and
+    `updated_at` is when the change was made on the device, which decides
+    whether an arriving copy replaces the stored one.
+    """
+
+    id: str = Field(min_length=1, max_length=200, examples=["tok-7f3a"])
+    facility_id: str = Field(min_length=1, max_length=100, examples=["phc-bhamragad"])
+    status: str = Field(min_length=1, max_length=40, examples=["WAITING"])
+    updated_at: datetime = Field(examples=["2026-12-21T09:30:00"])
+    payload: dict = Field(description="The record as the device holds it")
+
+
+class FacilityRecordsPage(BaseModel):
+    """One page of a facility's queue tokens, stock lines or appointments, to restore a replacement device."""
+
+    kind: Literal["queue", "stock", "appointments"]
+    facility_id: str
+    total: int
+    offset: int
+    count: int
+    ids: List[str]
+    # When each of `ids` last changed on a device, in the same order: a device
+    # restores a record it already holds only when the copy here is newer.
+    updated_at: List[datetime]
+    # Empty when ids_only was asked for.
+    records: List[dict]
+
+
+# ───────────────────────────── device check-ins ─────────────────────────────
+
+class DeviceHeartbeatIn(BaseModel):
+    """
+    What a device reports about itself: counts and times, never records.
+
+    The facility and user are taken from the session token, not from here.
+    """
+
+    device_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9-]+$")
+    pending: int = Field(ge=0, le=1_000_000, description="Records waiting to upload")
+    blocked: int = Field(default=0, ge=0, le=1_000_000, description="Records the service refused, kept on the device")
+    oldest_pending_at: Optional[datetime] = Field(default=None, description="When the oldest waiting record was made")
+    last_upload_at: Optional[datetime] = Field(default=None, description="When this device last uploaded a record")
+    encrypted: Optional[bool] = Field(default=None, description="Records encrypted at rest with the app's own key")
+    app_version: Optional[str] = Field(default=None, max_length=40)
+
+
+class DeviceStatusOut(BaseModel):
+    device_id: str
+    facility_id: Optional[str] = None
+    user_id: Optional[str] = None
+    role: Optional[str] = None
+    pending: int
+    blocked: int
+    oldest_pending_at: Optional[datetime] = None
+    last_upload_at: Optional[datetime] = None
+    encrypted: Optional[bool] = None
+    app_version: Optional[str] = None
+    reported_at: datetime
+    # Not heard from within quiet_hours: lost, broken, switched off or out of signal.
+    quiet: bool
+
+
+class DeviceList(BaseModel):
+    generated_at: datetime
+    quiet_hours: int
+    facility_id: Optional[str] = None
+    count: int
+    devices: List[DeviceStatusOut]
+
+
+# ───────────────────────── district totals, from the records ─────────────────────────
+
+class DistrictTriage(BaseModel):
+    red: int
+    yellow: int
+    green: int
+    unrecorded: int
+
+
+class DistrictDangerSigns(BaseModel):
+    """Mirrors computeDangerSignTelemetry in lib/analytics/facilityMetrics.ts."""
+
+    detected: int
+    escalated: int
+    reached_definitive_care: int
+    awaiting_escalation: int
+    in_transit: int
+    escalation_rate: int
+    completion_rate: int
+
+
+class DistrictQueue(BaseModel):
+    waiting: int
+    consulted: int
+    avg_wait_minutes: Optional[int] = Field(default=None, description="None when no consulted token has both times")
+
+
+class DistrictMedicines(BaseModel):
+    essential_lines: int
+    adequate: int
+    availability_pct: Optional[int] = Field(default=None, description="None when no essential line is held")
+
+
+class DistrictActivity(BaseModel):
+    registrations: int
+    visits: int
+    referrals_raised: int
+
+
+class DistrictDevices(BaseModel):
+    reporting: int
+    quiet: int
+    unsent_records: int
+    unsent_on_quiet_devices: int
+    oldest_unsent_at: Optional[datetime] = None
+    unencrypted: int
+
+
+class DistrictRecordCounts(BaseModel):
+    patients: int
+    referrals: int
+    queue_tokens: int
+    stock_lines: int
+    appointments: int
+
+
+class FacilityOverviewRow(BaseModel):
+    facility_id: str
+    patients: int
+    red: int
+    high_risk: int
+    referrals_out: int
+    referrals_in: int
+    open_referrals_in: int
+    queue_waiting: int
+    avg_wait_minutes: Optional[int] = None
+    essential_medicines_pct: Optional[int] = None
+    devices: int
+    quiet_devices: int
+    unsent_records: int
+    last_received_at: Optional[datetime] = None
+
+
+class DistrictOverview(BaseModel):
+    """
+    District totals computed by the district service from every record the
+    devices uploaded — not from what one device happened to receive. The
+    figures follow the same rules as the command centre's own (see
+    backend/app/district.py, checked against the app's code by
+    scripts/verify-district-overview.mts).
+    """
+
+    generated_at: datetime
+    window_days: int
+    records_through: Optional[datetime] = Field(default=None, description="When the newest record here arrived")
+    records: DistrictRecordCounts
+    triage: DistrictTriage
+    high_risk_patients: int
+    maternal_high_risk: int
+    maternal_followup_on_schedule: int = 0
+    maternal_followup_on_schedule_pct: Optional[int] = None
+    open_referrals: int
+    in_transit: int
+    referrals_decided: int
+    referrals_completed: int
+    referral_completion_pct: Optional[int] = None
+    danger_signs: DistrictDangerSigns
+    queue: DistrictQueue
+    medicines: DistrictMedicines
+    activity: DistrictActivity
+    devices: DistrictDevices
+    facilities: List[FacilityOverviewRow]

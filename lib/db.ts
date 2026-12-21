@@ -4,9 +4,16 @@
  * directory, facility resources and maintenance log, queue, stock and diagnostics.
  * v6 adds no stores: it re-keys records that name a retired facility id, and
  * repairs databases an abandoned development build left at version 5.
+ *
+ * Records that identify patients are sealed with this device's key when its
+ * vault is open (lib/security/vault.ts): every read and write of those stores
+ * goes through readOne / readAll / writeOne / updateRows below, never straight
+ * to IndexedDB. Reference data (facilities, stock, the staff directory, beds,
+ * maintenance, the audit trail) stays in the clear: the public pages read it
+ * without a sign-in, and it names no patient.
  * @module lib/db */
 
-import { openDB, IDBPDatabase, IDBPTransaction, StoreNames } from 'idb';
+import { openDB, IDBPDatabase, IDBPTransaction, StoreNames, StoreValue } from 'idb';
 import toast from 'react-hot-toast';
 import { Patient, SyncQueueItem, ReferralRecord, VisitRecord } from '@/types/patient';
 import { QueueEntry, MedicineStockItem, DiagnosticOrder, Facility, AuditLogEntry } from '@/types/facility';
@@ -19,6 +26,7 @@ import { SEED_REFERRALS, SEED_NOTIFICATIONS } from '@/lib/data/referralSeed';
 import { SEED_RESOURCES, SEED_MAINTENANCE } from '@/lib/data/resources';
 import { RETIRED_FACILITY_IDS, remapRetiredFacilityIds } from '@/lib/data/facilityIds';
 import { PLACE_NAME_STORES, restorePlaceNames } from '@/lib/data/placeNames';
+import { isSealedRow, onVaultChange, openRow, sealRow, vaultState } from '@/lib/security/vault';
 
 /** Seeded accounts as they were before the demo moved to Sangamner (2026-10-22). */
 const OLD_SEED_STAFF: Record<string, { staffId: string; name: string }> = {
@@ -165,6 +173,9 @@ const DB_NAME = 'nalammesh-rural-db';
  * finds, not from the version number alone.
  */
 const DB_VERSION = 6;
+// A future version whose upgrade rewrites records in an encrypted store must do
+// that after the vault opens, not in the upgrade transaction: the transaction
+// cannot wait for decryption, and sealed rows are skipped there (see below).
 
 type UpgradeTransaction = IDBPTransaction<NalamMeshDB, StoreNames<NalamMeshDB>[], 'versionchange'>;
 
@@ -450,7 +461,8 @@ async function retireFacilityIds(tx: UpgradeTransaction, replaceFacilityList: bo
     for (const name of FACILITY_REFERENCING_STORES) {
         let cursor = await tx.objectStore(name).openCursor();
         while (cursor) {
-            const remapped = remapRetiredFacilityIds(cursor.value);
+            // A sealed row cannot be read here (see DB_VERSION); none exists below v6.
+            const remapped = isSealedRow(cursor.value) ? cursor.value : remapRetiredFacilityIds(cursor.value);
             if (remapped !== cursor.value) await cursor.update(remapped);
             cursor = await cursor.continue();
         }
@@ -552,7 +564,8 @@ async function restoreSeededPlaceNames(db: IDBPDatabase<NalamMeshDB>): Promise<v
     for (const name of PLACE_NAME_STORES) {
         let cursor = await tx.objectStore(name).openCursor();
         while (cursor) {
-            const next = restorePlaceNames(name, cursor.value);
+            // A sealed record was written by this build, which never used the generic names.
+            const next = isSealedRow(cursor.value) ? cursor.value : restorePlaceNames(name, cursor.value);
             if (next !== cursor.value) {
                 await cursor.update(next);
                 restored += 1;
@@ -568,15 +581,175 @@ async function restoreSeededPlaceNames(db: IDBPDatabase<NalamMeshDB>): Promise<v
 // Patient Operations
 // -------------------------------------------------------------
 
-export async function savePatient(patient: Patient): Promise<void> {
+// -------------------------------------------------------------
+// Sealed stores
+// -------------------------------------------------------------
+
+/** The stores whose records identify a patient: sealed whenever this device's vault is open. */
+export const SEALED_STORES = ['patients', 'referrals', 'queue', 'diagnostics', 'appointments', 'notifications', 'syncQueue'] as const;
+type SealedStore = (typeof SEALED_STORES)[number];
+type Store = StoreNames<NalamMeshDB>;
+type Value<S extends Store> = StoreValue<NalamMeshDB, S>;
+
+const isSealedStore = (store: string): store is SealedStore => (SEALED_STORES as readonly string[]).includes(store);
+
+/**
+ * Fields kept readable beside a sealed row. The outbox compares a queued
+ * change's id and time inside one transaction (settleSyncItem), where nothing
+ * can be decrypted; a random id and when a change was made name no patient.
+ */
+const CLEAR_FIELDS: Partial<Record<SealedStore, readonly string[]>> = { syncQueue: ['createdAt', 'changeId'] };
+
+/** The row to store for `value`: sealed in an encrypted store when the vault is open. */
+async function seal<S extends Store>(store: S, value: Value<S>): Promise<Value<S>> {
+    if (!isSealedStore(store)) return value;
+    return (await sealRow(store, value as Value<S> & { id: string }, CLEAR_FIELDS[store])) as Value<S>;
+}
+
+/** The record a stored row holds. */
+async function unseal<S extends Store>(store: S, raw: Value<S>): Promise<Value<S>> {
+    return isSealedStore(store) ? openRow<Value<S>>(store, raw) : raw;
+}
+
+async function readOne<S extends Store>(store: S, key: string): Promise<Value<S> | undefined> {
     const db = await getDB();
-    await db.put('patients', patient);
+    const raw = await db.get(store, key);
+    return raw === undefined ? undefined : unseal(store, raw);
+}
+
+async function readAll<S extends Store>(store: S): Promise<Value<S>[]> {
+    const db = await getDB();
+    const rows = await db.getAll(store);
+    return Promise.all(rows.map(row => unseal(store, row)));
+}
+
+/** Sealed first, then written: nothing may be awaited inside an IndexedDB transaction but IndexedDB. */
+async function writeOne<S extends Store>(store: S, value: Value<S>): Promise<void> {
+    const sealed = await seal(store, value);
+    const db = await getDB();
+    await db.put(store, sealed);
+}
+
+/** The same stored row: the same seal (each seal has its own random IV), or the same plain record. */
+function sameRow(a: unknown, b: unknown): boolean {
+    if (a === undefined || b === undefined) return a === b;
+    if (isSealedRow(a) || isSealedRow(b)) return isSealedRow(a) && isSealedRow(b) && a._iv === b._iv && a._ct === b._ct;
+    return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * Read, change and write records in an encrypted store without losing a
+ * change made meanwhile. Decrypting and sealing cannot happen inside a
+ * transaction, so each row is read and changed outside one, then written in
+ * one only if it is still exactly the row that was read; otherwise it is read
+ * again and the change re-applied (three tries). `change` returns the new
+ * record, or null to leave it as it is.
+ *
+ * Resolves to the records as written, by id; a missing id is left out.
+ */
+async function updateRows<S extends Store>(
+    store: S,
+    ids: readonly string[],
+    change: (current: Value<S>) => Value<S> | null,
+): Promise<Map<string, Value<S>>> {
+    const written = new Map<string, Value<S>>();
+    let left = [...new Set(ids)];
+    for (let attempt = 0; attempt < 3 && left.length > 0; attempt++) {
+        const db = await getDB();
+        const plans: { id: string; raw: Value<S>; next: Value<S>; row: Value<S> }[] = [];
+        for (const id of left) {
+            const raw = await db.get(store, id);
+            if (raw === undefined) continue;
+            const next = change(await unseal(store, raw));
+            if (next) plans.push({ id, raw, next, row: await seal(store, next) });
+        }
+        const tx = db.transaction(store, 'readwrite');
+        const raced: string[] = [];
+        for (const plan of plans) {
+            const now = await tx.store.get(plan.id);
+            if (sameRow(now, plan.raw)) {
+                await tx.store.put(plan.row);
+                written.set(plan.id, plan.next);
+            } else if (now !== undefined) {
+                raced.push(plan.id);
+            }
+        }
+        await tx.done;
+        left = raced;
+    }
+    if (left.length > 0) throw new DatabaseError(`${store} ${left.join(', ')} kept changing — not updated`);
+    return written;
+}
+
+let sealing: Promise<number> | null = null;
+
+/**
+ * Seal every record still stored in the clear: those from before this device
+ * had a vault, and demonstration data seeded since. Runs whenever the vault
+ * opens, in batches, each row only if it is unchanged since it was read — a
+ * record edited meanwhile was written sealed already. Resolves to how many
+ * rows it sealed.
+ */
+export function sealPlaintextRows(): Promise<number> {
+    sealing ??= (async () => {
+        let count = 0;
+        if (vaultState() !== 'unlocked') return count;
+        const db = await getDB();
+        for (const store of SEALED_STORES) {
+            const keys = (await db.getAllKeys(store)) as string[];
+            for (let i = 0; i < keys.length; i += 100) {
+                if (vaultState() !== 'unlocked') return count;
+                const plans: { key: string; raw: unknown; row: unknown }[] = [];
+                for (const key of keys.slice(i, i + 100)) {
+                    const raw = await db.get(store, key);
+                    if (raw === undefined || isSealedRow(raw)) continue;
+                    const row = await sealRow(store, raw as { id: string }, CLEAR_FIELDS[store]);
+                    if (!isSealedRow(row)) return count; // the vault closed or went away meanwhile
+                    plans.push({ key, raw, row });
+                }
+                if (plans.length === 0) continue;
+                const tx = db.transaction(store, 'readwrite');
+                for (const plan of plans) {
+                    const now = await tx.store.get(plan.key);
+                    if (now !== undefined && !isSealedRow(now) && sameRow(now, plan.raw)) {
+                        await tx.store.put(plan.row as never);
+                        count += 1;
+                    }
+                }
+                await tx.done;
+            }
+        }
+        if (count > 0) logger.info('Sealed records stored in the clear on this device', { records: count });
+        return count;
+    })()
+        .catch(error => {
+            logger.error('Sealing records stored in the clear stopped part-way; it resumes at the next unlock', {
+                error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+            });
+            return 0;
+        })
+        .finally(() => {
+            sealing = null;
+        });
+    return sealing;
+}
+
+// The moment the vault opens, what is still in the clear is sealed.
+onVaultChange(state => {
+    if (state === 'unlocked') void sealPlaintextRows();
+});
+
+// -------------------------------------------------------------
+// Patient Operations
+// -------------------------------------------------------------
+
+export async function savePatient(patient: Patient): Promise<void> {
+    await writeOne('patients', patient);
 }
 
 /** Fetch one patient by id. Returns undefined if no such record exists on this device. */
 export async function getPatient(id: string): Promise<Patient | undefined> {
-    const db = await getDB();
-    return await db.get('patients', id);
+    return readOne('patients', id);
 }
 
 /**
@@ -585,19 +758,18 @@ export async function getPatient(id: string): Promise<Patient | undefined> {
  * as empty, never filled in with fictional patients.
  */
 export async function getAllPatients(): Promise<Patient[]> {
-    const db = await getDB();
-    const patients = await db.getAll('patients');
-    return patients;
+    return readAll('patients');
 }
 
 /**
- * Patients not yet acknowledged by a peer, read from the `by-sync` index.
+ * Patients not yet acknowledged by a peer.
  *
- * This is the backlog a device replays once the mesh relay becomes reachable.
+ * Filtered after reading, not from the `by-sync` index: a sealed record has no
+ * readable field to index, and a boolean is not a valid IndexedDB key anyway
+ * (the index query this replaced threw in browsers).
  */
 export async function getUnsyncedPatients(): Promise<Patient[]> {
-    const db = await getDB();
-    return await db.getAllFromIndex('patients', 'by-sync', false as unknown as IDBValidKey);
+    return (await readAll('patients')).filter(p => !p.isSynced);
 }
 
 /** Remove one patient from this device. Does not propagate to peers. */
@@ -611,16 +783,14 @@ export async function deletePatient(id: string): Promise<void> {
 // -------------------------------------------------------------
 
 export async function getAllReferrals(): Promise<ReferralRecord[]> {
-    const db = await getDB();
-    const refs = await db.getAll('referrals');
+    const refs = await readAll('referrals');
     // Normalised on read as well as on migration: a record that arrived from
     // an older device on the mesh must not reach a screen in the old shape.
     return refs.map(normalizeReferral);
 }
 
 export async function getReferral(id: string): Promise<ReferralRecord | undefined> {
-    const db = await getDB();
-    const ref = await db.get('referrals', id);
+    const ref = await readOne('referrals', id);
     return ref ? normalizeReferral(ref) : undefined;
 }
 
@@ -742,9 +912,8 @@ function auditReferralEvent(ref: ReferralRecord, event: ReferralEvent): Promise<
  * so re-saving the same referral never duplicates one.
  */
 export async function saveReferral(referral: ReferralRecord): Promise<void> {
-    const db = await getDB();
-    const previous: ReferralRecord | undefined = await db.get('referrals', referral.id);
-    await db.put('referrals', referral);
+    const previous: ReferralRecord | undefined = await readOne('referrals', referral.id);
+    await writeOne('referrals', referral);
     const known = new Set((previous?.timeline ?? []).map((e: ReferralEvent) => e.id));
     for (const event of referral.timeline) {
         if (!known.has(event.id)) await auditReferralEvent(referral, event);
@@ -773,33 +942,28 @@ export async function saveReferral(referral: ReferralRecord): Promise<void> {
  */
 export async function saveNotifications(rows: readonly NotificationRecord[]): Promise<NotificationRecord[]> {
     if (rows.length === 0) return [];
+    // Sealed before the transaction; whether a row exists needs no decrypting.
+    const sealed = await Promise.all(rows.map(row => seal('notifications', row)));
     const db = await getDB();
     const tx = db.transaction('notifications', 'readwrite');
     const added: NotificationRecord[] = [];
-    for (const row of rows) {
-        if (await tx.store.get(row.id)) continue;
-        await tx.store.put(row);
-        added.push(row);
+    for (let i = 0; i < rows.length; i++) {
+        if (await tx.store.get(rows[i].id)) continue;
+        await tx.store.put(sealed[i]);
+        added.push(rows[i]);
     }
     await tx.done;
     return added;
 }
 
 export async function getNotifications(): Promise<NotificationRecord[]> {
-    const db = await getDB();
-    const all = await db.getAll('notifications');
+    const all = await readAll('notifications');
     return all.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
 }
 
 export async function markNotificationsRead(ids: readonly string[]): Promise<void> {
     if (ids.length === 0) return;
-    const db = await getDB();
-    const tx = db.transaction('notifications', 'readwrite');
-    for (const id of ids) {
-        const row = await tx.store.get(id);
-        if (row && !row.is_read) await tx.store.put({ ...row, is_read: true });
-    }
-    await tx.done;
+    await updateRows('notifications', ids, row => (row.is_read ? null : { ...row, is_read: true }));
 }
 
 // -------------------------------------------------------------
@@ -927,15 +1091,23 @@ export async function saveMaintenanceTicket(ticket: MaintenanceTicket, change: s
 // -------------------------------------------------------------
 
 export async function getAppointments(facilityId?: string): Promise<Appointment[]> {
-    const db = await getDB();
-    const all = await db.getAll('appointments');
+    const all = await readAll('appointments');
     return facilityId ? all.filter(a => a.facilityId === facilityId) : all;
+}
+
+export async function getAppointment(id: string): Promise<Appointment | undefined> {
+    return readOne('appointments', id);
+}
+
+/** Store an appointment restored from the district service — audited as a restore, not a booking. */
+export async function restoreAppointment(appt: Appointment): Promise<void> {
+    await writeOne('appointments', appt);
+    await logAudit('APPOINTMENT', appt.id, 'RESTORED FROM DISTRICT', { after: { status: appt.status } });
 }
 
 /** Persist a citizen booking and record it in the audit trail. */
 export async function saveAppointment(appt: Appointment): Promise<void> {
-    const db = await getDB();
-    await db.put('appointments', appt);
+    await writeOne('appointments', appt);
     await logAudit('APPOINTMENT', appt.id, 'BOOK', {
         after: { facility: appt.facilityName, date: appt.requestedDate, slot: appt.slot, dept: appt.department },
     });
@@ -944,27 +1116,30 @@ export async function saveAppointment(appt: Appointment): Promise<void> {
 /**
  * Move an appointment through its lifecycle, optionally linking the queue token
  * created when the patient arrives. Throws if the appointment is not found.
+ * Resolves to the appointment as stored, for the upload outbox.
  */
 export async function updateAppointmentStatus(
     id: string,
     status: Appointment['status'],
     patch?: { tokenId?: string }
-): Promise<void> {
-    const db = await getDB();
-    const appt = await db.get('appointments', id);
+): Promise<Appointment> {
+    let previousStatus: Appointment['status'] | undefined;
+    const at = new Date().toISOString();
+    const written = await updateRows('appointments', [id], appt => {
+        previousStatus = appt.status;
+        return { ...appt, status, ...(patch?.tokenId ? { tokenId: patch.tokenId } : {}), updatedAt: at };
+    });
+    const appt = written.get(id);
     // Throw on missing, like the referral/queue mutations: a booking that silently fails
     // to change must not read as confirmed/checked-in on screen while stored otherwise.
     if (!appt) {
         throw new DatabaseError(`Appointment ${id} not found — status not updated to ${status}`);
     }
-    const previousStatus = appt.status;
-    appt.status = status;
-    if (patch?.tokenId) appt.tokenId = patch.tokenId;
-    await db.put('appointments', appt);
     await logAudit('APPOINTMENT', id, `STATUS → ${status}`, {
         before: { status: previousStatus },
         after: { status, ...(patch?.tokenId ? { token: patch.tokenId } : {}) },
     });
+    return appt;
 }
 
 // -------------------------------------------------------------
@@ -972,17 +1147,18 @@ export async function updateAppointmentStatus(
 // -------------------------------------------------------------
 
 export async function getQueueEntries(facilityId?: string): Promise<QueueEntry[]> {
-    const db = await getDB();
-    const entries = await db.getAll('queue');
-    const source = entries;
-    if (!facilityId) return source;
-    return source.filter(q => q.facilityId === facilityId);
+    const entries = await readAll('queue');
+    if (!facilityId) return entries;
+    return entries.filter(q => q.facilityId === facilityId);
+}
+
+export async function getQueueEntry(id: string): Promise<QueueEntry | undefined> {
+    return readOne('queue', id);
 }
 
 /** Persist one OPD queue token. */
 export async function saveQueueEntry(entry: QueueEntry): Promise<void> {
-    const db = await getDB();
-    await db.put('queue', entry);
+    await writeOne('queue', entry);
 }
 
 /**
@@ -996,20 +1172,26 @@ export async function updateQueueStatus(
     id: string,
     status: QueueEntry['status'],
     doctor?: string
-): Promise<void> {
-    const db = await getDB();
-    const q = await db.get('queue', id);
+): Promise<QueueEntry> {
+    let previousStatus: QueueEntry['status'] | undefined;
+    const at = new Date().toISOString();
+    const written = await updateRows('queue', [id], current => {
+        previousStatus = current.status;
+        return {
+            ...current,
+            status,
+            ...(doctor ? { consultingDoctor: doctor } : {}),
+            ...(status === 'IN_CONSULTATION' ? { calledAt: at } : {}),
+            ...(status === 'COMPLETED' ? { completedAt: at } : {}),
+            updatedAt: at,
+        };
+    });
+    const q = written.get(id);
     // Throw rather than return quietly: a token silently failing to move means the board and
     // the stored queue disagree about who has been seen.
     if (!q) {
         throw new DatabaseError(`Queue entry ${id} not found — status not updated to ${status}`);
     }
-    const previousStatus = q.status;
-    q.status = status;
-    if (doctor) q.consultingDoctor = doctor;
-    if (status === 'IN_CONSULTATION') q.calledAt = new Date().toISOString();
-    if (status === 'COMPLETED') q.completedAt = new Date().toISOString();
-    await db.put('queue', q);
     // Token number only, never the patient's name: the audit store is a separate,
     // DHO-readable surface, and entityId already resolves to the queue record that
     // holds the identity. Copying PII across widens exposure for no added traceability.
@@ -1017,6 +1199,7 @@ export async function updateQueueStatus(
         before: { status: previousStatus },
         after: { status, token: q.tokenNumber },
     });
+    return q;
 }
 
 // -------------------------------------------------------------
@@ -1027,6 +1210,25 @@ export async function getAllMedicines(): Promise<MedicineStockItem[]> {
     const db = await getDB();
     const meds = await db.getAll('medicineStock');
     return meds;
+}
+
+export async function getMedicine(id: string): Promise<MedicineStockItem | undefined> {
+    const db = await getDB();
+    return db.get('medicineStock', id);
+}
+
+/**
+ * Store a stock line restored from the district service. Audited as a restore,
+ * not as a count: nobody counted anything on this device.
+ */
+export async function restoreMedicine(medicine: MedicineStockItem): Promise<void> {
+    const db = await getDB();
+    const existing = await db.get('medicineStock', medicine.id);
+    await db.put('medicineStock', medicine);
+    await logAudit('MEDICINE', medicine.id, 'RESTORED FROM DISTRICT', {
+        ...(existing ? { before: { stock: existing.currentStock, status: existing.status } } : {}),
+        after: { name: medicine.name, stock: medicine.currentStock, status: medicine.status },
+    });
 }
 
 /**
@@ -1047,15 +1249,12 @@ export async function saveMedicine(medicine: MedicineStockItem): Promise<void> {
 
 /** Every diagnostic order on this device. */
 export async function getAllDiagnostics(): Promise<DiagnosticOrder[]> {
-    const db = await getDB();
-    const diags = await db.getAll('diagnostics');
-    return diags;
+    return readAll('diagnostics');
 }
 
 /** Persist a diagnostic order or its result. */
 export async function saveDiagnostic(diagnostic: DiagnosticOrder): Promise<void> {
-    const db = await getDB();
-    await db.put('diagnostics', diagnostic);
+    await writeOne('diagnostics', diagnostic);
 }
 
 // -------------------------------------------------------------
@@ -1084,8 +1283,32 @@ export async function saveFacility(facility: Facility): Promise<void> {
 // -------------------------------------------------------------
 
 export async function addToSyncQueue(item: SyncQueueItem): Promise<void> {
+    await writeOne('syncQueue', item);
+}
+
+const changeTime = (t: Date | string | undefined): number => (t === undefined ? NaN : new Date(t).getTime());
+
+/**
+ * Settle a queued upload — remove it once the cloud has it, or store its
+ * retry bookkeeping — but only if it is still the change that was sent. A
+ * patient edited again while the upload was on its way has a newer change
+ * under the same key; removing or rewriting that one would lose the edit at
+ * the district service. Resolves to whether the queue was changed.
+ */
+export async function settleSyncItem(sent: Pick<SyncQueueItem, 'id' | 'createdAt' | 'changeId'>, next: SyncQueueItem | null): Promise<boolean> {
+    const row = next ? await seal('syncQueue', next) : null;
     const db = await getDB();
-    await db.put('syncQueue', item);
+    const tx = db.transaction('syncQueue', 'readwrite');
+    const now = await tx.store.get(sent.id);
+    const same = now !== undefined && (now.changeId || sent.changeId
+        ? now.changeId === sent.changeId
+        : changeTime(now.createdAt) === changeTime(sent.createdAt));
+    if (same) {
+        if (row) await tx.store.put(row);
+        else await tx.store.delete(sent.id);
+    }
+    await tx.done;
+    return same;
 }
 
 /**
@@ -1095,8 +1318,7 @@ export async function addToSyncQueue(item: SyncQueueItem): Promise<void> {
  * them out of order could land an older edit on top of a newer one.
  */
 export async function getSyncQueue(): Promise<SyncQueueItem[]> {
-    const db = await getDB();
-    const items = await db.getAll('syncQueue');
+    const items = await readAll('syncQueue');
     return items.sort(
         (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
     );
@@ -1160,6 +1382,9 @@ export async function resetToDefaultSeed(): Promise<void> {
         ...SEED_MAINTENANCE.map(m => tx.objectStore('maintenanceLog').put(m)),
     ]);
     await tx.done;
+    // The seed is written in the clear inside the transaction (fictional data);
+    // sealed straight after when this device's vault is open.
+    await sealPlaintextRows();
 }
 
 // ── inspection ───────────────────────────────────────────────────────────────
@@ -1174,6 +1399,8 @@ export interface StoreSnapshot {
     rows: unknown[];
     /** True when `count` exceeds what `rows` carries. */
     truncated: boolean;
+    /** How many of `rows` are stored encrypted (shown here decrypted). */
+    sealed: number;
 }
 
 /**
@@ -1200,12 +1427,15 @@ export async function inspectStores(limitPerStore = 25): Promise<StoreSnapshot[]
     const snapshots = await Promise.all(
         names.map(async (name) => {
             const count = await db.count(name);
-            const rows = await db.getAll(name, undefined, limitPerStore);
+            const stored = await db.getAll(name, undefined, limitPerStore);
+            // Shown as the records they are; `sealed` says how they are kept.
+            const rows = isSealedStore(name) ? await Promise.all(stored.map(row => unseal(name, row))) : stored;
             return {
                 name: String(name),
                 count,
                 rows: rows as unknown[],
                 truncated: count > rows.length,
+                sealed: stored.filter(isSealedRow).length,
             };
         })
     );

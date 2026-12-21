@@ -28,6 +28,12 @@
  *                     the district service only; a new phone for that facility
  *                     offers to restore it, and then holds it
  *
+ * Every full page load locks the records on a device (lib/security/vault.ts):
+ * each user opens them with their PIN, as staff would. The check also sees the
+ * records sealed at rest, the DHO's command centre taking its totals from the
+ * district service, its devices panel listing the phones that checked in, and
+ * a deactivated MO's PIN no longer opening their phone's records.
+ *
  * The screens with real data on them are also checked with axe-core.
  * Needs the district service's Python packages and a Chromium Playwright can
  * launch, as check:a11y does.
@@ -185,6 +191,30 @@ try {
         await page.waitForURL(url => !url.pathname.startsWith('/staff/login'), { timeout: 20000 }).catch(() => {});
         return new URL(page.url()).pathname;
     }
+    /**
+     * After a full page load the records are locked: the PIN opens them.
+     * 'opened', 'refused' (the lock stayed), or 'not-locked' (no lock screen came up).
+     */
+    async function openRecords(page, pin) {
+        const field = page.locator('#session-lock-pin');
+        if (!(await field.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false))) return 'not-locked';
+        await field.fill(pin);
+        await page.getByRole('button', { name: /^Open records$/ }).click();
+        return page.locator('#nalammesh-session-lock').waitFor({ state: 'detached', timeout: 20000 }).then(() => 'opened', () => 'refused');
+    }
+    /** Open a page as a signed-in user: a full load, then the PIN. */
+    async function go(page, path, pin) {
+        await page.goto(`${APP}${path}`);
+        const records = await openRecords(page, pin);
+        if (records !== 'opened') throw new Error(`${path}: the records did not open with the PIN (${records})`);
+    }
+    /** What IndexedDB itself holds: sealed rows carry no readable field but their id. */
+    const atRest = page => page.evaluate(async () => {
+        const db = await new Promise((resolve, reject) => { const r = indexedDB.open('nalammesh-rural-db'); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
+        const all = store => new Promise(resolve => { const r = db.transaction(store).objectStore(store).getAll(); r.onsuccess = () => resolve(r.result); });
+        const patients = await all('patients');
+        return { patients: patients.length, sealed: patients.filter(x => x._nmv === 1).length, text: JSON.stringify(patients), waiting: (await all('syncQueue')).length };
+    });
     async function noViolations(page, label) {
         // Every page fades in (app/template.tsx, 0.35 s); measured mid-fade, any
         // text reads as low contrast.
@@ -235,7 +265,7 @@ try {
     const anm = await device('anm');
     check('the ANM signs in by Staff ID and lands on My Dashboard', (await signIn(anm.page, 'ANM-KOT-0001', '482913')) === '/my-dashboard');
     const p = anm.page;
-    await p.goto(`${APP}/opd`);
+    await go(p, '/opd', '482913');
     await p.locator('#opd-name').fill('Test Patient Pemgiri');
     await p.locator('#opd-age').fill('27');
     await p.getByRole('radiogroup', { name: /Gender/ }).getByRole('radio').nth(1).click();
@@ -261,19 +291,22 @@ try {
     await until(async () => toasts.includes('anm: Your triage is recorded'), 'the clinician review', 10000).catch(() => {});
     check('the worker\'s own triage is recorded beside the tool\'s', toasts.includes('anm: Your triage is recorded'), toasts.filter(t => t.startsWith('anm')).join(' | '));
     await noViolations(p, 'OPD triage slip with the worker\'s triage');
+    const anmDisk = await atRest(p);
+    check('the patient\'s record is encrypted on the ANM\'s phone: no name readable in its storage',
+        anmDisk.patients > 0 && anmDisk.sealed === anmDisk.patients && !anmDisk.text.includes('Test Patient Pemgiri'), JSON.stringify({ ...anmDisk, text: anmDisk.text.slice(0, 120) }));
 
     console.log('\n3. RECEIVING MO');
     const mo = await device('mo');
     check('the MO signs in and lands on Referrals', (await signIn(mo.page, 'MO-BHA-0001', '615273')) === '/referrals');
     let onBoard = false;
     for (let i = 0; i < 20 && !onBoard; i++) {
-        await mo.page.goto(`${APP}/incoming`);
+        await go(mo.page, '/incoming', '615273');
         await mo.page.waitForTimeout(1500);
         onBoard = (await mo.page.getByText('Test Patient Pemgiri').count()) > 0;
     }
     check('the patient is on the MO\'s Pre-Arrival Board, from the district service', onBoard);
     if (onBoard) await noViolations(mo.page, 'Pre-Arrival Board');
-    await mo.page.goto(`${APP}/referrals`);
+    await go(mo.page, '/referrals', '615273');
     let referred = false;
     for (let i = 0; i < 20 && !referred; i++) {
         await mo.page.waitForTimeout(1000);
@@ -284,7 +317,25 @@ try {
     console.log('\n4. DISTRICT HEALTH OFFICER');
     const dho = await device('dho');
     check('the DHO signs in and lands on the command centre', (await signIn(dho.page, 'DHO-0001', '739104')) === '/dashboard');
-    await dho.page.goto(`${APP}/audit`);
+    // The command centre's totals come from the district service, not the officer's phone.
+    await go(dho.page, '/dashboard', '739104');
+    const indicators = dho.page.locator('section', { has: dho.page.getByRole('heading', { name: 'District Health Indicators' }) }).last();
+    let fromService = false;
+    for (let i = 0; i < 20 && !fromService; i++) {
+        fromService = /District service/.test(await indicators.innerText().catch(() => ''));
+        if (!fromService) await dho.page.waitForTimeout(1000);
+    }
+    check('the command centre\'s district totals come from the district service', fromService, (await indicators.innerText().catch(() => '')).slice(0, 300));
+    const devicesPanel = dho.page.getByRole('region', { name: 'Devices and unsent records' });
+    let listed = 0;
+    for (let i = 0; i < 20 && listed < 2; i++) {
+        await dho.page.waitForTimeout(1500);
+        if (i % 5 === 4) await go(dho.page, '/dashboard', '739104');
+        listed = await devicesPanel.locator('tbody tr').count().catch(() => 0);
+    }
+    check('…and its devices panel lists the phones that have checked in (the ANM\'s and the MO\'s)', listed >= 2, `${listed} device(s)`);
+    if (fromService) await noViolations(dho.page, 'Command centre with the district service\'s totals');
+    await go(dho.page, '/audit', '739104');
     const accessLog = dho.page.getByRole('region', { name: 'District record service access log' });
     await accessLog.waitFor({ timeout: 20000 }).catch(() => {});
     const logText = (await accessLog.count()) ? await accessLog.innerText() : '';
@@ -292,7 +343,7 @@ try {
         /POST \/api\/v1\/records\/patients/.test(logText) && /patient PAT-/.test(logText), logText.slice(0, 300));
     check('…and the MO reading the PHC\'s pre-arrival board', /GET \/api\/v1\/records\/incoming\?facility_id=phc-bhamragad/.test(logText));
     if (logText) await noViolations(dho.page, 'Audit screen');
-    await dho.page.goto(`${APP}/data`);
+    await go(dho.page, '/data', '739104');
     await dho.page.getByRole('button', { name: /Patient records\s*patient_records/ }).click({ timeout: 20000 }).catch(() => {});
     await dho.page.waitForTimeout(1000);
     check('the Data Inspector reads the district store', (await dho.page.locator('body').innerText()).includes('Test Patient Pemgiri'));
@@ -304,15 +355,11 @@ try {
         reviewed = /Clinician reviews\s*1\s/i.test(await dho.page.locator('body').innerText());
         if (!reviewed) await dho.page.waitForTimeout(1500);
     }
-    const dhoHolds = reviewed ? '' : JSON.stringify(await dho.page.evaluate(async () => {
-        const db = await new Promise((resolve, reject) => { const r = indexedDB.open('nalammesh-rural-db'); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
-        const rows = await new Promise(resolve => { const r = db.transaction('patients').objectStore('patients').getAll(); r.onsuccess = () => resolve(r.result); });
-        return rows.map(x => ({ name: x.name, reviews: (x.triageReviews ?? []).length, updatedAt: x.updatedAt }));
-    }));
+    const dhoHolds = reviewed ? '' : JSON.stringify({ ...(await atRest(dho.page)), text: undefined });
     check('the DHO\'s pilot panel counts that review — an edit made after registration, carried by the relay', reviewed, `DHO device holds ${dhoHolds}`);
 
     console.log('\n5. REVOCATION');
-    await admin.page.goto(`${APP}/admin`);
+    await go(admin.page, '/admin', '135790');
     await admin.page.getByPlaceholder('Search name, staff ID, role, facility').fill('MO-BHA-0001');
     await admin.page.getByRole('button', { name: 'Edit' }).first().click();
     await admin.page.getByLabel('Active').uncheck();
@@ -323,9 +370,18 @@ try {
     const moAgain = await device('mo-again');
     check('the deactivated MO cannot sign in', (await signIn(moAgain.page, 'MO-BHA-0001', '615273')) === '/staff/login');
     await mo.page.waitForTimeout(3000); // past the district service's revocation cache (2 s here)
+    // Asked with the session's own token, as the Pre-Arrival Board asks (at the address the app was built with: its CSP allows only that).
+    const serviceAnswer = await mo.page.evaluate(async district => {
+        const session = JSON.parse(sessionStorage.getItem('nalammesh-staff-session') ?? 'null')?.state?.session;
+        if (!session?.token) return 'no session on the device';
+        const r = await fetch(`${district}/api/v1/records/incoming?facility_id=phc-bhamragad`, { headers: { Authorization: `Bearer ${session.token}` } });
+        return r.status;
+    }, `http://localhost:${districtPort}`);
+    check('the MO\'s open session is refused by the district service', serviceAnswer === 401 || serviceAnswer === 403, String(serviceAnswer));
     await mo.page.goto(`${APP}/incoming`);
-    await mo.page.waitForTimeout(2500);
-    check('the MO\'s open session is refused by the district service', !(await mo.page.locator('body').innerText()).includes('Test Patient Pemgiri'));
+    const moRecords = await openRecords(mo.page, '615273');
+    await mo.page.waitForTimeout(1500);
+    check('…and their PIN no longer opens the records on their phone', moRecords !== 'opened' && !(await mo.page.locator('body').innerText()).includes('Test Patient Pemgiri'), moRecords);
 
     console.log('\n6. RELAY RESTART');
     await stop(relay, relayPort);
@@ -337,13 +393,8 @@ try {
     check('…and the new bootstrap PIN is ignored, since a Super Admin exists', (await signIn((await device('admin-new-pin')).page, 'ADMIN-01', '999999')) === '/staff/login');
 
     console.log('\n7. REPLACEMENT PHONE');
-    const patientsOn = page => page.evaluate(async () => {
-        const db = await new Promise((resolve, reject) => { const r = indexedDB.open('nalammesh-rural-db'); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
-        const all = store => new Promise(resolve => { const r = db.transaction(store).objectStore(store).getAll(); r.onsuccess = () => resolve(r.result); });
-        return { names: (await all('patients')).map(x => x.name), waiting: (await all('syncQueue')).length };
-    });
     await stop(relay, relayPort);
-    await anm.page.goto(`${APP}/opd`);
+    await go(anm.page, '/opd', '482913');
     await anm.page.locator('#opd-name').fill('Second Patient Pemgiri');
     await anm.page.locator('#opd-age').fill('41');
     await anm.page.getByRole('radiogroup', { name: /Gender/ }).getByRole('radio').first().click();
@@ -357,8 +408,8 @@ try {
     await anm.page.locator('input[name="opd-consent-basis"][value="CONSENT"]').check();
     await anm.page.getByRole('button', { name: /Run AI Triage/ }).click();
     await anm.page.getByText(/GEN-\d+/).first().waitFor({ timeout: 60000 }).catch(() => {});
-    await until(async () => (await patientsOn(anm.page)).waiting === 0, 'the upload to the district service', 30000).catch(() => {});
-    check('with the relay down, the new patient still reaches the district service', (await patientsOn(anm.page)).waiting === 0);
+    await until(async () => (await atRest(anm.page)).waiting === 0, 'the upload to the district service', 30000).catch(() => {});
+    check('with the relay down, the new patient still reaches the district service', (await atRest(anm.page)).waiting === 0);
     // The old phone is lost: it must not hand the record over through the relay
     // once the relay is back, or the replacement already holds it and has
     // nothing to restore from the district service.
@@ -375,9 +426,15 @@ try {
         await offer.click();
         await until(async () => toasts.some(t => /^replacement: \d+ patient records? restored from the district service$/.test(t)), 'the restore', 30000).catch(() => {});
     }
-    const held = (await patientsOn(replacement.page)).names;
-    check('…and then holds the patient only the district service had', held.includes('Second Patient Pemgiri'), JSON.stringify(held));
-    check('…as well as the earlier one', held.includes('Test Patient Pemgiri'), JSON.stringify(held));
+    // Read as the app shows them: at rest they are sealed.
+    const today = replacement.page.locator('section', { has: replacement.page.getByRole('heading', { name: 'Patients registered today' }) }).last();
+    await today.getByText('Second Patient Pemgiri').waitFor({ timeout: 15000 }).catch(() => {});
+    const held = await today.innerText().catch(() => '');
+    check('…and then holds the patient only the district service had', held.includes('Second Patient Pemgiri'), held.slice(0, 300));
+    check('…as well as the earlier one', held.includes('Test Patient Pemgiri'), held.slice(0, 300));
+    const replacementDisk = await atRest(replacement.page);
+    check('…sealed at rest, as the old phone held them', replacementDisk.patients >= 2 && replacementDisk.sealed === replacementDisk.patients && !replacementDisk.text.includes('Test Patient Pemgiri') && !replacementDisk.text.includes('Second Patient Pemgiri'),
+        JSON.stringify({ ...replacementDisk, text: replacementDisk.text.slice(0, 120) }));
     check('the offer goes away once nothing is missing', (await replacement.page.getByRole('button', { name: /^Restore \d+ records?$/ }).count()) === 0);
 
     check('no page threw an error', pageErrors.length === 0, pageErrors.join(' | '));

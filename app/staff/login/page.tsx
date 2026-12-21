@@ -21,6 +21,7 @@ import { useFacilityStore } from '@/stores/facilityStore';
 import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { DEMO_LOGIN_USER_IDS, DEMO_PIN, type StaffUser } from '@/lib/auth/users';
 import { signInStaff, signInWithStaffId } from '@/lib/auth/signIn';
+import { openVaultForUser } from '@/lib/security/vault';
 import { PRODUCTION } from '@/lib/config/mode';
 import {
     ROLE_FACILITY_TIERS,
@@ -93,12 +94,13 @@ function LoginForm() {
         setBusy(user.id);
         setError(null);
         const result = await signInStaff(user, enteredPin);
-        setBusy(null);
         if (!result.ok) {
+            setBusy(null);
             setError(result.message);
             return;
         }
-        finishSignIn(user, result);
+        await finishSignIn(user, result, enteredPin);
+        setBusy(null);
     };
 
     /** Staff ID and PIN: how someone signs in on a device that does not know them yet. */
@@ -107,19 +109,37 @@ function LoginForm() {
         setBusy('staff-id');
         setError(null);
         const result = await signInWithStaffId(staffIdText, staffIdPin, users);
-        setBusy(null);
         if (!result.ok) {
+            setBusy(null);
             setError(result.message);
             return;
         }
         // Keep the account on this device; the relay sends its PIN hash on the
         // next sync, so the next sign-in here can be offline.
         if (result.mode === 'NETWORK') await useDirectoryStore.getState().ingest(result.user);
+        const entered = staffIdPin;
         setStaffIdPin('');
-        finishSignIn(result.user, result);
+        await finishSignIn(result.user, result, entered);
+        setBusy(null);
     };
 
-    const finishSignIn = (user: StaffUser, result: { mode: 'NETWORK'; token: string; expiresAt: number } | { mode: 'OFFLINE' }) => {
+    const finishSignIn = async (
+        user: StaffUser,
+        result: { mode: 'NETWORK'; token: string; expiresAt: number } | { mode: 'OFFLINE' },
+        provenPin: string,
+    ) => {
+        // The PIN is proven: open this device's encrypted records with it (or set
+        // them up, on the first sign-in). If it cannot, the session still starts
+        // and the lock screen offers the other ways in (components/auth/SessionLock).
+        try {
+            await openVaultForUser(
+                { userId: user.id, facilityId: user.facilityId },
+                provenPin,
+                result.mode === 'NETWORK' ? result.token : null,
+            );
+        } catch (error) {
+            console.error('Could not open this device\'s records:', error);
+        }
         const facility = facilities.find(f => f.id === user.facilityId);
         login({
             userId: user.id,

@@ -18,6 +18,7 @@
  */
 
 import { getSocket, redialIfGaveUp, relayBaseUrl, relayUsesSockets, reportRelayReachable } from '@/lib/socket';
+import { onVaultChange } from '@/lib/security/vault';
 import { useAuthStore, type StaffSession } from '@/stores/authStore';
 import { blockedAsMixedContent } from '@/lib/cloudEndpoint';
 import { REFERRAL_TIMING } from './config';
@@ -329,6 +330,14 @@ export function startTransport(onReachable: () => void): () => void {
     socket.on('user:update', onUser);
     if (socket.connected) catchUp();
 
+    // What arrived while this device's records were locked could not be stored,
+    // so the catch-up point did not move past it: ask again once they open.
+    const unsubscribeVault = onVaultChange(state => {
+        if (state !== 'unlocked' || !tabToken()) return;
+        if (socket.connected) catchUp();
+        else void poll();
+    });
+
     // Re-identify whenever the tab's user changes, so the relay scopes what it
     // forwards to this socket to what this user may see.
     const unsubscribeSession = useAuthStore.subscribe((state, previous) => {
@@ -383,6 +392,7 @@ export function startTransport(onReachable: () => void): () => void {
     return () => {
         clearInterval(pollTimer);
         unsubscribeSession();
+        unsubscribeVault();
         socket.off('connect', catchUp);
         socket.off('referral:update', onReferral);
         socket.off('resources:update', onResources);

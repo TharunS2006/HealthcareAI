@@ -12,6 +12,7 @@ import { useLanguageStore } from '@/stores/languageStore';
 import { usePatientStore } from '@/stores/patientStore';
 import { useReferralStore } from '@/stores/referralStore';
 import { useFacilityStore } from '@/stores/facilityStore';
+import { useVaultState } from '@/lib/security/useVaultState';
 import GovPanel from '@/components/gov/GovPanel';
 import PortalAside from '@/components/gov/PortalAside';
 import Breadcrumb from '@/components/gov/Breadcrumb';
@@ -34,6 +35,9 @@ export default function Home() {
 
     const isEn = language === 'en';
     const isHi = language === 'hi';
+    // This device's records are encrypted and nobody has opened them: they
+    // cannot be counted, and "0" would be a false figure.
+    const sealed = useVaultState() === 'locked';
 
     useEffect(() => {
         loadPatients();
@@ -214,6 +218,11 @@ export default function Home() {
         stat2Sub: isEn ? 'Sent and not yet closed' : isHi ? 'भेजे गए, अभी बंद नहीं' : 'पाठवलेले, अद्याप बंद नाहीत',
         stat3Label: isEn ? 'High-Risk Pregnancies (ANC)' : isHi ? 'उच्च जोखिम गर्भावस्था (ANC)' : 'उच्च जोखीम गरोदरपणा (ANC)',
         stat3Sub: isEn ? 'Patients with a maternal high-risk flag' : isHi ? 'मातृ उच्च-जोखिम चिह्न वाले मरीज़' : 'माता उच्च-जोखीम चिन्ह असलेले रुग्ण',
+        sealedSub: isEn
+            ? "This device's records are encrypted — staff sign in to see them counted"
+            : isHi
+            ? 'इस डिवाइस के अभिलेख एन्क्रिप्टेड हैं — गिनती देखने के लिए स्टाफ साइन इन करें'
+            : 'या उपकरणावरील नोंदी एन्क्रिप्टेड आहेत — मोजणी पाहण्यासाठी कर्मचारी साइन इन करा',
         stat4Label: isEn ? 'Bed Occupancy' : isHi ? 'बिस्तर अधिभोग' : 'खाटांचा वापर',
         stat4Sub: isEn ? 'Summed across reporting facilities' : isHi ? 'रिपोर्टिंग केंद्रों का योग' : 'नोंद करणाऱ्या केंद्रांची बेरीज',
         modulesHeading: isEn ? 'Operational Healthcare Modules' : isHi ? 'सार्वजनिक स्वास्थ्य प्रणाली विभाग' : 'सार्वजनिक आरोग्य प्रणाली विभाग',
@@ -296,10 +305,14 @@ export default function Home() {
                         </thead>
                         <tbody className="text-[12.5px]">
                             {[
-                                [pageTexts.stat1Label, String(seenTodayCount), pageTexts.stat1Sub],
-                                [pageTexts.stat2Label, String(activeReferralsCount),
-                                    `${pageTexts.stat2Sub} · ${inTransit} ${isEn ? 'patients in transit' : isHi ? 'मरीज़ मार्ग पर' : 'रुग्ण मार्गावर'}`],
-                                [pageTexts.stat3Label, String(maternalHighRiskCount), pageTexts.stat3Sub],
+                                ...(sealed
+                                    ? [pageTexts.stat1Label, pageTexts.stat2Label, pageTexts.stat3Label].map(label => [label, '—', pageTexts.sealedSub])
+                                    : [
+                                        [pageTexts.stat1Label, String(seenTodayCount), pageTexts.stat1Sub],
+                                        [pageTexts.stat2Label, String(activeReferralsCount),
+                                            `${pageTexts.stat2Sub} · ${inTransit} ${isEn ? 'patients in transit' : isHi ? 'मरीज़ मार्ग पर' : 'रुग्ण मार्गावर'}`],
+                                        [pageTexts.stat3Label, String(maternalHighRiskCount), pageTexts.stat3Sub],
+                                    ]),
                                 [pageTexts.stat4Label,
                                     bedPct === null ? noData : `${bedPct}%`,
                                     bedTotal > 0

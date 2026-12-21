@@ -14,6 +14,17 @@ import { getUsers, saveUser, storeFromMesh } from '@/lib/db';
 import { SEED_USERS, type StaffUser } from '@/lib/auth/users';
 import { PRODUCTION } from '@/lib/config/mode';
 import { publishUser, type WireActor } from '@/lib/referrals/transport';
+import { forgetVaultUser, mayKeepCopyFor } from '@/lib/security/vault';
+
+/**
+ * A deactivated account, or one re-posted away from the facility this
+ * device's records belong to, loses its copy of the key to them. Judged on
+ * the directory's posting, not on whether this sync carried the PIN hash:
+ * the relay leaves hashes out by who is asking, not by who may keep them.
+ */
+function retireVaultCopy(user: StaffUser): void {
+    if (!user.active || !mayKeepCopyFor({ userId: user.id, facilityId: user.facilityId })) void forgetVaultUser(user.id);
+}
 
 interface DirectoryStore {
     users: StaffUser[];
@@ -44,6 +55,7 @@ export const useDirectoryStore = create<DirectoryStore>((set, get) => ({
     upsert: async (user, actor) => {
         await saveUser(user);
         set(state => ({ users: [...state.users.filter(u => u.id !== user.id), user] }));
+        retireVaultCopy(user);
         void publishUser(user, actor);
     },
 
@@ -57,5 +69,6 @@ export const useDirectoryStore = create<DirectoryStore>((set, get) => ({
             return;
         }
         set(state => ({ users: [...state.users.filter(u => u.id !== user.id), user] }));
+        retireVaultCopy(user);
     },
 }));

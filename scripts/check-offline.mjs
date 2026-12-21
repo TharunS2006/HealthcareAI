@@ -7,7 +7,9 @@
  * outright — not a DevTools toggle, which has let requests through before —
  * and opens each screen below with a full page load, as after a phone restart.
  * Each must start (the app's JavaScript runs), stay on its own address, and
- * fetch no build file it does not have.
+ * fetch no build file it does not have. A full load locks the records on the
+ * device (lib/security/vault.ts): the PIN must open them with no network at
+ * all, as it must for an ANM whose phone restarted out of signal.
  *
  * It needs an evaluation build (the default: it has the demo accounts) and a
  * Chromium that Playwright can launch, as check:a11y does.
@@ -49,6 +51,18 @@ const server = createServer(async (req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const BASE = `http://127.0.0.1:${server.address().port}`;
 
+// lib/auth/users.ts DEMO_PIN: the evaluation accounts' public PIN.
+const DEMO_PIN = '2468';
+
+/** After a full load the records are locked: open them with the PIN. 'not-locked' when there was no lock screen. */
+async function openRecords(page) {
+    const field = page.locator('#session-lock-pin');
+    if (!(await field.waitFor({ state: 'visible', timeout: 6000 }).then(() => true, () => false))) return 'not-locked';
+    await field.fill(DEMO_PIN);
+    await page.getByRole('button', { name: /^Open records$/ }).click();
+    return page.locator('#nalammesh-session-lock').waitFor({ state: 'detached', timeout: 20000 }).then(() => 'opened', () => 'refused');
+}
+
 const browser = await chromium.launch();
 let failed = 0;
 try {
@@ -86,6 +100,7 @@ try {
         page.on('response', onResponse);
         let error = '';
         await page.goto(`${BASE}${route}`, { waitUntil: 'load', timeout: 20000 }).catch(e => { error = e.message.split('\n')[0]; });
+        const records = error ? 'not-locked' : await openRecords(page);
         await page.waitForTimeout(1500);
         const state = await page.evaluate(() => ({
             path: location.pathname,
@@ -97,13 +112,15 @@ try {
 
         const problems = [
             error,
+            records === 'not-locked' && 'the page load did not lock the records',
+            records === 'refused' && 'the PIN did not open the records offline',
             !state.started && 'the app did not start',
             state.offlinePage && 'served the "not available offline" page',
             state.path !== route && `ended on ${state.path}`,
             missing.length > 0 && `${missing.length} build file(s) missing, e.g. ${missing.slice(0, 2).join(', ')}`,
         ].filter(Boolean);
         if (problems.length) failed += 1;
-        console.log(` ${problems.length ? 'FAIL' : 'PASS'} ${route}${problems.length ? ` — ${problems.join('; ')}` : ''}`);
+        console.log(` ${problems.length ? 'FAIL' : 'PASS'} ${route}${problems.length ? ` — ${problems.join('; ')}` : ' (records opened offline with the PIN)'}`);
     }
 } finally {
     await browser.close();

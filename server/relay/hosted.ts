@@ -12,7 +12,7 @@
  */
 
 import express from 'express';
-import { createRelay } from './app';
+import { createRelay, districtDeviceRecordsFromEnv } from './app';
 import { resolveAuthSecret } from './auth';
 import { storeFromEnv } from './store';
 import { abdmConfigFromEnv, createAbdmClient } from './abha';
@@ -52,6 +52,8 @@ export function createHostedApp(env: NodeJS.ProcessEnv = process.env, log: (mess
         secret: resolveAuthSecret({ ...env, VERCEL: env.VERCEL ?? '1' }),
         abdm: abdmConfig ? createAbdmClient(abdmConfig) : null,
         bhashini: bhashiniConfig ? createBhashiniClient(bhashiniConfig) : null,
+        escrowSecret: env.NALAMMESH_VAULT_ESCROW_SECRET ?? null,
+        districtDeviceRecords: districtDeviceRecordsFromEnv(env.NALAMMESH_DISTRICT_DEVICE_RECORDS),
         log,
     }).app;
 }

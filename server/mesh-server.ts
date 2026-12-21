@@ -9,7 +9,7 @@
 
 import { createServer } from 'http';
 import { Server as SocketIO } from 'socket.io';
-import { createRelay } from './relay/app';
+import { createRelay, districtDeviceRecordsFromEnv } from './relay/app';
 import { resolveAuthSecret } from './relay/auth';
 import { storeFromEnv } from './relay/store';
 import { abdmConfigFromEnv, createAbdmClient } from './relay/abha';
@@ -54,6 +54,8 @@ const relay = createRelay({
     bootstrapAdmin: mode.bootstrapAdmin,
     abdm: abdmConfig ? createAbdmClient(abdmConfig) : null,
     bhashini: bhashiniConfig ? createBhashiniClient(bhashiniConfig) : null,
+    escrowSecret: process.env.NALAMMESH_VAULT_ESCROW_SECRET ?? null,
+    districtDeviceRecords: districtDeviceRecordsFromEnv(process.env.NALAMMESH_DISTRICT_DEVICE_RECORDS),
 });
 const httpServer = createServer(relay.app);
 io.attach(httpServer);
