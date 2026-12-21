@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Patient } from '@/types/patient';
 import { generateFHIRBundle } from '@/lib/fhir';
+import { saveTextFile } from '@/lib/native/files';
 import Icon from '@/components/gov/Icon';
 import toast from 'react-hot-toast';
 
@@ -35,22 +36,20 @@ export default function FHIRModal({ patient, isOpen, onClose }: FHIRModalProps) 
         setTimeout(() => setCopied(false), 3000);
     };
 
-    const handleDownload = () => {
-        const blob = new Blob([jsonString], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `FHIR-R4-ABDM-${patient.id}.json`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        toast.success(`Downloaded FHIR-R4-ABDM-${patient.id}.json`);
+    // A download in a browser; the share sheet in the Android and iOS apps.
+    const handleDownload = async () => {
+        const name = `FHIR-R4-ABDM-${patient.id}.json`;
+        try {
+            const outcome = await saveTextFile(name, jsonString, 'application/json');
+            if (outcome === 'downloaded') toast.success(`Downloaded ${name}`);
+        } catch {
+            toast.error('The FHIR bundle could not be saved — use Copy instead');
+        }
     };
 
     return (
         <AnimatePresence>
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 overflow-y-auto">
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-safe-4 bg-black/70 overflow-y-auto">
                 <motion.div
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
@@ -127,7 +126,7 @@ export default function FHIRModal({ patient, isOpen, onClose }: FHIRModalProps) 
                                 <span>{copied ? 'Copied' : 'Copy JSON'}</span>
                             </button>
                             <button
-                                onClick={handleDownload}
+                                onClick={() => void handleDownload()}
                                 className="px-3.5 py-1.5 bg-emerald-deep hover:bg-emerald-800 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-sm"
                             >
                                 <Icon name="download" className="w-3.5 h-3.5" />

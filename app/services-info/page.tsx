@@ -137,12 +137,12 @@ export default function ServicesInfoPage() {
                         <label htmlFor="services-facility" className="text-xs font-bold text-txt-secondary uppercase tracking-wider block mb-2">
                             {txt.chooseFacility}
                         </label>
-                        <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
+                        <div className="flex flex-wrap gap-3 items-center">
                             <select
                                 id="services-facility"
                                 value={facilityId}
                                 onChange={(e) => setFacilityId(e.target.value)}
-                                className="px-3.5 py-2 bg-gray-50 border border-border-subtle rounded-xl text-sm w-full sm:w-96 focus:outline-none focus:ring-2 focus:ring-emerald-deep"
+                                className="px-3.5 py-2 bg-gray-50 border border-border-subtle rounded-xl text-sm w-full sm:w-96 max-w-full focus:outline-none focus:ring-2 focus:ring-emerald-deep"
                             >
                                 {FACILITY_NETWORK.map(f => (
                                     <option key={f.id} value={f.id}>
@@ -157,7 +157,7 @@ export default function ServicesInfoPage() {
                     </div>
 
                     {/* Three panels */}
-                    <div className="grid lg:grid-cols-3 gap-6">
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
                         {/* 1. Services offered */}
                         <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}

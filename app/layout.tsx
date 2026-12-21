@@ -24,6 +24,7 @@ import NetworkSignIn from "@/components/auth/NetworkSignIn";
 import SessionLock from "@/components/auth/SessionLock";
 import ReferralRuntime from "@/components/referrals/ReferralRuntime";
 import NativeDeepLink from "@/components/shared/NativeDeepLink";
+import NativeApp from "@/components/shared/NativeApp";
 import EvaluationBanner from "@/components/gov/EvaluationBanner";
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
 import { Toaster } from 'react-hot-toast';
@@ -33,6 +34,10 @@ export const viewport: Viewport = {
     width: "device-width",
     initialScale: 1,
     maximumScale: 5,
+    // The page runs under the status bar, a notch and the home indicator, and
+    // pads itself by the safe areas (app/globals.css): the Android and iOS apps
+    // draw edge to edge, and so does Safari in landscape.
+    viewportFit: "cover",
     themeColor: "#1F3A6E",
 };
 
@@ -75,6 +80,7 @@ export default function RootLayout({
 
                 {/* Portal header, laid out to GIGW 3.0 */}
                 <NativeDeepLink />
+                <NativeApp />
                 <GovPortalHeader />
                 <EvaluationBanner />
                 <NetworkSignIn />
@@ -109,9 +115,15 @@ export default function RootLayout({
                     elsewhere cannot leave a patient screen uncovered. */}
                 <SessionLock />
 
-                {/* Toast Notification Provider */}
+                {/* Toast Notification Provider, kept clear of the status bar and a notch */}
                 <Toaster
                     position="top-right"
+                    containerStyle={{
+                        top: 'calc(16px + var(--sat))',
+                        right: 'calc(16px + var(--sar))',
+                        bottom: 'calc(16px + var(--sab))',
+                        left: 'calc(16px + var(--sal))',
+                    }}
                     toastOptions={{
                         duration: 4000,
                         style: {
@@ -121,6 +133,14 @@ export default function RootLayout({
                         },
                     }}
                 />
+
+                {/* Behind the status bar (and Android's navigation bar) in the apps:
+                    a navy strip, so the light system icons stay readable over any
+                    page. Zero size in a browser (app/globals.css). */}
+                <div className="system-bar-backdrop system-bar-backdrop--top" aria-hidden="true" />
+                <div className="system-bar-backdrop system-bar-backdrop--bottom" aria-hidden="true" />
+                <div className="system-bar-backdrop system-bar-backdrop--left" aria-hidden="true" />
+                <div className="system-bar-backdrop system-bar-backdrop--right" aria-hidden="true" />
             </body>
         </html>
     );

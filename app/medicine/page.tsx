@@ -17,6 +17,7 @@ import { useSession } from '@/lib/auth/session';
 import { scopeToFacility } from '@/lib/auth/permissions';
 import { districtSuffix } from '@/lib/config/deployment';
 import { requisitionCsv, requisitionLines, type StockMovementKind } from '@/lib/stock/movement';
+import { saveTextFile } from '@/lib/native/files';
 
 export default function MedicinePage() {
     const {
@@ -98,16 +99,15 @@ export default function MedicinePage() {
         }
     };
 
-    const downloadRequisition = () => {
-        const url = URL.createObjectURL(new Blob([requisitionCsv(reorder)], { type: 'text/csv;charset=utf-8' }));
-        const a = document.createElement('a');
+    // A download in a browser; the share sheet in the Android and iOS apps.
+    const downloadRequisition = async () => {
         const d = new Date();
-        a.href = url;
-        a.download = `reorder-list-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.csv`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        const name = `reorder-list-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.csv`;
+        try {
+            await saveTextFile(name, requisitionCsv(reorder), 'text/csv;charset=utf-8');
+        } catch {
+            toast.error(isEn ? 'The reorder list could not be saved — use Copy instead' : isHi ? 'पुनः मांग सूची सहेजी नहीं जा सकी — कॉपी करें' : 'पुनर्मागणी यादी जतन झाली नाही — कॉपी वापरा');
+        }
     };
 
     const handleSaveLabResult = async (e: React.FormEvent) => {
@@ -225,7 +225,7 @@ export default function MedicinePage() {
                                     <button type="button" onClick={copyRequisition} disabled={reorder.length === 0} className="gov-btn gov-btn-secondary text-xs disabled:opacity-50">
                                         {isEn ? 'Copy list' : isHi ? 'सूची कॉपी करें' : 'यादी कॉपी करा'}
                                     </button>
-                                    <button type="button" onClick={downloadRequisition} disabled={reorder.length === 0} className="gov-btn gov-btn-primary text-xs disabled:opacity-50">
+                                    <button type="button" onClick={() => void downloadRequisition()} disabled={reorder.length === 0} className="gov-btn gov-btn-primary text-xs disabled:opacity-50">
                                         {isEn ? 'Download CSV' : isHi ? 'CSV डाउनलोड करें' : 'CSV डाउनलोड करा'}
                                     </button>
                                 </div>
@@ -267,7 +267,7 @@ export default function MedicinePage() {
                     )}
 
                     {/* 3-Column Layout */}
-                    <div className="grid lg:grid-cols-12 gap-6">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
 
                         {/* Column 1 (7 cols): Medicine Stock Table */}
                         <div className="lg:col-span-7 surface-card p-5 space-y-4">
@@ -407,7 +407,7 @@ export default function MedicinePage() {
 
                     {/* Stock movement: a counted receipt or issue — the only way a balance changes. */}
                     {movementFor && (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
+                        <div className="fixed inset-0 z-50 flex items-center justify-center p-safe-4 bg-black/60">
                             <form onSubmit={saveMovement} role="dialog" aria-modal="true" aria-labelledby="movement-title" className="bg-white rounded p-6 max-w-md w-full shadow-xl space-y-4">
                                 <h3 id="movement-title" className="text-base font-black text-[#1F3A6E]">
                                     {txt.restockAction}: {movementFor.name}
@@ -473,7 +473,7 @@ export default function MedicinePage() {
 
                     {/* Result Entry Modal */}
                     {selectedDiag && (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
+                        <div className="fixed inset-0 z-50 flex items-center justify-center p-safe-4 bg-black/60">
                             <div className="bg-white rounded p-6 max-w-md w-full shadow-xl space-y-4">
                                 <h3 className="text-base font-black text-[#1F3A6E]">
                                     {txt.resultsEntryTitle}: {selectedDiag.testName}

@@ -201,8 +201,10 @@ export default function MobileMenu() {
 
     return (
         <>
-            {/* Top Mobile Bar */}
-            <div className="md:hidden flex items-center justify-between p-3 bg-white border-b border-slate-300 sticky top-0 z-40">
+            {/* Top Mobile Bar — on a phone the portal header scrolls away and this
+                bar stays, just below the status bar in the Android and iOS apps
+                (.mobile-menu-bar, app/globals.css). */}
+            <div className="mobile-menu-bar md:hidden flex items-center justify-between p-3 bg-white border-b border-slate-300 sticky z-40">
                 <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-emerald-700" />
                     <div>
@@ -236,42 +238,42 @@ export default function MobileMenu() {
                         </svg>
                     </button>
                 </div>
-            </div>
 
-            {/* Mobile Drawer */}
-            <AnimatePresence>
-                {isOpen && (
-                    <motion.div
-                        initial={{ opacity: 0, y: -10 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -10 }}
-                        className="md:hidden fixed inset-x-0 top-[53px] bg-white border-b border-slate-300 shadow-xl z-40 max-h-[85vh] overflow-y-auto"
-                    >
-                        <div className="p-3 space-y-1">
-                            {navItems.map((item) => {
-                                const isActive = pathname === item.href;
-                                return (
-                                    <Link
-                                        key={item.href}
-                                        href={item.href}
-                                        onClick={() => setIsOpen(false)}
-                                        className={`flex items-center gap-3 px-3.5 py-2.5 rounded text-xs font-semibold transition-all ${
-                                            isActive
-                                                ? 'bg-[#1F3A6E] text-white font-bold'
-                                                : 'text-slate-700 hover:bg-slate-100'
-                                        }`}
-                                    >
-                                        <span className={isActive ? 'text-white' : 'text-slate-600'}>
-                                            {item.icon}
-                                        </span>
-                                        <span>{item.label}</span>
-                                    </Link>
-                                );
-                            })}
-                        </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
+                {/* Mobile Drawer — hangs from the bar, wherever the bar is on screen. */}
+                <AnimatePresence>
+                    {isOpen && (
+                        <motion.div
+                            initial={{ opacity: 0, y: -10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -10 }}
+                            className="md:hidden absolute inset-x-0 top-full bg-white border-b border-slate-300 shadow-xl z-40 max-h-[75vh] overflow-y-auto"
+                        >
+                            <div className="p-3 space-y-1">
+                                {navItems.map((item) => {
+                                    const isActive = pathname === item.href;
+                                    return (
+                                        <Link
+                                            key={item.href}
+                                            href={item.href}
+                                            onClick={() => setIsOpen(false)}
+                                            className={`flex items-center gap-3 px-3.5 py-2.5 rounded text-xs font-semibold transition-all ${
+                                                isActive
+                                                    ? 'bg-[#1F3A6E] text-white font-bold'
+                                                    : 'text-slate-700 hover:bg-slate-100'
+                                            }`}
+                                        >
+                                            <span className={isActive ? 'text-white' : 'text-slate-600'}>
+                                                {item.icon}
+                                            </span>
+                                            <span>{item.label}</span>
+                                        </Link>
+                                    );
+                                })}
+                            </div>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
+            </div>
         </>
     );
 }

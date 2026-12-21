@@ -366,7 +366,7 @@ export default function DashboardPage() {
                     </GovPanel>
 
                     {/* Row 2: Facility Hierarchy Tree (Left) & High-Risk Alerts (Right) */}
-                    <div className="grid lg:grid-cols-12 gap-6">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
 
                         {/* Facility Hierarchy Tree (7 cols) */}
                         <div className="lg:col-span-7 bg-white p-5 rounded border border-slate-300 shadow-sm flex flex-col">
@@ -469,7 +469,7 @@ export default function DashboardPage() {
                             <span className="text-xs text-txt-muted font-bold">{txt.quarterlyTarget}</span>
                         </div>
 
-                        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
                             {/* Referral Completion Rate */}
                             <div className="space-y-2">
                                 <div className="flex justify-between text-xs font-bold">
@@ -533,7 +533,7 @@ export default function DashboardPage() {
                     </div>
 
                     {/* Row 4: Danger-Sign Cascade & Travel Burden Avoided */}
-                    <div className="grid lg:grid-cols-2 gap-6">
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 
                         {/* Mortality-prevention cascade telemetry */}
                         <div className="bg-white rounded border border-slate-300 shadow-sm">

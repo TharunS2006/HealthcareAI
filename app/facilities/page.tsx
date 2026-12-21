@@ -204,7 +204,7 @@ export default function FacilitiesPage() {
                     </div>
 
                     {/* 2-Column Split: Facility List (Left 7) & Live Detail Dossier (Right 5) */}
-                    <div className="grid lg:grid-cols-12 gap-6">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
 
                         {/* Left Column (7 cols): Facilities List */}
                         <div className="lg:col-span-7 space-y-3">

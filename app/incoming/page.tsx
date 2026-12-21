@@ -118,8 +118,8 @@ export default function IncomingPage() {
                             </p>
                         </div>
 
-                        <div className="flex items-end gap-3">
-                            <label className="block">
+                        <div className="flex items-end gap-3 w-full lg:w-auto">
+                            <label className="block min-w-0 flex-1 lg:flex-none">
                                 <span className="block text-[10px] font-bold uppercase tracking-wider text-txt-muted mb-1">
                                     Receiving facility
                                 </span>
@@ -129,7 +129,7 @@ export default function IncomingPage() {
                                     onChange={(e) => setFacilityId(e.target.value)}
                                     disabled={Boolean(pinned)}
                                     title={pinned ? 'Your own facility — other facilities are visible to district roles only' : undefined}
-                                    className="border border-border-subtle bg-white px-3 py-2 text-sm min-w-[230px] disabled:bg-slate-50"
+                                    className="border border-border-subtle bg-white px-3 py-2 text-sm w-full lg:w-auto lg:min-w-[230px] disabled:bg-slate-50"
                                 >
                                     {FACILITY_NETWORK.map((f) => (
                                         <option key={f.id} value={f.id}>

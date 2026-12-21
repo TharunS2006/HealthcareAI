@@ -61,6 +61,16 @@
   /* Fonts */
   --font-sans: 'Noto Sans', 'Noto Sans Devanagari', Arial, Helvetica, sans-serif;
   --font-mono: 'JetBrains Mono', 'Courier New', monospace;
+
+  /* Safe areas: what the status bar, a notch or Dynamic Island, the home
+     indicator and Android's navigation bar cover. The Android and iOS apps
+     draw behind all of them (capacitor.config.ts, SystemBars). Capacitor sets
+     --safe-area-inset-* on Android; iOS, and Safari with viewport-fit=cover,
+     report env(). All four are 0 in an ordinary browser window. */
+  --sat: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --sar: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+  --sab: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --sal: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
 }
 
 /* High Contrast Mode (GIGW 3.0 Mandatory) */
@@ -93,7 +103,43 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   line-height: 1.55;
+  /* Start below the status bar, and clear a notch or a side navigation bar in landscape. */
+  padding-top: var(--sat);
+  padding-left: var(--sal);
+  padding-right: var(--sar);
 }
+
+/* ═══════════════════════════════════════
+   System bars (Android and iOS apps)
+   ═══════════════════════════════════════ */
+
+/* The status bar's strip, in the navy of the header's top strip, so its light
+   icons stay readable however far the page has scrolled (app/layout.tsx).
+   Zero high in a browser. */
+.system-bar-backdrop {
+  position: fixed;
+  z-index: 10001; /* above the session lock (10000), which is navy too */
+  pointer-events: none;
+  background: #11223F;
+}
+.system-bar-backdrop--top { top: 0; left: 0; right: 0; height: var(--sat); }
+.system-bar-backdrop--bottom,
+.system-bar-backdrop--left,
+.system-bar-backdrop--right { display: none; }
+
+/* Android's navigation bar (three buttons, or the gesture handle) gets the
+   same navy strip and light icons wherever it is; on iPhone and iPad the page
+   runs under the home indicator, which picks its own colour. */
+html[data-platform="android"] .system-bar-backdrop--bottom { display: block; bottom: 0; left: 0; right: 0; height: var(--sab); }
+html[data-platform="android"] .system-bar-backdrop--left { display: block; top: 0; bottom: 0; left: 0; width: var(--sal); }
+html[data-platform="android"] .system-bar-backdrop--right { display: block; top: 0; bottom: 0; right: 0; width: var(--sar); }
+
+/* The phone menu bar (components/shared/MobileMenu.tsx) sticks just below
+   the status bar. Where a page puts it inside its own scroll container (a
+   <main class="overflow-y-auto">) it never reaches the top of the screen, and
+   the offset would only push it down over the page. */
+.mobile-menu-bar { top: var(--sat); }
+.overflow-y-auto > .mobile-menu-bar { top: 0; }
 
 /* ═══════════════════════════════════════
    National Tricolor Stripe (3px GIGW Bar)
@@ -120,7 +166,7 @@ body {
 }
 
 .skip-to-content:focus {
-  top: 0;
+  top: var(--sat);
 }
 
 /* Accessibility Focus Ring */
@@ -134,6 +180,25 @@ body {
    ═══════════════════════════════════════ */
 
 @layer utilities {
+
+  /* A full-screen overlay's padding, at least the safe area on each side:
+     a dialog never opens under the status bar, a notch or the home indicator. */
+  .p-safe-2 { padding: max(0.5rem, var(--sat)) max(0.5rem, var(--sar)) max(0.5rem, var(--sab)) max(0.5rem, var(--sal)); }
+  .p-safe-4 { padding: max(1rem, var(--sat)) max(1rem, var(--sar)) max(1rem, var(--sab)) max(1rem, var(--sal)); }
+  .p-safe-6 { padding: max(1.5rem, var(--sat)) max(1.5rem, var(--sar)) max(1.5rem, var(--sab)) max(1.5rem, var(--sal)); }
+  .p-safe-8 { padding: max(2rem, var(--sat)) max(2rem, var(--sar)) max(2rem, var(--sab)) max(2rem, var(--sal)); }
+
+  /* Small header controls get a finger-sized target on touch screens
+     (WCAG 2.2 target size); a mouse keeps the compact strip. */
+  @media (pointer: coarse) {
+    .touch-target {
+      min-height: 32px;
+      min-width: 32px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+  }
 
   /* Institutional Government Card (Clean, dense, structured) */
   .surface-card,

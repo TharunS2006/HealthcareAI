@@ -126,7 +126,7 @@ export default function GovPortalHeader() {
     };
 
     return (
-        <header className="w-full bg-white border-b border-slate-300 font-sans select-none sticky top-0 z-50 shadow-sm">
+        <header className="w-full bg-white border-b border-slate-300 font-sans select-none md:sticky md:top-[var(--sat)] z-50 shadow-sm">
             {/* Authentic Indian National Tricolor Ribbon */}
             <div className="h-1 w-full flex">
                 <div className="w-1/3 bg-[#FF9933]" />
@@ -141,23 +141,23 @@ export default function GovPortalHeader() {
                         wide beside the controls; it shows from sm up, and the portal title
                         below names the department on every screen. */}
                     <div className="flex items-center gap-2 font-medium tracking-wide min-w-0">
-                        <span className="text-amber-400 font-bold whitespace-nowrap">{i18nTexts.stateGov}</span>
+                        <span className="text-amber-400 font-bold truncate">{i18nTexts.stateGov}</span>
                         <span className="text-slate-400 hidden sm:inline">|</span>
                         <span className="hidden sm:inline truncate">{i18nTexts.dept}</span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                         {/* Skip link lives once in app/layout.tsx — a second one competes as a landmark. */}
                         <button
                             onClick={toggleFontSize}
-                            className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 cursor-pointer"
+                            className="touch-target px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 cursor-pointer"
                             title="Text Size Toggle (A / A+)"
                         >
                             {fontSize === 'normal' ? 'A+' : 'A'}
                         </button>
                         <button
                             onClick={toggleContrast}
-                            className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-600 cursor-pointer"
+                            className="touch-target px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-600 cursor-pointer"
                             title="High Contrast Mode"
                         >
                             {isEn ? 'A' : 'अ'}
@@ -167,7 +167,7 @@ export default function GovPortalHeader() {
                         <div className="flex items-center gap-1 bg-slate-900/80 p-0.5 rounded border border-slate-700">
                             <button
                                 onClick={() => setLanguage('mr')}
-                                className={`px-2.5 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer ${
+                                className={`touch-target px-2.5 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer ${
                                     language === 'mr' ? 'bg-amber-500 text-slate-950 font-black shadow-sm' : 'text-slate-300 hover:text-white'
                                 }`}
                             >
@@ -175,7 +175,7 @@ export default function GovPortalHeader() {
                             </button>
                             <button
                                 onClick={() => setLanguage('hi')}
-                                className={`px-2.5 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer ${
+                                className={`touch-target px-2.5 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer ${
                                     language === 'hi' ? 'bg-amber-500 text-slate-950 font-black shadow-sm' : 'text-slate-300 hover:text-white'
                                 }`}
                             >
@@ -183,7 +183,7 @@ export default function GovPortalHeader() {
                             </button>
                             <button
                                 onClick={() => setLanguage('en')}
-                                className={`px-2.5 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer ${
+                                className={`touch-target px-2.5 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer ${
                                     language === 'en' ? 'bg-amber-500 text-slate-950 font-black shadow-sm' : 'text-slate-300 hover:text-white'
                                 }`}
                             >

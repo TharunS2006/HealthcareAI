@@ -14,6 +14,7 @@ import { useReferralStore } from '@/stores/referralStore';
 import { mergeRecords, pilotCsv, pilotSummary } from '@/lib/pilot/metrics';
 import { fetchAllStoreRecords } from '@/lib/sync/cloudRecords';
 import type { Patient, ReferralRecord } from '@/types/patient';
+import { saveTextFile } from '@/lib/native/files';
 
 type Source =
     | { kind: 'loading' }
@@ -67,14 +68,15 @@ export default function PilotStudyPanel() {
     );
     const s = useMemo(() => pilotSummary(data.patients, data.referrals), [data]);
 
-    const download = () => {
-        const blob = new Blob([pilotCsv(data.patients, data.referrals)], { type: 'text/csv;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `nalammesh-pilot-${new Date().toISOString().slice(0, 10)}.csv`;
-        a.click();
-        URL.revokeObjectURL(url);
+    // A download in a browser; the share sheet in the Android and iOS apps.
+    const [saveFailed, setSaveFailed] = useState(false);
+    const download = async () => {
+        setSaveFailed(false);
+        try {
+            await saveTextFile(`nalammesh-pilot-${new Date().toISOString().slice(0, 10)}.csv`, pilotCsv(data.patients, data.referrals), 'text/csv;charset=utf-8');
+        } catch {
+            setSaveFailed(true);
+        }
     };
 
     const tiles = [
@@ -101,6 +103,11 @@ export default function PilotStudyPanel() {
                         {source.kind === 'district' && `From the district service (${source.patients.length} patient records, ${source.referrals.length} referrals) and this device.`}
                         {source.kind === 'device' && `From this device only — ${source.reason}. Records this device has not received are missing; refresh before exporting.`}
                     </p>
+                    {saveFailed && (
+                        <p role="alert" className="text-[0.6875rem] font-bold text-red-700 mt-1">
+                            The CSV could not be saved on this device. Try again.
+                        </p>
+                    )}
                 </div>
                 <div className="flex gap-2">
                     <button
@@ -113,7 +120,7 @@ export default function PilotStudyPanel() {
                     </button>
                     <button
                         type="button"
-                        onClick={download}
+                        onClick={() => void download()}
                         disabled={s.reviews === 0 || source.kind === 'loading'}
                         className="border border-gov-navy bg-gov-navy px-3 py-2 text-xs font-bold text-white hover:bg-gov-navy-hover disabled:opacity-60"
                     >

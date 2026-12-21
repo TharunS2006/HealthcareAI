@@ -389,7 +389,7 @@ export default function DiagnosticsPage() {
 
                     {/* Result Entry Modal */}
                     {showResultModal && selectedTest && (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
+                        <div className="fixed inset-0 z-50 flex items-center justify-center p-safe-4 bg-black/60">
                             <div className="bg-white rounded p-6 max-w-lg w-full shadow-xl space-y-4">
                                 <div className="flex justify-between items-center border-b pb-3">
                                     <div>
@@ -458,7 +458,7 @@ export default function DiagnosticsPage() {
 
                     {/* New Order Modal */}
                     {showNewOrderModal && (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
+                        <div className="fixed inset-0 z-50 flex items-center justify-center p-safe-4 bg-black/60">
                             <div className="bg-white rounded p-6 max-w-lg w-full shadow-xl space-y-4">
                                 <div className="flex justify-between items-center border-b pb-3">
                                     <h3 className="text-base font-extrabold text-[#1F3A6E]">

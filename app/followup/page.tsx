@@ -405,7 +405,7 @@ export default function FollowUpPage() {
 
                 {/* SMS Recall Modal */}
                 {smsModalPatient && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-safe-4 bg-black/60">
                         <div className="bg-white rounded p-6 max-w-lg w-full shadow-xl border border-border-subtle space-y-4">
                             <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-2.5">

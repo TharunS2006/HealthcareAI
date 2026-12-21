@@ -179,7 +179,7 @@ export default function SessionLock() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="session-lock-title"
-            className="fixed inset-0 z-[10000] flex items-center justify-center bg-[#0F1F3D] px-4"
+            className="fixed inset-0 z-[10000] flex items-center justify-center bg-[#0F1F3D] p-safe-4"
         >
             <form onSubmit={submit} className="w-full max-w-sm rounded border border-[#B9C5D6] bg-white p-6 shadow-2xl">
                 <h2 id="session-lock-title" className="text-lg font-bold text-[#1F3A6E]">{t.title}</h2>
