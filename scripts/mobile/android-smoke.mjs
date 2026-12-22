@@ -302,6 +302,13 @@ await shot('staff-login');
 await device.shell('input keyevent KEYCODE_BACK');
 const backHome = await page.waitForURL(url => url.pathname === '/', { timeout: 15_000 }).then(() => true, () => false);
 check(backHome, 'Android back goes back a screen');
+if (!backHome) {
+    // What the back press met: the page's history, and what Capacitor logged about its listeners.
+    console.log(`  history: ${await page.evaluate(() => JSON.stringify({ url: location.href, length: history.length, visibility: document.visibilityState })).catch(e => e.message)}`);
+    const capacitor = await shell('logcat -d -t 3000 | grep -iE "Capacitor|backButton|minimize|onPageStarted|App/" | tail -40').catch(e => `(${e.message})`);
+    console.log(`  $ logcat (Capacitor)\n${capacitor.split('\n').map(line => `    ${line}`).join('\n')}`);
+    await explain();
+}
 
 // Sign in as each role through the relay, and the screens they use.
 async function signInAs(role) {
