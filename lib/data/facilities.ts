@@ -224,8 +224,8 @@ export const FACILITY_NETWORK: Facility[] = [
         },
         beds: { total: 0, occupied: 0 },
         services: ['First Contact Care', 'NCD Screening (BP/Sugar)', 'ANC Check-up', 'Immunization Day', 'ASHA Field Kit'],
-        equipment: ['Digital BP Monitor', 'Pulse Oximeter', 'Weighing Scale', 'RDT Malaria Kits', 'NalamMesh Offline PWA Device'],
-        operatingHours: '9:00 AM - 1:00 PM (Field Visits 2-5 PM)',
+        equipment: ['Digital BP Monitor', 'Pulse Oximeter', 'Weighing Scale', 'RDT Malaria Kits', 'Tablet'],
+        operatingHours: 'OPD: 9 AM - 1 PM (Field Visits 2-5 PM)',
         ambulanceAvailable: 0,
         isOnline: false,
     },
@@ -257,7 +257,7 @@ export const FACILITY_NETWORK: Facility[] = [
         beds: { total: 0, occupied: 0 },
         services: ['Basic Triage', 'Maternal Follow-up', 'Child Malnutrition Screening'],
         equipment: ['Pulse Oximeter', 'Infantometer', 'MUAC Tape', 'Oral Rehydration Point'],
-        operatingHours: '9:00 AM - 1:00 PM',
+        operatingHours: 'OPD: 9 AM - 1 PM',
         ambulanceAvailable: 0,
         isOnline: true,
     },
@@ -272,7 +272,10 @@ function clinicTime(daysBefore: number, hour: number, minute: number): string {
 }
 
 /**
- * Realistic initial patients dataset representing primary rural challenges */
+ * Patients of the demonstration: one or more in each state the screens have to
+ * show. None of them exists, and a telephone number of theirs reaches nobody:
+ * after the area code it begins with 0, as no number in India does.
+ */
 export const SEED_PATIENTS: Patient[] = [
     {
         id: 'p-gad-1001',
@@ -282,7 +285,7 @@ export const SEED_PATIENTS: Patient[] = [
         name: 'Savita Phatangare',
         age: 26,
         gender: 'F',
-        phone: '+91-98765-43210',
+        phone: '+91-2425-012846',
         village: 'Pemgiri',
         tehsil: 'Sangamner',
         district: 'Ahilyanagar',
@@ -298,7 +301,7 @@ export const SEED_PATIENTS: Patient[] = [
             consciousness: 'ALERT',
             isPregnant: true,
             gestationalWeeks: 32,
-            injuryType: 'High-risk pregnancy. Severe gestational hypertension with severe headache and blurred vision',
+            injuryType: 'Pregnant, 8th month. Severe headache since morning, blurred vision, swelling of feet',
         },
         triageStatus: 'RED',
         triagePriority: 'EMERGENCY',
@@ -308,14 +311,14 @@ export const SEED_PATIENTS: Patient[] = [
         timestamp: new Date(Date.now() - 65 * 60000).toISOString(),
         chw_id: 'ASHA-PEM-01',
         chw_name: 'Lakshmi Kale (ASHA)',
-        notes: 'Advised immediate transfer to CHC Sakur for parenteral antihypertensives and fetal monitoring. 102 ambulance dispatched.',
+        notes: 'Sent to CHC Sakur by 102 for BP treatment and fetal monitoring. Husband is with her.',
         highRiskFlags: [
             {
                 type: 'MATERNAL',
                 severity: 'HIGH',
                 identifiedDate: clinicTime(3, 11, 20),
                 nextFollowUpDate: new Date(Date.now() + 2 * 86400000).toISOString(),
-                notes: 'Pre-eclampsia risk. Systolic BP above 150 on two readings',
+                notes: 'BP above 150 systolic on two readings',
                 overdueDays: 0,
             },
             {
@@ -323,7 +326,7 @@ export const SEED_PATIENTS: Patient[] = [
                 severity: 'HIGH',
                 identifiedDate: clinicTime(30, 10, 45),
                 nextFollowUpDate: new Date(Date.now() + 2 * 86400000).toISOString(),
-                notes: 'Pregnancy-induced hypertension',
+                notes: 'PIH since 28 weeks',
             }
         ],
         visits: [
@@ -343,7 +346,7 @@ export const SEED_PATIENTS: Patient[] = [
                     injuryType: 'Mild swelling over feet',
                 },
                 triageStatus: 'YELLOW',
-                diagnosis: 'ANC 30 weeks with mild pedal edema',
+                diagnosis: 'ANC 30 weeks, mild pedal oedema',
                 prescription: [
                     { id: 'rx-1', medicine: 'Iron & Folic Acid (IFA)', dosage: '100mg elemental iron', frequency: '1-0-0', duration: '30 days', dispensed: true },
                     { id: 'rx-2', medicine: 'Calcium Carbonate', dosage: '500mg', frequency: '0-1-0', duration: '30 days', dispensed: true }
@@ -360,7 +363,7 @@ export const SEED_PATIENTS: Patient[] = [
         name: 'Ramesh Pandu Patil',
         age: 54,
         gender: 'M',
-        phone: '+91-94218-77112',
+        phone: '+91-2425-011937',
         village: 'Sawargaon Ghule',
         tehsil: 'Sangamner',
         district: 'Ahilyanagar',
@@ -374,7 +377,7 @@ export const SEED_PATIENTS: Patient[] = [
             bloodGlucose: 284,
             weight: 68,
             consciousness: 'ALERT',
-            injuryType: 'Uncontrolled type 2 diabetes. Ulcer on the sole of the right foot (grade 2), not healing for 3 weeks',
+            injuryType: 'Wound under the right foot for 3 weeks, not healing. Diabetic for 8 years',
         },
         triageStatus: 'YELLOW',
         triagePriority: 'URGENT',
@@ -390,7 +393,7 @@ export const SEED_PATIENTS: Patient[] = [
                 severity: 'HIGH',
                 identifiedDate: clinicTime(90, 11, 5),
                 nextFollowUpDate: new Date(Date.now() - 5 * 86400000).toISOString(),
-                notes: 'Random blood sugar above 280 mg/dL, diabetic foot ulcer',
+                notes: 'Diabetes, RBS 284. Foot ulcer',
                 overdueDays: 5,
             }
         ],
@@ -415,7 +418,7 @@ export const SEED_PATIENTS: Patient[] = [
             weight: 7.1,
             consciousness: 'ALERT',
             childAgeMonths: 18,
-            injuryType: 'Severe acute malnutrition (SAM) with fast breathing and high fever, pneumonia suspected',
+            injuryType: 'Fever and cough for 3 days, fast breathing, not feeding',
         },
         triageStatus: 'RED',
         triagePriority: 'EMERGENCY',
@@ -431,7 +434,7 @@ export const SEED_PATIENTS: Patient[] = [
                 severity: 'HIGH',
                 identifiedDate: clinicTime(10, 10, 10),
                 nextFollowUpDate: new Date(Date.now()).toISOString(),
-                notes: 'MUAC under 11.5 cm, severe wasting, breathing 48 a minute',
+                notes: 'MUAC 11.1 cm, visible wasting',
                 overdueDays: 1,
             },
             {
@@ -449,7 +452,7 @@ export const SEED_PATIENTS: Patient[] = [
         name: 'Lata B. Jadhav',
         age: 42,
         gender: 'F',
-        phone: '+91-91300-44982',
+        phone: '+91-2425-014471',
         village: 'Dhandarphal',
         tehsil: 'Sangamner',
         district: 'Ahilyanagar',
@@ -462,7 +465,7 @@ export const SEED_PATIENTS: Patient[] = [
             respiratoryRate: 16,
             weight: 48,
             consciousness: 'ALERT',
-            injuryType: 'Lung TB, month 3 of treatment. Cough is better, sputum test due',
+            injuryType: 'TB treatment, 3rd month. Cough is less',
         },
         triageStatus: 'GREEN',
         triagePriority: 'ROUTINE',
@@ -475,7 +478,7 @@ export const SEED_PATIENTS: Patient[] = [
                 severity: 'MEDIUM',
                 identifiedDate: clinicTime(75, 12, 15),
                 nextFollowUpDate: new Date(Date.now() + 4 * 86400000).toISOString(),
-                notes: 'Nikshay ID: NK-MH-ANR-29402, DOTS regimen adherence good',
+                notes: 'Pulmonary TB, 3rd month of treatment. Nikshay ID NK-MH-ANR-29402',
             }
         ]
     },
@@ -497,7 +500,7 @@ export const SEED_PATIENTS: Patient[] = [
             respiratoryRate: 14,
             bloodGlucose: 98,
             consciousness: 'ALERT',
-            injuryType: 'Mild seasonal viral fever and body ache since 2 days. No danger signs.',
+            injuryType: 'Fever and body ache for 2 days',
         },
         triageStatus: 'GREEN',
         triagePriority: 'ROUTINE',
@@ -510,27 +513,27 @@ export const SEED_PATIENTS: Patient[] = [
     // referral screens need to show on first open.
     seedPatient('p-gad-1006', 'Mangesh Rahane', 38, 'M', 'Sawargaon Ghule', 'sc-govindpur', 'RED', 'EMERGENCY', 25,
         { spo2: 95, heartRate: 112, bloodPressure: { systolic: 132, diastolic: 86 }, respiratoryRate: 22, consciousness: 'ALERT',
-          injuryType: 'Snake bite (suspected krait) 40 min ago while asleep on floor; early ptosis, abdominal pain' },
+          injuryType: 'Snake bite on the left hand while sleeping. Stomach pain, eyelids drooping' },
         { lat: 19.3983, lng: 74.1467 }, 'Kavita Wakchaure (ANM)'),
     seedPatient('p-gad-1007', 'Rukhmini Thorat', 65, 'F', 'Pemgiri', 'sc-kothi', 'YELLOW', 'URGENT', 55,
         { spo2: 96, heartRate: 104, bloodPressure: { systolic: 104, diastolic: 68 }, temperature: 102.6, consciousness: 'ALERT',
-          injuryType: 'Fever 5 days, RDT malaria positive (Pf), repeated vomiting, cannot retain oral ACT' },
+          injuryType: 'Fever with shivering for 5 days, vomiting, cannot keep tablets down' },
         { lat: 19.4588, lng: 74.0908 }, 'Sunita Gunjal (ANM)'),
     seedPatient('p-gad-1008', 'Sanjay Varpe', 22, 'M', 'Jawale Baleshwar', 'phc-perimili', 'RED', 'EMERGENCY', 155,
         { spo2: 97, heartRate: 118, bloodPressure: { systolic: 112, diastolic: 70 }, consciousness: 'ALERT',
-          injuryType: 'Road traffic accident. Closed fracture of the right tibia, deformity and swelling, distal pulse present' },
+          injuryType: 'Motorcycle accident. Right leg swollen, cannot stand' },
         { lat: 19.4198, lng: 74.1191 }),
     seedPatient('p-gad-1009', 'Pooja Kale', 24, 'F', 'Sawargaon Ghule', 'sc-govindpur', 'YELLOW', 'URGENT', 2 * 24 * 60 + 20,
         { spo2: 98, heartRate: 108, bloodPressure: { systolic: 96, diastolic: 62 }, temperature: 99.1, consciousness: 'ALERT',
-          injuryType: 'Acute gastroenteritis with moderate dehydration, 9 loose stools since morning' },
+          injuryType: 'Loose motions 9 times since morning, vomiting, weak' },
         { lat: 19.3983, lng: 74.1467 }, 'Kavita Wakchaure (ANM)'),
     seedPatient('p-gad-1010', 'Vitthal Dighe', 58, 'M', 'Dhandarphal', 'phc-bhamragad', 'RED', 'EMERGENCY', 165,
         { spo2: 93, heartRate: 96, bloodPressure: { systolic: 150, diastolic: 94 }, consciousness: 'ALERT',
-          injuryType: 'Central chest pain 2 hours, sweating; ECG shows ST elevation in V2 to V4 (cardiac event suspected)' },
+          injuryType: 'Chest pain for 2 hours, sweating' },
         { lat: 19.5460, lng: 74.1215 }),
     seedPatient('p-gad-1011', 'Kamla Gaikwad', 70, 'F', 'Jawale Baleshwar', 'phc-perimili', 'YELLOW', 'URGENT', 5 * 60,
         { spo2: 94, heartRate: 116, bloodPressure: { systolic: 100, diastolic: 60 }, consciousness: 'ALERT',
-          injuryType: 'Severe anaemia (Hb 5.8 g/dL) with breathlessness on walking, needs transfusion' },
+          injuryType: 'Weakness for 2 months, breathless on walking' },
         { lat: 19.4198, lng: 74.1191 }),
 
     // Waiting in the OPD at Dhandarphal (SEED_QUEUE below).
@@ -935,7 +938,7 @@ export const SEED_TELECONSULT: TeleconsultSession = {
     specialty: 'Obstetrics & High-Risk Maternal Care',
     scheduledTime: new Date(Date.now() - 15 * 60000).toISOString(),
     status: 'IN_PROGRESS',
-    reasonForConsult: '32 weeks pregnant with severe headache, BP 160/102, urine protein 3+.',
+    reasonForConsult: '32 weeks, severe headache, BP 160/102, urine albumin 3+',
     currentVitals: {
         spo2: 94,
         heartRate: 104,
@@ -943,10 +946,10 @@ export const SEED_TELECONSULT: TeleconsultSession = {
         temperature: 99.2,
         respiratoryRate: 22,
         consciousness: 'ALERT',
-        injuryType: 'Preeclampsia warning signs',
+        injuryType: 'Severe headache, blurred vision',
     },
     consultationNotes: 'Impending eclampsia. Magnesium sulphate loading dose as per national protocol if available, or labetalol 100 mg stat. Refer at once by 102, left lateral position.',
-    specialistDiagnosis: 'Severe Preeclampsia in 3rd Trimester (32w)',
+    specialistDiagnosis: 'Severe pre-eclampsia, 32 weeks',
     prescriptionGenerated: [
         { medicine: 'Tab. Labetalol', dosage: '100 mg', frequency: 'Stat', duration: 'one dose' },
         { medicine: 'Inj. Magnesium sulphate 50%', dosage: '4 g IV, slowly over 10 min', frequency: 'Loading dose', duration: 'under monitoring' },

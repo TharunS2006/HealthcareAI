@@ -34,7 +34,7 @@ const SAMPLES: Sample[] = [
             consciousness: 'ALERT',
             isPregnant: true,
             gestationalWeeks: 34,
-            injuryType: '34 weeks pregnant, severe headache and blurred vision',
+            injuryType: 'Pregnant, 34 weeks. Severe headache, blurred vision',
         },
     },
     {
@@ -69,7 +69,7 @@ const SAMPLES: Sample[] = [
             temperature: 103.0,
             consciousness: 'ALERT',
             childAgeMonths: 24,
-            injuryType: 'Severe malnutrition, chest indrawing, pneumonia suspected',
+            injuryType: 'Fever and cough, chest indrawing, very thin, not feeding',
         },
     },
     {
@@ -85,7 +85,7 @@ const SAMPLES: Sample[] = [
             bloodPressure: { systolic: 120, diastolic: 80 },
             temperature: 98.6,
             consciousness: 'ALERT',
-            injuryType: 'BP and sugar check, both normal',
+            injuryType: 'Came for BP and sugar check',
         },
     },
 ];

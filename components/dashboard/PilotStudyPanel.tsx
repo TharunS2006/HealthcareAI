@@ -84,7 +84,7 @@ export default function PilotStudyPanel() {
         { label: say('Referral to acknowledgement', 'रेफरल से पावती तक', 'संदर्भापासून पोच मिळेपर्यंत'), value: minutes(s.medianMinutesToAcknowledge), note: median(s.acknowledged) },
         {
             label: say('Referral to arrival', 'रेफरल से पहुँचने तक', 'संदर्भापासून पोहोचेपर्यंत'), value: minutes(s.medianMinutesToArrival),
-            note: `${median(s.arrived)}${s.clockErrors ? `. ${say(`Excluded, time before the referral: ${s.clockErrors}`, `शामिल नहीं, समय रेफरल से पहले का: ${s.clockErrors}`, `वगळलेले, वेळ संदर्भाच्या आधीची: ${s.clockErrors}`)}` : ''}`,
+            note: `${median(s.arrived)}${s.clockErrors ? say(`. Excluded, time before the referral: ${s.clockErrors}`, `। शामिल नहीं, समय रेफरल से पहले का: ${s.clockErrors}`, `. वगळलेले, वेळ संदर्भाच्या आधीची: ${s.clockErrors}`) : ''}`,
         },
     ];
     const why: Record<string, string> = {

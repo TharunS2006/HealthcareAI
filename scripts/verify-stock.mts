@@ -11,7 +11,7 @@
  *                 first, and its CSV cannot smuggle a spreadsheet formula
  */
 
-const { stockStatus, applyMovement, requisitionLines, requisitionCsv, NEAR_EXPIRY_DAYS } = await import('../lib/stock/movement');
+const { stockStatus, stockNeed, nearExpiry, applyMovement, requisitionLines, requisitionCsv, NEAR_EXPIRY_DAYS } = await import('../lib/stock/movement');
 type Item = Parameters<typeof applyMovement>[0];
 
 let failures = 0;
@@ -34,6 +34,12 @@ check(`expiring within ${NEAR_EXPIRY_DAYS} days → NEAR_EXPIRY`, stockStatus(15
 check('below minimum outranks near expiry (reorder first)', stockStatus(40, 100, '2026-11-30', now) === 'LOW');
 check('plenty, far from expiry → ADEQUATE', stockStatus(150, 100, '2027-12-31', now) === 'ADEQUATE');
 check('an unreadable expiry is not a reason to alarm', stockStatus(150, 100, 'not-a-date', now) === 'ADEQUATE');
+const lowAndOld = { ...base, currentStock: 40, expiryDate: '2026-11-30' };
+check('a line below minimum with an old batch is to be reordered', stockNeed(lowAndOld, now) === 'LOW');
+check('…and is near expiry all the same', nearExpiry(lowAndOld, now));
+check('an expired batch in hand is listed there too', nearExpiry({ ...base, expiryDate: '2026-10-01' }, now));
+check('an empty line is not: nothing is left to expire', !nearExpiry({ ...lowAndOld, currentStock: 0 }, now));
+check('nor is a line without a date, or with a far one', !nearExpiry({ ...base, expiryDate: undefined }, now) && !nearExpiry(base, now));
 
 console.log('\n2. RECEIVED');
 let r = applyMovement(base, 'RECEIVED', 30, {}, now);

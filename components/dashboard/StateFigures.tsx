@@ -61,7 +61,7 @@ export default function StateFigures() {
                                 <tr key={row.label}>
                                     <th scope="row">
                                         {row.label}
-                                        <span className="block font-normal text-ink-2 sm:hidden">{row.norm === undefined ? row.year : `${row.year}. ${say(`Norm: ${row.norm}`, `मानक: ${row.norm}`, `निकष: ${row.norm}`)}`}</span>
+                                        <span className="block font-normal text-ink-2 sm:hidden">{row.year}{row.norm !== undefined && say(`. Norm: ${row.norm}`, `। मानक: ${row.norm}`, `. निकष: ${row.norm}`)}</span>
                                     </th>
                                     <td className="num font-semibold">{count(row.of(here))}</td>
                                     {!alone && <td className="num">{count(row.of(india))}</td>}

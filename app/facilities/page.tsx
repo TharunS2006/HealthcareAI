@@ -21,10 +21,9 @@ import { useSession } from '@/lib/auth/session';
 import { dep } from '@/lib/config/deployment';
 import { CARE_NEEDS, meetsNeed, needsMatching } from '@/lib/data/careNeeds';
 import { FACILITY_NETWORK } from '@/lib/data/facilities';
-import { LEVELS, fullName, levelOf, levelRank, placeOf } from '@/lib/data/levels';
+import { LEVELS, levelOf, levelRank, placeOf } from '@/lib/data/levels';
 import { serviceName } from '@/lib/data/serviceNames';
 import { clinicHours } from '@/lib/data/patientServices';
-import { useMediaQuery } from '@/lib/hooks/useMediaQuery';
 import { useSay, type Say } from '@/lib/hooks/useSay';
 import { useFacilityStore } from '@/stores/facilityStore';
 import { useLanguageStore, type Language } from '@/stores/languageStore';
@@ -33,16 +32,18 @@ import type { Facility, FacilityType } from '@/types/facility';
 /** The list's columns from 640px: the facility, its timings, its beds, and the arrow. */
 const COLUMNS = 'gap-x-4 px-4 sm:grid-cols-[13rem_minmax(0,1fr)_3rem_1.25rem]';
 
-/** From here a facility's record opens beside the list. On a narrower screen it opens in the list, under its name. */
-const BESIDE = '(min-width: 64rem)';
+/** A record's facts, two to a line where the list has room. The address and the services take a whole one. */
+const PAIRS = '[@container(min-width:36rem)]:grid [@container(min-width:36rem)]:grid-cols-2 [@container(min-width:36rem)]:[--facts:7rem] [@container(min-width:36rem)]:[&>:is(:first-child,:nth-child(n+6))]:col-span-2 [@container(min-width:36rem)]:[&>:is(:nth-child(3),:nth-child(5))]:border-l [@container(min-width:36rem)]:[&>:is(:nth-child(3),:nth-child(5))]:border-line';
 
 const rowId = (facilityId: string) => `facility-${facilityId}`;
 
-/** To a facility that was chosen somewhere else than in the list. */
+/** To a facility that was chosen somewhere else than in the list. The page moves only if the record under the row would be out of sight. */
 function goToRow(facilityId: string) {
     const row = document.getElementById(rowId(facilityId));
-    row?.scrollIntoView();
-    row?.focus({ preventScroll: true });
+    if (!row) return;
+    const { top } = row.getBoundingClientRect();
+    if (top < 100 || top > window.innerHeight * 0.7) row.scrollIntoView();
+    row.focus({ preventScroll: true });
 }
 
 export default function FacilitiesPage() {
@@ -70,10 +71,9 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
     const [needKey, setNeedKey] = useState(CARE_NEEDS.some(n => n.key === need) ? need : '');
     const [level, setLevel] = useState<FacilityType | ''>(LEVELS.find(l => l.type === type)?.type ?? '');
     const [chosen, setChosen] = useState(id);
-    const wide = useMediaQuery(BESIDE);
 
     useEffect(() => {
-        if (id && !window.matchMedia(BESIDE).matches) goToRow(id);
+        if (id) goToRow(id);
     }, [id]);
 
     const { facilities: stored, loadAll } = useFacilityStore();
@@ -96,13 +96,9 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
         }).sort((a, b) => levelRank(a.type) - levelRank(b.type));
     }, [network, search, needKey, level]);
 
-    const selected = found.find(f => f.id === chosen);
-    // A wide screen always has a centre open beside the list; a phone only when one is tapped.
-    const beside = selected ?? found[0];
-
     const chooseOnMap = (facilityId: string) => {
         setChosen(facilityId);
-        if (!wide) requestAnimationFrame(() => goToRow(facilityId));
+        requestAnimationFrame(() => goToRow(facilityId));
     };
 
     const taluka = dep('subDivision', language);
@@ -137,10 +133,9 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
                 </div>
             </form>
 
-            {/* The open record stays in view beside the list and the map under it. The map
-                has a column of its own where there is room for one: not beside the staff
-                menu, nor with larger text on a small screen. */}
-            <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] lg:grid-rows-[auto_1fr] lg:gap-6 [@container(min-width:76rem)]:grid-cols-[minmax(0,1fr)_21rem_22rem]">
+            {/* A facility's record opens in the list, under its name. The map stays in view beside
+                it, larger where there is room: not beside the staff menu, nor with larger text. */}
+            <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] lg:gap-6 [@container(min-width:76rem)]:grid-cols-[minmax(0,1fr)_30rem]">
                 <Section
                     id="centres"
                     title={say('List of health facilities', 'स्वास्थ्य केंद्रों की सूची', 'आरोग्य संस्थांची यादी')}
@@ -158,7 +153,7 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
                             <button type="button" onClick={() => { setSearch(''); setNeedKey(''); setLevel(''); }} className="btn-text">{say('Clear filters', 'फ़िल्टर हटाएँ', 'फिल्टर काढा')}</button>
                         </Empty>
                     ) : (
-                        <div className="flush">
+                        <div className="flush [container-type:inline-size]">
                         {/* The list's columns, named as a register names them. The rows say the same to a screen reader. */}
                         <div aria-hidden="true" className={`hidden border-b border-brand-line bg-wash py-[0.4375rem] text-sm font-semibold text-brand sm:grid ${COLUMNS}`}>
                             <span>{say('Facility', 'केंद्र', 'संस्था')}</span>
@@ -179,8 +174,8 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
                                                     id={rowId(f.id)}
                                                     type="button"
                                                     onClick={() => setChosen(chosen === f.id ? '' : f.id)}
-                                                    aria-expanded={selected?.id === f.id}
-                                                    className={`grid w-full grid-cols-[minmax(0,1fr)_auto_1.25rem] items-center py-2.5 text-left hover:bg-brand-tint ${COLUMNS} ${beside?.id === f.id ? 'lg:bg-brand lg:text-on-brand lg:hover:bg-brand lg:[&_*]:text-inherit' : ''}`}
+                                                    aria-expanded={chosen === f.id}
+                                                    className={`grid w-full grid-cols-[minmax(0,1fr)_auto_1.25rem] items-center py-2.5 text-left ${COLUMNS} ${chosen === f.id ? 'bg-brand text-on-brand [&_*]:text-inherit' : 'hover:bg-brand-tint'}`}
                                                 >
                                                     <span className="link font-semibold">{placeOf(f, language)}</span>
                                                     <span className="text-sm text-ink-2 max-sm:col-start-1 max-sm:row-start-2">{hours(f.operatingHours, say, language)}</span>
@@ -188,9 +183,9 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
                                                         {f.beds.total > 0 ? f.beds.total : <span className="max-sm:hidden">{say('Nil', 'शून्य', 'नाही')}</span>}
                                                         {f.beds.total > 0 && <span className="sm:sr-only"> {say('beds', 'बिस्तर', 'खाटा')}</span>}
                                                     </span>
-                                                    <Icon name="chevron-down" className={`h-5 w-5 text-ink-3 max-sm:col-start-3 max-sm:row-span-2 max-sm:row-start-1 lg:-rotate-90 ${selected?.id === f.id ? 'rotate-180' : ''}`} />
+                                                    <Icon name="chevron-down" className={`h-5 w-5 text-ink-3 max-sm:col-start-3 max-sm:row-span-2 max-sm:row-start-1 ${chosen === f.id ? 'rotate-180' : ''}`} />
                                                 </button>
-                                                {selected?.id === f.id && <div className="border-t border-line lg:hidden"><Details facility={f} mayRefer={mayRefer} staff={Boolean(session)} /></div>}
+                                                {chosen === f.id && <Details facility={f} mayRefer={mayRefer} staff={Boolean(session)} />}
                                             </li>
                                         ))}
                                     </ul>
@@ -201,21 +196,10 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
                     )}
                 </Section>
 
-                {beside && (
-                    <aside aria-label={beside.name} className="box sticky top-[calc(var(--header-h)+var(--sat)+1rem)] row-span-2 hidden lg:block">
-                        <div className="box-head"><h2>{fullName(beside, language)}</h2></div>
-                        <Details facility={beside} mayRefer={mayRefer} staff={Boolean(session)} />
-                    </aside>
-                )}
-
                 {onMap(found) && (
-                    <Section
-                        id="map"
-                        title={say('Map', 'नक्शा', 'नकाशा')}
-                        className="[@container(min-width:76rem)]:sticky [@container(min-width:76rem)]:top-[calc(var(--header-h)+var(--sat)+1rem)] [@container(min-width:76rem)]:col-start-3 [@container(min-width:76rem)]:row-span-2 [@container(min-width:76rem)]:row-start-1"
-                    >
+                    <Section id="map" title={say('Map', 'नक्शा', 'नकाशा')} className="lg:sticky lg:top-[calc(var(--header-h)+var(--sat)+1rem)]">
                         <div className="flush bg-brand-tint p-3">
-                            <FacilityMap legend facilities={found} chosen={(wide ? beside : selected)?.id} onChoose={chooseOnMap} />
+                            <FacilityMap legend facilities={found} chosen={chosen} onChoose={chooseOnMap} />
                         </div>
                     </Section>
                 )}
@@ -230,18 +214,17 @@ function Details({ facility: f, mayRefer, staff }: { facility: Facility; mayRefe
 
     const facts: [string, React.ReactNode][] = [
         [say('Address', 'पता', 'पत्ता'), f.location.address],
-        [say('Timings', 'समय', 'वेळ'), hours(f.operatingHours, say, language)],
         [say('In charge', 'प्रभारी', 'प्रभारी'), f.medicalOfficerInCharge],
         [say('Doctors', 'डॉक्टर', 'डॉक्टर'), f.staff.doctors > 0 ? f.staff.doctors : say('Nil. Nurse-led facility.', 'शून्य। नर्स द्वारा संचालित केंद्र।', 'नाही. परिचारिका संचालित संस्था.')],
         [say('Beds', 'बिस्तर', 'खाटा'), f.beds.total > 0 ? bedCount(f, say) : say('Nil', 'शून्य', 'नाही')],
         [say('Ambulances', 'एम्बुलेंस', 'रुग्णवाहिका'), f.ambulanceAvailable > 0 ? f.ambulanceAvailable : say('Nil. Call 108.', 'शून्य। 108 पर कॉल करें।', 'नाही. 108 वर कॉल करा.')],
-        [say('Services', 'सेवाएँ', 'सेवा'), <ul key="services">{f.services.map(s => <li key={s}>{serviceName(s, language)}</li>)}</ul>],
+        [say('Services', 'सेवाएँ', 'सेवा'), <ul key="services" className="gap-x-4 [@container(min-width:36rem)]:columns-2">{f.services.map(s => <li key={s}>{serviceName(s, language)}</li>)}</ul>],
         ...(staff && f.equipment.length > 0 ? [[say('Equipment', 'उपकरण', 'उपकरणे'), f.equipment.join(', ')] as [string, React.ReactNode]] : []),
     ];
 
     return (
         <>
-            <Facts items={facts} />
+            <Facts items={facts} className={PAIRS} />
 
             {/* Staff only: /referrals answers 403 to a visitor. */}
             {mayRefer && (

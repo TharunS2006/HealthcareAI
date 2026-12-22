@@ -25,6 +25,7 @@ import { useAvailability } from '@/lib/capacity/useAvailability';
 import { buildConsent, consentProblems, EMPTY_CONSENT, type ConsentDraft } from '@/lib/consent/dataConsent';
 import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { useSay } from '@/lib/hooks/useSay';
+import { REFERRAL_TIMING } from '@/lib/referrals/config';
 import { TRANSPORT_MODES, transportWord } from '@/lib/referrals/words';
 import { remarks } from '@/lib/utils/sentences';
 import type { StaffSession } from '@/stores/authStore';
@@ -354,6 +355,13 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
                     onChange={setPriority}
                     options={(['EMERGENCY', 'URGENT', 'ROUTINE'] as const).map(value => ({ value: value as TriagePriority, label: priorityWord(value, say) }))}
                 />
+                {priority === 'EMERGENCY' && (
+                    <p className="mt-1.5 text-sm text-ink-2">{say(
+                        `Escalated to the District Health Officer if not acknowledged in ${REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} minutes`,
+                        `${REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} मिनट में पावती न मिलने पर जिला स्वास्थ्य अधिकारी को भेजा जाता है`,
+                        `${REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} मिनिटांत पोच न मिळाल्यास जिल्हा आरोग्य अधिकाऱ्यांकडे वर्ग होतो`
+                    )}</p>
+                )}
             </FieldGroup>
 
             <FieldGroup title={say('Refer to', 'कहाँ रेफर करें', 'कोठे संदर्भित')} note={say('Availability as per the patient’s requirement', 'मरीज़ की ज़रूरत के अनुसार उपलब्धता', 'रुग्णाच्या गरजेनुसार उपलब्धता')}>

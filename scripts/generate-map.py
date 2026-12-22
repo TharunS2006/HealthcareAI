@@ -96,15 +96,15 @@ def main(folder: Path) -> None:
                 villages.setdefault(place['SUB_DIST'], []).extend(parts(shape(feature['geometry']).buffer(0)))
 
     # The taluka, a little over 6 pixels to a kilometre.
-    grid = Grid(unary_union(villages[TALUKA]).bounds, 6.2, left=38, top=24)
+    grid = Grid(unary_union(villages[TALUKA]).bounds, 6.2, left=46, top=24)
     drawn = shapely.coverage_simplify([grid.place(v) for v in villages[TALUKA]], DETAIL * 6.2)
     taluka = shapely.coverage_union_all(drawn)
 
-    # The district, small, in the corner that the taluka leaves free.
+    # The district, small, in a frame of its own in the corner that the taluka leaves free.
     names = sorted(villages)
     whole = [max(parts(shapely.coverage_union_all(villages[name])), key=lambda p: p.area) for name in names]
-    inset = Grid(unary_union(whole).bounds, 0.45, left=1, top=1)
-    talukas = shapely.coverage_simplify([inset.place(t) for t in whole], DISTRICT_DETAIL * 0.45)
+    inset = Grid(unary_union(whole).bounds, 0.38, left=14, top=8)
+    talukas = shapely.coverage_simplify([inset.place(t) for t in whole], DISTRICT_DETAIL * 0.38)
     district = shapely.coverage_union_all(talukas)
 
     source = f'''/**
@@ -133,8 +133,8 @@ export const TALUKA_MAP = {{
 
 export const DISTRICT_MAP = {{
     grid: {inset.literal()} satisfies MapGrid,
-    /** How much of the drawing's top left corner it takes. */
-    size: {{ width: {math.ceil(district.bounds[2]) + 1}, height: {math.ceil(district.bounds[3]) + 1} }},
+    /** How much of the drawing's top left corner it takes, with the space around it. */
+    size: {{ width: {math.ceil(district.bounds[2]) + 14}, height: {math.ceil(district.bounds[3]) + 5} }},
     outline: '{outline(district, 4)}',
     talukas: '{inside(talukas, district)}',
     /** Sangamner taluka in the district. */

@@ -7,7 +7,7 @@ import { comingHealthDays, type ComingDay } from '@/lib/data/healthDays';
 import { monthShort } from '@/lib/utils/time';
 import { useLanguageStore } from '@/stores/languageStore';
 
-const COUNT = 4;
+const COUNT = 5;
 
 export default function HealthCalendar() {
     const language = useLanguageStore(s => s.language);
@@ -19,7 +19,7 @@ export default function HealthCalendar() {
 
     return (
         // The rows' height is held while the dates are worked out, so nothing jumps.
-        <ul className="rows min-h-[14rem] text-sm">
+        <ul className="rows min-h-[18rem] text-sm">
             {days.map(({ name, note, starts, ends }) => {
                 const last = ends.getDate();
                 return (

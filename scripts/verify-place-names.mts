@@ -63,7 +63,7 @@ const TIMES = new Set(['timestamp', 'identifiedDate', 'date', 'orderedAt', 'comp
 // Sentences, whose wording may change from one build to the next. No other field may differ.
 const SENTENCES = new Set([
     'reason', 'clinicalSummary', 'note', 'notes', 'text', 'message', 'injuryType', 'description',
-    'chiefComplaint', 'testName', 'resultSummary', 'normalRange',
+    'chiefComplaint', 'testName', 'resultSummary', 'normalRange', 'diagnosis', 'detail', 'handoverInstructions',
 ]);
 // Sample values corrected on 22 December 2026, old to new: ABHA numbers of 12 digits
 // (they have 14), area codes of another district, batch codes made to one pattern, a

@@ -11,7 +11,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Facts, Page, PageHead, Section } from '@/components/ui/Page';
 import { ROLE_HOME, STAFF_ROLES, can, requiredPermissionForRoute } from '@/lib/auth/permissions';
-import { roleName } from '@/lib/auth/roleNames';
+import { officeName, roleName } from '@/lib/auth/roleNames';
 import { useSay } from '@/lib/hooks/useSay';
 import { screenName } from '@/lib/nav';
 import { centreLabel } from '@/lib/utils/facilityName';
@@ -32,7 +32,9 @@ function NotPermitted() {
         ...(holders.length > 0 ? [[say('Permitted roles', 'अनुमत भूमिकाएँ', 'परवानगी असलेल्या भूमिका'), holders.map(r => roleName(r, language)).join(', ')] as [string, string]] : []),
         [
             say('Signed in as', 'साइन इन', 'साइन इन'),
-            session ? `${session.name}, ${roleName(session.role, language)}, ${centreLabel(session.facilityId, session.facilityName ?? '', language)}` : say('Not signed in', 'साइन इन नहीं हैं', 'साइन इन केलेले नाही'),
+            session
+                ? `${session.name}, ${roleName(session.role, language)}, ${session.facilityId ? centreLabel(session.facilityId, session.facilityName, language) : officeName(session.role, language)}`
+                : say('Not signed in', 'साइन इन नहीं हैं', 'साइन इन केलेले नाही'),
         ],
     ];
 

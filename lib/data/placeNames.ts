@@ -69,6 +69,14 @@ const SEED_VALUES: Record<string, string> = {
     'Village 1 Gram Panchayat, Block A 442710': 'Pemgiri Gram Panchayat, Tal. Sangamner',
     'Village 2 Village, Block A 442710': 'Sawargaon Ghule, Tal. Sangamner',
     'Nikshay ID: NK-PHC-01, DOTS regimen adherence good': 'Nikshay ID: NK-MH-ANR-29402, DOTS regimen adherence good',
+    // Not places: the sample patients' first telephone numbers could have been
+    // somebody's (see SEED_PATIENTS), and two things about the Sub-Centres.
+    '+91-98765-43210': '+91-2425-012846',
+    '+91-94218-77112': '+91-2425-011937',
+    '+91-91300-44982': '+91-2425-014471',
+    'NalamMesh Offline PWA Device': 'Tablet',
+    '9:00 AM - 1:00 PM (Field Visits 2-5 PM)': 'OPD: 9 AM - 1 PM (Field Visits 2-5 PM)',
+    '9:00 AM - 1:00 PM': 'OPD: 9 AM - 1 PM',
 };
 
 /** The generic build's one placeholder tehsil; the real one depends on the record. */

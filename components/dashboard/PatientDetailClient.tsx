@@ -166,7 +166,7 @@ export default function PatientDetailClient() {
                     className="[--facts:9.5rem] max-sm:[--facts:7.5rem] md:grid md:grid-cols-2 md:[&>div:nth-last-child(2)]:border-b-0"
                     items={[
                         [say('Village', 'गाँव', 'गाव'), [patient.village, patient.tehsil].filter(Boolean).join(', ') || say('Not recorded', 'दर्ज नहीं', 'नोंद नाही')],
-                        [say('Mobile number', 'मोबाइल नंबर', 'मोबाइल क्रमांक'), patient.phone ? <a key="phone" href={`tel:${patient.phone.replace(/[^\d+]/g, '')}`} className="link tnum">{patient.phone}</a> : say('Not recorded', 'दर्ज नहीं', 'नोंद नाही')],
+                        [say('Phone number', 'फ़ोन नंबर', 'फोन क्रमांक'), patient.phone ? <a key="phone" href={`tel:${patient.phone.replace(/[^\d+]/g, '')}`} className="link tnum">{patient.phone}</a> : say('Not recorded', 'दर्ज नहीं', 'नोंद नाही')],
                         [say('ABHA number', 'ABHA नंबर', 'ABHA क्रमांक'), patient.abhaId ? <span key="abha" className="tnum">{patient.abhaId}</span> : say('Not recorded', 'दर्ज नहीं', 'नोंद नाही')],
                         [say('Risk factors', 'जोखिम कारक', 'जोखीम घटक'), [...new Set(risks.map(flag => riskName(flag.type, language)))].join(', ') || say('Nil', 'शून्य', 'नाही')],
                         [say('Registered by', 'पंजीकरणकर्ता', 'नोंदणी करणारे'), [patient.chw_name, registeredAt && centreLabel(registeredAt.id, registeredAt.name, language)].filter(Boolean).join(', ') || say('Not recorded', 'दर्ज नहीं', 'नोंद नाही')],

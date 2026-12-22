@@ -251,13 +251,6 @@ function LoginForm() {
                         </button>
                     </form>
 
-                    <p className="mt-5 border-t border-line pt-3 text-sm text-ink-2">
-                        {say(
-                            'Offline sign-in is available on a device used before. The account is locked for 5 minutes after 5 wrong PINs.',
-                            'पहले उपयोग किए गए डिवाइस पर ऑफलाइन साइन इन उपलब्ध है। 5 गलत पिन के बाद खाता 5 मिनट के लिए लॉक होता है।',
-                            'आधी वापरलेल्या उपकरणावर ऑफलाइन साइन इन उपलब्ध आहे. 5 चुकीच्या पिननंतर खाते 5 मिनिटांसाठी लॉक होते.'
-                        )}
-                    </p>
                 </Section>
 
                 {PRODUCTION ? (

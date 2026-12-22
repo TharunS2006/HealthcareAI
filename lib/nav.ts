@@ -56,6 +56,12 @@ const GROUPS: NavGroup[] = [
     { title: { en: 'Administration', hi: 'प्रशासन', mr: 'प्रशासन' }, items: [SCREENS.admin] },
 ];
 
+/** What the home page lists for staff. Each opens its screen, by way of the login for a visitor. */
+export const STAFF_SERVICES: NavItem[] = [
+    SCREENS.opd, SCREENS.queue, SCREENS.appointments, SCREENS.followup, SCREENS.referrals,
+    SCREENS.incoming, SCREENS.beds, SCREENS.medicine, SCREENS.lab, SCREENS.command,
+];
+
 /** The pages a government site has to publish about itself (GIGW 3.0). The footer lists them. */
 export const POLICIES: NavItem[] = [
     { href: '/privacy', label: { en: 'Privacy policy', hi: 'गोपनीयता नीति', mr: 'गोपनीयता धोरण' } },

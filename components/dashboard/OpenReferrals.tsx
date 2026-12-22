@@ -50,7 +50,7 @@ export default function OpenReferrals({ referrals, now }: { referrals: readonly 
             const from = since(r.rejectedAt);
             const why = r.rejection ? reasonWord(r.rejection.code, language) : '';
             const next = say('Not referred elsewhere', 'अन्यत्र रेफर नहीं किया गया', 'अन्यत्र संदर्भित केलेले नाही');
-            return { r, act: true, state: say(`Rejected ${ago(from)}`, `${ago(from)} अस्वीकृत`, `${ago(from)} नाकारले`), note: [why, next].filter(Boolean).join('. '), since: from };
+            return { r, act: true, state: say(`Rejected ${ago(from)}`, `${ago(from)} अस्वीकृत`, `${ago(from)} नाकारले`), note: [why, next].filter(Boolean).join(say('. ', '। ', '. ')), since: from };
         }
 
         if (wf.phaseOf(r.status) === 'AWAITING') {

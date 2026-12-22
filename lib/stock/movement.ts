@@ -32,12 +32,17 @@ export function stockStatus(
 ): MedicineStockItem['status'] {
     if (currentStock <= 0) return 'OUT_OF_STOCK';
     if (currentStock < minimumRequiredStock) return 'LOW';
-    if (expiryDate) {
-        const expiry = new Date(`${expiryDate}T00:00:00`);
-        const days = (expiry.getTime() - now.getTime()) / 86_400_000;
-        if (Number.isFinite(days) && days <= NEAR_EXPIRY_DAYS) return 'NEAR_EXPIRY';
-    }
-    return 'ADEQUATE';
+    return nearExpiry({ currentStock, expiryDate }, now) ? 'NEAR_EXPIRY' : 'ADEQUATE';
+}
+
+/**
+ * Whether stock in hand expires within NEAR_EXPIRY_DAYS or already has. A line
+ * below its minimum has to be reordered first, and can be this as well.
+ */
+export function nearExpiry(item: { currentStock: number; expiryDate?: string }, now: Date = new Date()): boolean {
+    if (item.currentStock <= 0 || !item.expiryDate) return false;
+    const days = (new Date(`${item.expiryDate}T00:00:00`).getTime() - now.getTime()) / 86_400_000;
+    return Number.isFinite(days) && days <= NEAR_EXPIRY_DAYS;
 }
 
 /** What to do about a line today, the most pressing first. */

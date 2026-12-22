@@ -69,7 +69,7 @@ export default function CommandCentrePage() {
     if (!session) return null;
 
     const views: { value: View; label: string }[] = [
-        { value: 'NOW', label: say('Current status', 'वर्तमान स्थिति', 'सद्यस्थिती') },
+        { value: 'NOW', label: say('Referrals and beds', 'रेफरल व बिस्तर', 'संदर्भ व खाटा') },
         ...(districtWide ? [
             { value: 'FIGURES' as const, label: say('Figures', 'आँकड़े', 'आकडे') },
             { value: 'PATIENTS' as const, label: say('High-risk patients', 'उच्च जोखिम वाले मरीज़', 'अतिजोखमीचे रुग्ण') },

@@ -18,10 +18,10 @@ import ReferralBoard from '@/components/referrals/ReferralBoard';
 import ReferralDetail from '@/components/referrals/ReferralDetail';
 import { Page, PageHead, Section } from '@/components/ui/Page';
 import { can } from '@/lib/auth/permissions';
+import { officeName } from '@/lib/auth/roleNames';
 import { useSession } from '@/lib/auth/session';
 import { useMediaQuery } from '@/lib/hooks/useMediaQuery';
 import { useSay } from '@/lib/hooks/useSay';
-import { REFERRAL_TIMING } from '@/lib/referrals/config';
 import { centreLabel } from '@/lib/utils/facilityName';
 import { useLanguageStore } from '@/stores/languageStore';
 
@@ -73,11 +73,7 @@ function Referrals() {
     const head = (
         <PageHead
             title={say('Referrals', 'रेफरल', 'संदर्भ सेवा')}
-            note={say(
-                `Emergencies not acknowledged in ${REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} minutes are escalated to the District Health Officer.`,
-                `${REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} मिनट में पावती न मिलने पर आपातकालीन रेफरल जिला स्वास्थ्य अधिकारी को भेजे जाते हैं।`,
-                `${REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} मिनिटांत पोच न मिळाल्यास आपत्कालीन संदर्भ जिल्हा आरोग्य अधिकाऱ्यांकडे वर्ग होतात.`
-            )}
+            note={session.facilityId ? centreLabel(session.facilityId, session.facilityName, language) : officeName(session.role, language)}
         >
             {canCreate && (
                 <button type="button" onClick={() => { setOpenId(null); setCreating(true); window.scrollTo({ top: 0 }); }} className="btn btn-primary">

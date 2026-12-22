@@ -1,8 +1,8 @@
 /**
  * Home, set out as a department's portal is: a search for a health facility
- * with the district's own beside it on a map, the schemes a patient can use and
- * the services staff sign in to, and down the side the notices, the clinic days
- * and the health days.
+ * with the district's own beside it on a map, the schemes a patient can use,
+ * the links for staff and the documents, and down the side the notices, the
+ * clinic days and the health days.
  *
  * It shows no counts of patients or referrals. Those belong to the screens
  * behind sign-in.
@@ -26,7 +26,7 @@ import { DOCUMENTS } from '@/lib/data/documents';
 import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { SCHEMES } from '@/lib/data/schemes';
 import { useSay } from '@/lib/hooks/useSay';
-import { REFERRAL_TIMING } from '@/lib/referrals/config';
+import { STAFF_SERVICES } from '@/lib/nav';
 import { useAuthStore } from '@/stores/authStore';
 import { useFacilityStore } from '@/stores/facilityStore';
 import { useLanguageStore } from '@/stores/languageStore';
@@ -35,7 +35,6 @@ const OFTEN = ['delivery', 'vaccination', 'x-ray', 'dialysis', 'malaria'];
 
 export default function Home() {
     const say = useSay();
-    const language = useLanguageStore(s => s.language);
 
     return (
         <main className="page space-y-6 lg:space-y-8">
@@ -61,20 +60,13 @@ export default function Home() {
                             <li>{say('108 and 102 ambulance', '108 व 102 एम्बुलेंस', '108 व 102 रुग्णवाहिका')}</li>
                         </ul>
                     </Section>
-                    <Section side id="documents" title={say('Documents', 'दस्तावेज़', 'दस्तऐवज')}>
-                        <ul className="rows text-sm">
-                            {DOCUMENTS.map(doc => (
-                                <li key={doc.href}>
-                                    <a href={doc.href} target="_blank" rel="noreferrer" className="link">{doc.title[language]}{doc.pdf && ' (PDF)'}</a>
-                                    <span className="block text-xs text-ink-2">{doc.issued[language]}</span>
-                                </li>
-                            ))}
-                        </ul>
-                    </Section>
                 </aside>
 
                 <Schemes />
-                <StaffServices />
+                <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                    <StaffServices />
+                    <Documents />
+                </div>
             </div>
         </main>
     );
@@ -179,55 +171,10 @@ function Schemes() {
     );
 }
 
-/** The register of what the portal does for staff. Each opens its screen, by way of the login for a visitor. */
 function StaffServices() {
     const say = useSay();
+    const language = useLanguageStore(s => s.language);
     const session = useAuthStore(s => s.session);
-    const minutes = REFERRAL_TIMING.EMERGENCY_ACK_MINUTES;
-
-    const services: { href: string; name: string; does: string; who: string }[] = [
-        {
-            href: '/opd',
-            name: say('OPD registration and triage', 'ओपीडी पंजीकरण व ट्राइएज', 'ओपीडी नोंदणी व ट्राइएज'),
-            does: say('Patient registration, vital signs, and triage against IPHS danger signs', 'मरीज़ पंजीकरण, नाड़ी व रक्तचाप जाँच, IPHS ख़तरे के संकेतों के अनुसार ट्राइएज', 'रुग्ण नोंदणी, नाडी व रक्तदाब तपासणी, IPHS धोक्याच्या लक्षणांनुसार ट्राइएज'),
-            who: say('Sub-Centre, PHC', 'उप-केंद्र, PHC', 'उपकेंद्र, PHC'),
-        },
-        {
-            href: '/queue',
-            name: say('OPD queue', 'ओपीडी कतार', 'ओपीडी रांग'),
-            does: say('Token calling in order of priority; waiting room display', 'प्राथमिकता के अनुसार टोकन; प्रतीक्षालय डिस्प्ले', 'प्राधान्यानुसार टोकन; प्रतीक्षालय फलक'),
-            who: 'PHC',
-        },
-        {
-            href: '/referrals',
-            name: say('Referrals', 'रेफरल', 'संदर्भ सेवा'),
-            does: say(
-                `Bed availability, acceptance and transport; emergencies pending over ${minutes} minutes are escalated to the DHO`,
-                `बिस्तर उपलब्धता, स्वीकृति व परिवहन; ${minutes} मिनट से अधिक लंबित आपातकालीन मामले DHO को भेजे जाते हैं`,
-                `खाटांची उपलब्धता, स्वीकृती व वाहतूक; ${minutes} मिनिटांहून अधिक प्रलंबित आपत्कालीन प्रकरणे DHO कडे जातात`
-            ),
-            who: say('All facilities', 'सभी केंद्र', 'सर्व संस्था'),
-        },
-        {
-            href: '/followup',
-            name: say('High-risk follow-up', 'उच्च जोखिम फॉलो-अप', 'अतिजोखीम पाठपुरावा'),
-            does: say('Due list of high-risk pregnancies, underweight children, hypertension and diabetes', 'उच्च जोखिम गर्भावस्था, कम वज़न के बच्चे, उच्च रक्तचाप व मधुमेह की देय सूची', 'अतिजोखमीचे गरोदरपण, कमी वजनाची बालके, उच्च रक्तदाब व मधुमेह यांची देय यादी'),
-            who: say('Sub-Centre, PHC', 'उप-केंद्र, PHC', 'उपकेंद्र, PHC'),
-        },
-        {
-            href: '/diagnostics',
-            name: say('Laboratory and medicine stock', 'प्रयोगशाला व दवा स्टॉक', 'प्रयोगशाळा व औषध साठा'),
-            does: say('Sample tracking and results; low stock and expiry alerts', 'नमूना ट्रैकिंग व रिपोर्ट; कम स्टॉक व समाप्ति तिथि अलर्ट', 'नमुना मागोवा व अहवाल; कमी साठा व मुदत समाप्ती सूचना'),
-            who: say('PHC, hospitals', 'PHC, अस्पताल', 'PHC, रुग्णालये'),
-        },
-        {
-            href: '/dashboard',
-            name: say('District command centre', 'जिला कमांड सेंटर', 'जिल्हा कमांड केंद्र'),
-            does: say('Open referrals and bed position of the district', 'जिले के चालू रेफरल और बिस्तरों की स्थिति', 'जिल्ह्यातील सुरू संदर्भ व खाटांची स्थिती'),
-            who: say('District Health Officer', 'जिला स्वास्थ्य अधिकारी', 'जिल्हा आरोग्य अधिकारी'),
-        },
-    ];
-
     return (
         <Section
             id="staff-services"
@@ -236,29 +183,26 @@ function StaffServices() {
                 ? <Link href={ROLE_HOME[session.role]} className="link">{say('My work', 'मेरा काम', 'माझे काम')}</Link>
                 : <Link href="/staff/login" className="link">{say('Staff login', 'कर्मचारी लॉगिन', 'कर्मचारी लॉगिन')}</Link>}
         >
-            <table className="table">
-                <thead>
-                    <tr>
-                        <th scope="col" className="w-[4.5rem] whitespace-nowrap max-sm:hidden">{say('Sr. No.', 'क्र. सं.', 'अ. क्र.')}</th>
-                        <th scope="col" className="max-sm:border-l-0 max-sm:pl-4 lg:w-[22%]">{say('Service', 'सेवा', 'सेवा')}</th>
-                        <th scope="col" className="max-lg:hidden">{say('Functions', 'कार्य', 'कार्ये')}</th>
-                        <th scope="col" className="w-48 max-md:hidden">{say('Used at', 'उपयोग स्थान', 'वापराचे ठिकाण')}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {services.map((s, i) => (
-                        <tr key={s.href}>
-                            <td className="tnum max-sm:hidden">{i + 1}</td>
-                            <td className="max-sm:border-l-0 max-sm:pl-4">
-                                <Link href={s.href} className="link font-semibold">{s.name}</Link>
-                                <p className="mt-0.5 lg:hidden">{s.does}</p>
-                            </td>
-                            <td className="max-lg:hidden">{s.does}</td>
-                            <td className="max-md:hidden">{s.who}</td>
-                        </tr>
-                    ))}
-                </tbody>
-            </table>
+            <ul className="flush quick-links grid grid-cols-1 text-sm sm:grid-flow-col sm:grid-cols-2 sm:grid-rows-5 [&>li]:border-line max-sm:[&>li:not(:last-child)]:border-b sm:[&>li:not(:nth-child(5n))]:border-b sm:[&>li:nth-child(n+6)]:border-l">
+                {STAFF_SERVICES.map(({ href, label }) => <li key={href}><Link href={href}>{label[language]}</Link></li>)}
+            </ul>
+        </Section>
+    );
+}
+
+function Documents() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    return (
+        <Section id="documents" title={say('Documents', 'दस्तावेज़', 'दस्तऐवज')}>
+            <ul className="rows text-sm">
+                {DOCUMENTS.map(doc => (
+                    <li key={doc.href}>
+                        <a href={doc.href} target="_blank" rel="noreferrer" className="link">{doc.title[language]}{doc.pdf && '\u00A0(PDF)'}</a>
+                        <span className="block text-xs text-ink-2">{doc.issued[language]}</span>
+                    </li>
+                ))}
+            </ul>
         </Section>
     );
 }

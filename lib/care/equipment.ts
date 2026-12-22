@@ -90,6 +90,10 @@ export interface ReadinessReport {
 // Kept as one table so the whole clinical surface of this feature is readable in
 // one screen. `reason` is filled in by the rule that fires it, because the same
 // item is needed for different reasons (oxygen for hypoxia, oxygen for shock).
+//
+// A label names the thing and says nothing of its state: the board lists it
+// under "Available" or under "Not in the facility's equipment list", and "on
+// standby" is untrue in the second.
 
 type Words = Record<Language, string>;
 type NeedSpec = Omit<EquipmentNeed, 'reason' | 'label'> & { label: Words };
@@ -97,25 +101,25 @@ type NeedSpec = Omit<EquipmentNeed, 'reason' | 'label'> & { label: Words };
 const N = {
     RESUS_BAY: {
         id: 'resus-bay',
-        label: { en: 'Resuscitation bay, emergency team standing by', hi: 'रिससिटेशन बे, आपातकालीन टीम तैयार', mr: 'पुनरुज्जीवन कक्ष, आपत्कालीन पथक सज्ज' },
+        label: { en: 'Resuscitation bay', hi: 'रिससिटेशन बे', mr: 'पुनरुज्जीवन कक्ष' },
         urgency: 'IMMEDIATE',
         match: [/24x7 emergency/i, /emergency (care|bay|room)/i, /casualty/i],
     },
     OXYGEN: {
         id: 'oxygen',
-        label: { en: 'Oxygen point, with mask or concentrator', hi: 'ऑक्सीजन पॉइंट, मास्क या कंसंट्रेटर के साथ', mr: 'ऑक्सिजन पॉइंट, मास्क किंवा कॉन्सन्ट्रेटरसह' },
+        label: { en: 'Oxygen with mask', hi: 'ऑक्सीजन और मास्क', mr: 'ऑक्सिजन आणि मास्क' },
         urgency: 'IMMEDIATE',
         match: [/oxygen/i],
     },
     AIRWAY: {
         id: 'airway',
-        label: { en: 'Airway kit, suction, and a ventilator on standby', hi: 'एयरवे किट, सक्शन, और वेंटिलेटर तैयार', mr: 'एअरवे किट, सक्शन, आणि व्हेंटिलेटर सज्ज' },
+        label: { en: 'Airway kit, suction and ventilator', hi: 'एयरवे किट, सक्शन और वेंटिलेटर', mr: 'एअरवे किट, सक्शन आणि व्हेंटिलेटर' },
         urgency: 'IMMEDIATE',
         match: [/ventilator/i, /suction/i, /anaesthe/i],
     },
     MONITOR: {
         id: 'monitor',
-        label: { en: 'Multi-para monitor or pulse oximeter at the bedside', hi: 'बिस्तर के पास मल्टीपैरा मॉनिटर या पल्स ऑक्सीमीटर', mr: 'खाटेजवळ मल्टीपॅरा मॉनिटर किंवा पल्स ऑक्सिमीटर' },
+        label: { en: 'Multi-para monitor or pulse oximeter', hi: 'मल्टीपैरा मॉनिटर या पल्स ऑक्सीमीटर', mr: 'मल्टीपॅरा मॉनिटर किंवा पल्स ऑक्सिमीटर' },
         urgency: 'IMMEDIATE',
         // A ventilated or intensive-care bed is never run without monitoring, so
         // those lines count — otherwise a District Hospital with twelve
@@ -125,38 +129,38 @@ const N = {
     },
     IV_ACCESS: {
         id: 'iv-access',
-        label: { en: 'Large-bore IV access and warmed IV fluids', hi: 'बड़ी IV लाइन और गर्म IV द्रव', mr: 'मोठी IV लाइन आणि कोमट IV द्रव' },
+        label: { en: 'Wide-bore cannulas and warm IV fluids', hi: 'बड़े कैनुला और गर्म IV द्रव', mr: 'मोठे कॅन्युला आणि कोमट IV द्रव' },
         urgency: 'IMMEDIATE',
         match: [/iv fluid/i, /infusion/i, /emergency care/i, /24x7 emergency/i],
     },
     /** The same line of the list without the warmer, for a patient who is not bleeding or in shock. */
     IV_FLUIDS: {
         id: 'iv-access',
-        label: { en: 'IV access and IV fluids', hi: 'IV लाइन और IV द्रव', mr: 'IV लाइन आणि IV द्रव' },
+        label: { en: 'IV cannula, set and fluids', hi: 'IV कैनुला, सेट और द्रव', mr: 'IV कॅन्युला, संच आणि द्रव' },
         urgency: 'IMMEDIATE',
         match: [/iv fluid/i, /infusion/i, /emergency care/i, /24x7 emergency/i],
     },
     BLOOD: {
         id: 'blood',
-        label: { en: 'Blood bank told, for group and cross-match', hi: 'ब्लड बैंक को सूचना, ग्रुप और क्रॉस-मैच के लिए', mr: 'रक्तपेढीला कळवले, गट आणि क्रॉस-मॅचसाठी' },
+        label: { en: 'Blood bank, grouping and cross-match', hi: 'ब्लड बैंक, ग्रुप और क्रॉस-मैच', mr: 'रक्तपेढी, रक्तगट आणि क्रॉस-मॅच' },
         urgency: 'IMMEDIATE',
         match: [/blood bank/i, /blood storage/i],
     },
     ECG_DEFIB: {
         id: 'ecg-defib',
-        label: { en: 'ECG machine and defibrillator at the bedside', hi: 'बिस्तर के पास ईसीजी मशीन और डिफ़िब्रिलेटर', mr: 'खाटेजवळ ईसीजी यंत्र आणि डिफिब्रिलेटर' },
+        label: { en: 'ECG machine and defibrillator', hi: 'ईसीजी मशीन और डिफ़िब्रिलेटर', mr: 'ईसीजी यंत्र आणि डिफिब्रिलेटर' },
         urgency: 'IMMEDIATE',
         match: [/ecg/i, /defibrillat/i],
     },
     ECLAMPSIA_TRAY: {
         id: 'eclampsia-tray',
-        label: { en: 'Eclampsia tray: magnesium sulphate protocol, catheter, reflex chart', hi: 'एक्लेम्पसिया ट्रे: मैग्नीशियम सल्फ़ेट प्रोटोकॉल, कैथेटर, रिफ़्लेक्स चार्ट', mr: 'एक्लॅम्पसिया ट्रे: मॅग्नेशियम सल्फेट प्रोटोकॉल, कॅथेटर, रिफ्लेक्स तक्ता' },
+        label: { en: 'Eclampsia tray (magnesium sulphate, catheter, reflex chart)', hi: 'एक्लेम्पसिया ट्रे (मैग्नीशियम सल्फ़ेट, कैथेटर, रिफ़्लेक्स चार्ट)', mr: 'एक्लॅम्पसिया ट्रे (मॅग्नेशियम सल्फेट, कॅथेटर, रिफ्लेक्स तक्ता)' },
         urgency: 'IMMEDIATE',
         match: [/cemonc/i, /emergency obstetric/i, /obstetric/i],
     },
     OBSTETRIC_THEATRE: {
         id: 'obstetric-theatre',
-        label: { en: 'Obstetric theatre and CEmONC team on call', hi: 'प्रसूति ऑपरेशन थिएटर और CEmONC टीम तैयार', mr: 'प्रसूती शस्त्रक्रियागृह आणि CEmONC पथक सज्ज' },
+        label: { en: 'Obstetric theatre (CEmONC)', hi: 'प्रसूति ऑपरेशन थिएटर (CEmONC)', mr: 'प्रसूती शस्त्रक्रियागृह (CEmONC)' },
         urgency: 'IMMEDIATE',
         match: [/cemonc/i, /emergency obstetric/i, /general surgery/i, /obstetric/i, /first referral unit/i],
     },
@@ -168,7 +172,7 @@ const N = {
     },
     RADIANT_WARMER: {
         id: 'radiant-warmer',
-        label: { en: 'Radiant warmer switched on in the newborn corner', hi: 'नवजात कोने में रेडिएंट वार्मर चालू', mr: 'नवजात कोपऱ्यातील रेडियंट वॉर्मर चालू' },
+        label: { en: 'Radiant warmer, pre-warmed', hi: 'रेडिएंट वार्मर, पहले से गर्म', mr: 'रेडियंट वॉर्मर, आधीच गरम केलेला' },
         urgency: 'IMMEDIATE',
         match: [/radiant warmer/i, /newborn/i, /nbsu/i, /sncu/i, /phototherapy/i],
     },
@@ -180,43 +184,43 @@ const N = {
     },
     GLUCOSE: {
         id: 'glucose',
-        label: { en: 'Glucometer, with the dextrose and insulin trolley', hi: 'ग्लूकोमीटर, डेक्सट्रोज़ और इंसुलिन ट्रॉली के साथ', mr: 'ग्लुकोमीटर, डेक्स्ट्रोज आणि इन्सुलिन ट्रॉलीसह' },
+        label: { en: 'Glucometer, dextrose and insulin', hi: 'ग्लूकोमीटर, डेक्सट्रोज़ और इंसुलिन', mr: 'ग्लुकोमीटर, डेक्स्ट्रोज आणि इन्सुलिन' },
         urgency: 'IMMEDIATE',
         match: [/glucomet/i, /biochemistry/i, /lab analyzer/i, /routine diagnostics/i, /basic lab/i],
     },
     XRAY: {
         id: 'xray',
-        label: { en: 'X-ray on standby', hi: 'एक्स-रे तैयार', mr: 'एक्स-रे सज्ज' },
+        label: { en: 'X-ray', hi: 'एक्स-रे', mr: 'एक्स-रे' },
         urgency: 'ON_ARRIVAL',
         match: [/x-?ray/i],
     },
     CT: {
         id: 'ct',
-        label: { en: 'CT scanner slot held open', hi: 'सीटी स्कैन का समय ख़ाली रखा हुआ', mr: 'सीटी स्कॅनची वेळ राखून ठेवलेली' },
+        label: { en: 'CT scan', hi: 'सीटी स्कैन', mr: 'सीटी स्कॅन' },
         urgency: 'IMMEDIATE',
         match: [/ct scan/i, /ct scanner/i],
     },
     ULTRASOUND: {
         id: 'ultrasound',
-        label: { en: 'Ultrasound at the bedside', hi: 'बिस्तर के पास अल्ट्रासाउंड', mr: 'खाटेजवळ अल्ट्रासाऊंड' },
+        label: { en: 'Ultrasound', hi: 'अल्ट्रासाउंड', mr: 'अल्ट्रासाऊंड' },
         urgency: 'ON_ARRIVAL',
         match: [/ultrasound/i, /doppler/i],
     },
     TRAUMA_SET: {
         id: 'trauma-set',
-        label: { en: 'Trauma set: splints, collar, dressing and suture tray', hi: 'ट्रॉमा सेट: स्प्लिंट, कॉलर, ड्रेसिंग और टाँका ट्रे', mr: 'ट्रॉमा संच: स्प्लिंट, कॉलर, ड्रेसिंग आणि टाके ट्रे' },
+        label: { en: 'Trauma set (splints, collar, dressing and suture tray)', hi: 'ट्रॉमा सेट (स्प्लिंट, कॉलर, ड्रेसिंग और टाँका ट्रे)', mr: 'ट्रॉमा संच (स्प्लिंट, कॉलर, ड्रेसिंग आणि टाके ट्रे)' },
         urgency: 'IMMEDIATE',
         match: [/general surgery/i, /orthoped/i, /24x7 emergency/i, /emergency care/i],
     },
     ANTIVENOM: {
         id: 'antivenom',
-        label: { en: 'Anti-snake-venom stock checked, with an airway kit beside it', hi: 'सर्प विषरोधी (ASV) स्टॉक जाँचा हुआ, पास में एयरवे किट', mr: 'सर्पविषरोधक (ASV) साठा तपासलेला, शेजारी एअरवे किट' },
+        label: { en: 'Anti-snake-venom (ASV) and airway kit', hi: 'सर्प विषरोधी (ASV) और एयरवे किट', mr: 'सर्पविषरोधक (ASV) आणि एअरवे किट' },
         urgency: 'IMMEDIATE',
         match: [/anti-?snake/i, /asv\b/i, /24x7 emergency/i],
     },
     POISONING_KIT: {
         id: 'poisoning-kit',
-        label: { en: 'Poisoning corner: lavage set and activated charcoal', hi: 'विषाक्तता कोना: लैवाज सेट और एक्टिवेटेड चारकोल', mr: 'विषबाधा कोपरा: लॅव्हाज संच आणि ॲक्टिव्हेटेड चारकोल' },
+        label: { en: 'Gastric lavage set and activated charcoal', hi: 'गैस्ट्रिक लैवाज सेट और एक्टिवेटेड चारकोल', mr: 'गॅस्ट्रिक लॅव्हाज संच आणि ॲक्टिव्हेटेड चारकोल' },
         urgency: 'IMMEDIATE',
         match: [/24x7 emergency/i, /emergency care/i, /casualty/i],
     },
@@ -234,31 +238,31 @@ const N = {
     },
     REHYDRATION: {
         id: 'rehydration',
-        label: { en: 'ORS corner and an IV rehydration line', hi: 'ORS कोना और IV रिहाइड्रेशन लाइन', mr: 'ORS कोपरा आणि IV रिहायड्रेशन लाइन' },
+        label: { en: 'ORS corner and IV fluids', hi: 'ORS कॉर्नर और IV द्रव', mr: 'ORS कोपरा आणि IV द्रव' },
         urgency: 'ON_ARRIVAL',
         match: [/rehydration/i, /ors/i, /iv fluid/i, /inpatient/i],
     },
     ISOLATION: {
         id: 'isolation',
-        label: { en: 'Airborne-isolation bed, and N95 masks for staff', hi: 'आइसोलेशन बिस्तर, और स्टाफ़ के लिए N95 मास्क', mr: 'विलगीकरण खाट, आणि कर्मचाऱ्यांसाठी N95 मास्क' },
+        label: { en: 'Isolation bed and N95 masks', hi: 'आइसोलेशन बिस्तर और N95 मास्क', mr: 'विलगीकरण खाट आणि N95 मास्क' },
         urgency: 'ON_ARRIVAL',
         match: [/isolation/i, /\btb\b/i, /tuberculosis/i, /dots/i],
     },
     NUTRITION: {
         id: 'nutrition',
-        label: { en: 'Nutrition corner: MUAC tape, weighing scale, therapeutic feeds', hi: 'पोषण कोना: MUAC टेप, वज़न मशीन, चिकित्सीय आहार', mr: 'पोषण कोपरा: MUAC टेप, वजनकाटा, उपचारात्मक आहार' },
+        label: { en: 'MUAC tape, weighing scale and therapeutic feeds', hi: 'MUAC टेप, वज़न मशीन और चिकित्सीय आहार', mr: 'MUAC टेप, वजनकाटा आणि उपचारात्मक आहार' },
         urgency: 'ON_ARRIVAL',
         match: [/nutrition/i, /muac/i, /nrc\b/i, /malnutrition/i, /pediatric/i],
     },
     PAEDIATRIC_BED: {
         id: 'paediatric-bed',
-        label: { en: 'Child’s bed, with child-sized airway and IV sets', hi: 'बच्चे का बिस्तर, बच्चों के नाप के एयरवे और IV सेट के साथ', mr: 'मुलांची खाट, मुलांच्या मापाचे एअरवे आणि IV संचांसह' },
+        label: { en: 'Paediatric bed, airway and IV set', hi: 'बच्चों का बिस्तर, एयरवे और IV सेट', mr: 'मुलांची खाट, एअरवे आणि IV संच' },
         urgency: 'ON_ARRIVAL',
         match: [/pediatric/i, /paediatric/i, /sncu/i, /child/i],
     },
     BP_REVIEW: {
         id: 'bp-review',
-        label: { en: 'BP chart, and the duty physician to review the BP medicines', hi: 'BP चार्ट, और ड्यूटी डॉक्टर से BP दवाओं की समीक्षा', mr: 'BP तक्ता, आणि ड्युटी डॉक्टरांकडून BP औषधांचा आढावा' },
+        label: { en: 'BP chart and physician’s review', hi: 'BP चार्ट और फ़िज़िशियन की समीक्षा', mr: 'BP तक्ता आणि फिजिशियनकडून आढावा' },
         urgency: 'ON_ARRIVAL',
         match: [/general medicine/i, /ncd/i, /opd/i, /inpatient/i],
     },

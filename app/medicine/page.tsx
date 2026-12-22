@@ -19,7 +19,7 @@ import { scopeToFacility } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
 import { useSay, type Say } from '@/lib/hooks/useSay';
 import { saveTextFile } from '@/lib/native/files';
-import { requisitionCsv, requisitionLines, stockNeed, STOCK_NEEDS, type RequisitionLine, type StockMovementKind, type StockNeed } from '@/lib/stock/movement';
+import { nearExpiry, requisitionCsv, requisitionLines, stockNeed, STOCK_NEEDS, type RequisitionLine, type StockMovementKind, type StockNeed } from '@/lib/stock/movement';
 import { centreLabel } from '@/lib/utils/facilityName';
 import { fullDate } from '@/lib/utils/time';
 import { useFacilityStore } from '@/stores/facilityStore';
@@ -74,8 +74,8 @@ export default function MedicinePage() {
         .map(item => ({ item, need: stockNeed(item) }))
         .sort((a, b) => STOCK_NEEDS.indexOf(a.need) - STOCK_NEEDS.indexOf(b.need) || a.item.name.localeCompare(b.item.name)), [medicines]);
     const reorder = requisitionLines(medicines);
-    const wanted = (need: StockNeed) => view === 'ALL' || (view === 'REORDER' ? need === 'OUT' || need === 'LOW' : need === 'EXPIRED' || need === 'USE_FIRST');
-    const shown = lines.filter(l => wanted(l.need) && l.item.name.toLowerCase().includes(query.trim().toLowerCase()));
+    const wanted = ({ item, need }: { item: MedicineStockItem; need: StockNeed }) => view === 'ALL' || (view === 'REORDER' ? need === 'OUT' || need === 'LOW' : nearExpiry(item));
+    const shown = lines.filter(l => wanted(l) && l.item.name.toLowerCase().includes(query.trim().toLowerCase()));
 
     return (
         <Page>
@@ -93,7 +93,7 @@ export default function MedicinePage() {
                 options={[
                     { value: 'ALL', label: say('All', 'सभी', 'सर्व'), count: lines.length },
                     { value: 'REORDER', label: say('Below minimum', 'न्यूनतम से कम', 'किमानपेक्षा कमी'), count: reorder.length },
-                    { value: 'EXPIRY', label: say('Near expiry', 'एक्सपायरी निकट', 'मुदत जवळ'), count: lines.filter(l => l.need === 'EXPIRED' || l.need === 'USE_FIRST').length },
+                    { value: 'EXPIRY', label: say('Near expiry', 'एक्सपायरी निकट', 'मुदत जवळ'), count: medicines.filter(item => nearExpiry(item)).length },
                 ]}
             />
             <div className="filters joined one-line mb-5">
@@ -130,7 +130,12 @@ export default function MedicinePage() {
                                 {shown.map(({ item, need }) => {
                                     const state = need === 'ENOUGH'
                                         ? <span className="text-ink-2">{needWord(need, say)}</span>
-                                        : <Tag className={`!whitespace-normal ${need === 'OUT' || need === 'EXPIRED' ? 'tag-red' : 'tag-yellow'}`}>{needWord(need, say)}</Tag>;
+                                        : (
+                                            <span className="flex flex-col items-start gap-1.5 max-sm:items-end">
+                                                <Tag className={`!whitespace-normal ${need === 'OUT' || need === 'EXPIRED' ? 'tag-red' : 'tag-yellow'}`}>{needWord(need, say)}</Tag>
+                                                {need === 'LOW' && nearExpiry(item) && <Tag className="tag-yellow !whitespace-normal">{needWord('USE_FIRST', say)}</Tag>}
+                                            </span>
+                                        );
                                     const record = <button type="button" onClick={() => setMoving(item)} className="btn btn-sm" aria-label={say(`Update stock: ${item.name}`, `स्टॉक अद्यतन करें: ${item.name}`, `साठा अद्ययावत करा: ${item.name}`)}>{say('Update stock', 'स्टॉक अद्यतन करें', 'साठा अद्ययावत करा')}</button>;
                                     const expiry = item.expiryDate && <span className={`whitespace-nowrap ${need === 'EXPIRED' ? 'font-semibold text-red' : 'text-ink-2'}`}>{fullDate(item.expiryDate, language)}</span>;
                                     return (
