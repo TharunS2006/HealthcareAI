@@ -35,7 +35,22 @@ async function relayAnswer(): Promise<string> {
     }
 }
 
+/**
+ * On a cold launch WKWebView can lay the page out before it has the window's
+ * safe areas, and env(safe-area-inset-*) reads 0 until they arrive (one iPhone
+ * run reported 0 for a screen whose neighbours all had 62 px). On iOS, wait up
+ * to 5 s more for them before reporting: an app that never gets them still
+ * reports 0 and fails.
+ */
+async function settledSafeAreas(): Promise<void> {
+    if (document.documentElement.dataset.platform !== 'ios') return;
+    for (let waited = 0; waited < 5000 && safeAreas().top === 0; waited += 250) {
+        await new Promise(resolve => window.setTimeout(resolve, 250));
+    }
+}
+
 async function report(): Promise<void> {
+    await settledSafeAreas();
     const header = document.querySelector('header')?.getBoundingClientRect();
     const heading = document.querySelector('h1')?.textContent?.trim() ?? '';
     const facts = {
