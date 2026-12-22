@@ -1,7 +1,7 @@
 fastapi>=0.110
 uvicorn[standard]>=0.29
 sqlmodel>=0.0.16
-anthropic>=0.40
+anthropic>=0.77
 
 # Reads backend/.env at startup. Without it a key placed in that file is simply
 # ignored, which looks exactly like no key at all — main.py warns loudly rather

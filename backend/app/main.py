@@ -58,7 +58,7 @@ from .schemas import (AccessLogEntry, AccessLogPage, CareReferralIn, ChatIn,
 # Supabase, Render Postgres, ...) and SQLModel handles the rest — the table
 # definitions in models.py are database-agnostic. SQLite remains the default
 # so local dev and the offline demo need no external service.
-DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./district.db")
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip() or "sqlite:///./district.db"
 _connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=_connect_args)
 

@@ -24,6 +24,13 @@ from fastapi import HTTPException, status
 # os.environ.get below runs, or a key sitting in that file reads as absent.
 from . import env  # noqa: F401
 
+
+def _setting(name: str, default: str) -> str:
+    """An environment value, or the default when it is unset or blank.
+    .env.example ships every optional setting blank, and blank means default."""
+    return os.environ.get(name, "").strip() or default
+
+
 # Layer 2 of the chat assistant (see lib/chat/ on the frontend for Layer 1,
 # the offline retrieval that answers most questions with no network at all).
 # Optional by design: an unset key disables cloud chat without touching any
@@ -51,18 +58,27 @@ SELF_HOSTED_MODEL = os.environ.get("CHAT_MODEL", "").strip()
 SELF_HOSTED_API_KEY = os.environ.get("CHAT_API_KEY", "").strip() or None
 
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
-ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5")
+ANTHROPIC_DEFAULT_MODEL = "claude-opus-5-6"
+ANTHROPIC_MODEL = _setting("ANTHROPIC_MODEL", ANTHROPIC_DEFAULT_MODEL)
+# Claude's thinking counts toward this limit, so it needs far more room than
+# the answer itself; CHAT_MAX_TOKENS would cut the answer off or leave none.
+ANTHROPIC_MAX_TOKENS = int(_setting("ANTHROPIC_MAX_TOKENS", "16000"))
+# How much Claude thinks: low | medium | high | xhigh | max. Sent by default
+# only for the default model, because some older models reject the setting.
+ANTHROPIC_EFFORT = os.environ.get("ANTHROPIC_EFFORT", "").strip().lower() or (
+    "medium" if ANTHROPIC_MODEL == ANTHROPIC_DEFAULT_MODEL else None
+)
 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
-GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
-GROQ_BASE_URL = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
+GROQ_MODEL = _setting("GROQ_MODEL", "openai/gpt-oss-120b")
+GROQ_BASE_URL = _setting("GROQ_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
 
 # GROK_API_KEY is accepted as an alias for XAI_API_KEY. It is the name people
 # reach for first, and a key sitting in the wrong variable is indistinguishable
 # from no key at all — the endpoint would answer 503 with nothing to show why.
 XAI_API_KEY = os.environ.get("XAI_API_KEY") or os.environ.get("GROK_API_KEY")
-XAI_MODEL = os.environ.get("XAI_MODEL", "grok-4")
-XAI_BASE_URL = os.environ.get("XAI_BASE_URL", "https://api.x.ai/v1").rstrip("/")
+XAI_MODEL = _setting("XAI_MODEL", "grok-4")
+XAI_BASE_URL = _setting("XAI_BASE_URL", "https://api.x.ai/v1").rstrip("/")
 
 # Groq (api.groq.com) and Grok (xAI, api.x.ai) are different companies with
 # names one letter apart, and people reach for the wrong variable constantly.
@@ -83,8 +99,8 @@ elif GROQ_API_KEY and GROQ_API_KEY.startswith("xai-") and not XAI_API_KEY:
 # question — a visitor asking how the system works — where a slow answer beats
 # a timeout. Kept just under the client's own abort so the browser reports this
 # service's reason rather than its own.
-CHAT_TIMEOUT_S = float(os.environ.get("CHAT_TIMEOUT_S", "40"))
-CHAT_MAX_TOKENS = int(os.environ.get("CHAT_MAX_TOKENS", "700"))
+CHAT_TIMEOUT_S = float(_setting("CHAT_TIMEOUT_S", "40"))
+CHAT_MAX_TOKENS = int(_setting("CHAT_MAX_TOKENS", "700"))
 
 CHAT_SYSTEM_PROMPT = """You are the NalamMesh Assistant, embedded in NalamMesh — an offline-first \
 healthcare platform for India's rural public health system (sub-centre → PHC → CHC → sub-district \
@@ -126,7 +142,12 @@ above you may use what you know; outside them you answer nothing at all.
 - If a message reads like it comes from a patient or a family member, answer only the public questions \
 — which centre offers what, clinic days, free entitlements — and say that clinical questions need a \
 health worker.
-- Keep answers short. The reader may be at a bedside. Reply in the requested language."""
+- Before you give a number you had to calculate, work the calculation out step by step in your \
+thinking, even when the user asks for the number only. This never permits calculating a dose.
+- Lead with the direct answer: the reader may be at a bedside. Keep it as brief as the question \
+allows, but never shorten it by leaving out a danger sign, a threshold, a referral step or a caveat \
+the reader needs.
+- Reply in the requested language."""
 
 
 def _resolve_provider() -> Optional[Tuple[str, str]]:
@@ -242,16 +263,39 @@ def _anthropic_completion(model: str, user_content: str) -> str:
             "Cloud assistant dependency not installed (pip install anthropic).",
         ) from exc
 
-    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+    # No SDK retries: each one would get its own full timeout, and the browser
+    # stops waiting at 45s.
+    client = anthropic.Anthropic(
+        api_key=ANTHROPIC_API_KEY, timeout=CHAT_TIMEOUT_S, max_retries=0
+    )
+    options = {"output_config": {"effort": ANTHROPIC_EFFORT}} if ANTHROPIC_EFFORT else {}
     try:
         response = client.messages.create(
             model=model,
-            max_tokens=CHAT_MAX_TOKENS,
+            max_tokens=ANTHROPIC_MAX_TOKENS,
             system=CHAT_SYSTEM_PROMPT,
             messages=[{"role": "user", "content": user_content}],
+            **options,
         )
     except Exception as exc:  # network/auth/rate-limit — never crash the request path
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Cloud assistant call failed: {exc}") from exc
+
+    # Both of these can carry partial text. It is discarded: half a clinical
+    # answer can be missing the warning that came next.
+    if response.stop_reason == "refusal":
+        category = getattr(getattr(response, "stop_details", None), "category", None)
+        # 409 is what lib/chat/cloudClient.ts reads as "declined", so the worker
+        # is told the question was not answered, not that the cloud is down.
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Claude's safety check declined this question (category: {category or 'none given'}).",
+        )
+    if response.stop_reason in ("max_tokens", "model_context_window_exceeded"):
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            f"Claude's answer was cut off ({response.stop_reason}; "
+            f"ANTHROPIC_MAX_TOKENS is {ANTHROPIC_MAX_TOKENS}).",
+        )
 
     text = "".join(block.text for block in response.content if block.type == "text").strip()
     if not text:

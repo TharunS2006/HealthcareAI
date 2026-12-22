@@ -30,8 +30,9 @@ export interface CloudResult {
      * Why there is no answer. Shown to the worker so a silent blank never happens.
      * 'restricted': this deployment's cloud layer answers signed-in staff only.
      * 'busy': the service's rate limit refused the question for now.
+     * 'declined': the model's own safety check refused to answer this question.
      */
-    reason?: 'out-of-scope' | 'offline' | 'not-configured' | 'restricted' | 'busy' | 'unreachable' | 'timeout' | 'error';
+    reason?: 'out-of-scope' | 'offline' | 'not-configured' | 'restricted' | 'busy' | 'declined' | 'unreachable' | 'timeout' | 'error';
     model?: string;
     /** How many personal identifiers were removed from the question before it was sent. */
     redacted?: number;
@@ -106,6 +107,10 @@ export async function askCloud(
         if (response.status === 429) {
             await warnWithServerReason(response, 'cloud assistant rate limit');
             return { answer: null, reason: 'busy', redacted };
+        }
+        if (response.status === 409) {
+            await warnWithServerReason(response, 'cloud assistant declined the question');
+            return { answer: null, reason: 'declined', redacted };
         }
         if (!response.ok) {
             // The worker sees a calm sentence; the operator needs the real cause.
