@@ -5,11 +5,11 @@ FastAPI service with three jobs the device-first app cannot do on its own:
 1. **Pre-arrival hand-off.** Every patient registered or updated on a device,
    and every referral, is queued on that device and uploaded here when it has a
    connection (`lib/sync/outbox.ts`). A receiving facility reads its
-   **Pre-Arrival Board** (`/incoming`) from here, so the record reaches the
+   **pre-arrival board** (`/incoming`) from here, so the record reaches the
    hospital before the ambulance does. These are **identified records** — name,
    age, vitals, history — and are treated as such below.
-2. **District oversight.** The Data Inspector (`/data`) and the access log on
-   the Audit screen (`/audit`) read from here.
+2. **District oversight.** The data verification page (`/data`) and the access log on
+   the audit trail (`/audit`) read from here.
 3. **Layer 2 of the in-app assistant** (`/api/v1/chat`), when a model is
    configured.
 
@@ -49,8 +49,8 @@ export:permissions`), so the two cannot drift.
 | POST | `/api/v1/devices/heartbeat` | any signed-in staff | A device's check-in: how many records it still holds, since when, how many were refused, whether it encrypts and whether the relay holds a recovery copy of its key. Counts only. It must carry a secret of the device's own (`device_secret`, 32–128 hex characters; without one, 422). The service keeps its SHA-256 from the first check-in and refuses (409) a check-in for that device id with any other; the device then takes a new id and secret. A device row stored before secrets were required is claimed by the first check-in with one, and only by staff of that row's facility or a district role (a row with no facility: a district role only) |
 | GET | `/api/v1/devices?facility_id=` | MO, Hospital Admin, Specialist — own facility; DHO, Super Admin — any | Each device's last check-in: quiet devices still holding records (unsent or refused) first, then the longest silent; marked quiet after `NALAMMESH_DEVICE_QUIET_HOURS` |
 | GET | `/api/v1/district/overview?days=` | DHO, Super Admin | Every figure on the DHO's command centre, computed here from all uploaded records (`app/district.py`). Counts only, never a record |
-| GET | `/api/v1/store` | DHO, Super Admin | Everything the record store holds, newest first (Data Inspector) |
-| GET | `/api/v1/store/records?table=patient_records\|care_referrals` | DHO, Super Admin | Every stored record in one table, paged by id — what the pilot measures on the Data Inspector are computed from |
+| GET | `/api/v1/store` | DHO, Super Admin | Everything the record store holds, newest first (data verification page) |
+| GET | `/api/v1/store/records?table=patient_records\|care_referrals` | DHO, Super Admin | Every stored record in one table, paged by id — what the pilot measures on the data verification page are computed from |
 | GET | `/api/v1/access-log` | DHO, Super Admin | Who read or uploaded identified records, refused attempts included |
 | POST | `/api/v1/chat` | anyone, rate-limited (or signed-in staff only, with `CHAT_REQUIRE_SIGN_IN`) | Assistant Layer 2 |
 | POST | `/api/v1/facilities`, `/api/v1/encounters`, `/api/v1/referrals` | any signed-in staff | De-identified reporting (no name, ABHA id, vitals or complaint) |
@@ -127,7 +127,7 @@ The assistant alone can be deployed without the record store —
 ## Checks
 
     npm run verify:records-api         # upload → pre-arrival board, stale replays
-    npm run verify:store-api           # Data Inspector totals, ordering, payloads
+    npm run verify:store-api           # data verification page totals, ordering, payloads
     npm run verify:access-api          # only relay-signed tokens; facility scope
     npm run verify:facility-records    # queue, stock, appointments, check-ins, district overview
     npm run verify:backend-hardening   # access log, body limit, headers, docs, revocation

@@ -1,344 +1,406 @@
 /**
- * System administration — users, roles and facilities (Super Admin).
+ * Users, roles and centres, for the Super Admin.
  *
- * Users: add, re-post, change role, deactivate. Every change is audited and
- * published, so a newly posted Medical Officer starts receiving referrals on
- * every device. Roles: shown exactly as lib/auth/permissions.ts defines them —
- * roles are edited in that one file, not here, so the matrix on this screen can
- * never disagree with the rules the app enforces. Facilities: directory
- * details (name, contact, officer in charge, online status).
+ * Users are added, moved, given another role or switched off here. Each change
+ * is written to the audit trail and sent to every device, so a Medical Officer
+ * posted today receives referrals today. What a role may do is only shown:
+ * lib/auth/permissions.ts decides it, for the screens, the relay and the
+ * district service together, so this page cannot disagree with them.
  */
 
 'use client';
 
 import { useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
-import Sidebar from '@/components/shared/Sidebar';
-import MobileMenu from '@/components/shared/MobileMenu';
-import GovPanel from '@/components/gov/GovPanel';
-import { useSession } from '@/lib/auth/session';
+import { Tabs } from '@/components/ui/Choice';
+import Dialog from '@/components/ui/Dialog';
+import Field from '@/components/ui/Field';
+import Icon from '@/components/ui/Icon';
+import { Empty, Notice, Page, PageHead, Section } from '@/components/ui/Page';
+import { permissionWord } from '@/lib/auth/permissionWords';
 import {
-    ROLE_FACILITY_TIERS,
-    ROLE_LABELS,
-    ROLE_PERMISSIONS,
-    ROUTE_PERMISSIONS,
-    STAFF_ROLES,
-    DISTRICT_WIDE_ROLES,
     can,
+    DISTRICT_WIDE_ROLES,
+    ROLE_FACILITY_TIERS,
+    ROLE_PERMISSIONS,
+    STAFF_ROLES,
     type Permission,
     type StaffRole,
 } from '@/lib/auth/permissions';
+import { hashPin, PIN_PATTERN } from '@/lib/auth/pin';
+import { officeName, roleName } from '@/lib/auth/roleNames';
+import { useSession } from '@/lib/auth/session';
+import type { StaffUser } from '@/lib/auth/users';
+import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { shortName } from '@/lib/data/levels';
+import { useSay } from '@/lib/hooks/useSay';
+import { wireOf } from '@/lib/referrals/transport';
 import { useDirectoryStore } from '@/stores/directoryStore';
 import { useFacilityStore } from '@/stores/facilityStore';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
-import type { StaffUser } from '@/lib/auth/users';
-import { hashPin, PIN_PATTERN } from '@/lib/auth/pin';
-import { wireOf } from '@/lib/referrals/transport';
+import { useLanguageStore } from '@/stores/languageStore';
 import type { Facility } from '@/types/facility';
 
-type Tab = 'USERS' | 'ROLES' | 'FACILITIES';
-
-const field = 'px-2 py-1 text-[12px] bg-white border border-slate-300 rounded focus:ring-2 focus:ring-[#1F3A6E] focus:outline-none';
-const btn = 'px-2.5 py-1 text-[11px] font-bold rounded border disabled:opacity-50';
-const primary = `${btn} bg-[#1F3A6E] text-white border-[#1F3A6E] hover:bg-[#16294E]`;
-const secondary = `${btn} bg-white text-[#1F3A6E] border-[#1F3A6E] hover:bg-slate-50`;
-
-const ALL_PERMISSIONS = Array.from(new Set(STAFF_ROLES.flatMap(r => ROLE_PERMISSIONS[r]))) as Permission[];
+const PERMISSIONS = Array.from(new Set(STAFF_ROLES.flatMap(role => ROLE_PERMISSIONS[role]))) as Permission[];
 
 export default function AdminPage() {
+    const say = useSay();
     const session = useSession();
     const users = useDirectoryStore(s => s.users);
-    const upsert = useDirectoryStore(s => s.upsert);
     const stored = useFacilityStore(s => s.facilities);
-    const saveFacility = useFacilityStore(s => s.saveFacility);
     const facilities = stored.length ? stored : FACILITY_NETWORK;
-
-    const [tab, setTab] = useState<Tab>('USERS');
-    const [editing, setEditing] = useState<StaffUser | null>(null);
-    const [isNew, setIsNew] = useState(false);
-    /** A new PIN typed for the user being edited — hashed before it is saved, never stored as typed. */
-    const [pinDraft, setPinDraft] = useState('');
-    const [facilityDraft, setFacilityDraft] = useState<Facility | null>(null);
-    const [filter, setFilter] = useState('');
-
-    const sorted = useMemo(
-        () => [...users]
-            .filter(u => !filter || `${u.name} ${u.staffId} ${u.role} ${u.facilityId ?? ''}`.toLowerCase().includes(filter.toLowerCase()))
-            .sort((a, b) => STAFF_ROLES.indexOf(a.role) - STAFF_ROLES.indexOf(b.role) || a.name.localeCompare(b.name)),
-        [users, filter]
-    );
-
+    const [view, setView] = useState<'USERS' | 'ROLES' | 'CENTRES'>('USERS');
     if (!session) return null;
-    const wire = wireOf(session)!;
-    const facilityName = (id: string | null) => (id ? facilities.find(f => f.id === id)?.name ?? id : 'District / system');
-
-    const saveUser = async () => {
-        if (!editing) return;
-        const u = { ...editing, name: editing.name.trim(), staffId: editing.staffId.trim() };
-        const tiers = ROLE_FACILITY_TIERS[u.role];
-        if (u.name.length < 2) return toast.error('Enter the user\'s name');
-        if (!u.staffId) return toast.error('Enter a staff ID');
-        if (users.some(x => x.id !== u.id && x.staffId.toLowerCase() === u.staffId.toLowerCase())) return toast.error('That staff ID is already in use');
-        if (tiers.length === 0) u.facilityId = null;
-        else {
-            const f = facilities.find(x => x.id === u.facilityId);
-            if (!f || !tiers.includes(f.type)) return toast.error(`${ROLE_LABELS[u.role]} must be posted at a ${tiers.join(' / ')}`);
-        }
-        if (!u.active && u.id === session.userId) return toast.error('You cannot deactivate your own account');
-        if (pinDraft && !PIN_PATTERN.test(pinDraft)) return toast.error('A PIN is 4 to 6 digits');
-        // Only a new account needs one. An existing user's PIN hash is often not on
-        // this device — devices hold their own facility's hashes only — and the relay
-        // keeps the stored PIN when an edit sends none, so deactivating someone or
-        // moving their posting must not demand a new PIN.
-        if (isNew && !pinDraft) return toast.error('Set a PIN — without one this user cannot sign in');
-        try {
-            if (pinDraft) u.pinHash = await hashPin(pinDraft);
-            await upsert(u, wire);
-            toast.success(`${u.name} saved`);
-            if (u.facilityId && u.active && !users.some(x => x.id !== u.id && x.active && x.role === u.role && x.facilityId === u.facilityId)) {
-                toast(`${u.name} is now the only active ${ROLE_LABELS[u.role]} at ${facilityName(u.facilityId)}`);
-            }
-            const remaining = users.filter(x => x.id !== u.id && x.active && x.role === editing.role && x.facilityId === editing.facilityId);
-            if ((!u.active || u.facilityId !== editing.facilityId) && editing.facilityId && remaining.length === 0) {
-                toast.error(`No active ${ROLE_LABELS[editing.role]} is left at ${facilityName(editing.facilityId)} — referrals there will reach nobody`, { duration: 9000 });
-            }
-            setEditing(null);
-            setPinDraft('');
-        } catch (e) {
-            toast.error(`Could not save: ${(e as Error).message}`);
-        }
-    };
-
-    const saveFacilityDraft = async () => {
-        if (!facilityDraft) return;
-        if (facilityDraft.name.trim().length < 3) return toast.error('Enter the facility name');
-        try {
-            await saveFacility({ ...facilityDraft, name: facilityDraft.name.trim() });
-            toast.success('Facility saved');
-            setFacilityDraft(null);
-        } catch (e) {
-            toast.error(`Could not save: ${(e as Error).message}`);
-        }
-    };
-
-    const postingOptions = (role: StaffRole) => facilities.filter(f => ROLE_FACILITY_TIERS[role].includes(f.type));
 
     return (
-        <div className="flex bg-bg-page min-h-screen font-sans text-txt-primary">
-            <Sidebar />
-            <main className="flex-1 p-3 md:p-5 overflow-y-auto min-w-0">
-                <MobileMenu />
-                <div className="max-w-6xl mx-auto space-y-4">
-                    <div className="bg-white border border-slate-300 p-3">
-                        <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">{ROLE_LABELS[session.role]} · {session.name}</p>
-                        <h1 className="text-xl sm:text-2xl font-black text-[#1F3A6E] tracking-tight">Users, roles &amp; facilities</h1>
-                        <div className="flex flex-wrap gap-1.5 mt-2">
-                            {([['USERS', `Users (${users.length})`], ['ROLES', 'Roles & permissions'], ['FACILITIES', `Facilities (${facilities.length})`]] as const).map(([key, label]) => (
-                                <button key={key} type="button" onClick={() => setTab(key)} aria-pressed={tab === key}
-                                    className={`px-3 py-1 text-[12px] font-bold border rounded ${tab === key ? 'bg-[#1F3A6E] text-white border-[#1F3A6E]' : 'bg-white text-[#1F3A6E] border-[#B9C5D6]'}`}>
-                                    {label}
-                                </button>
-                            ))}
-                        </div>
+        <Page>
+            <PageHead
+                title={say('Users and facilities', 'उपयोगकर्ता व केंद्र', 'वापरकर्ते व संस्था')}
+                note={say('Changes reach each device at its next connection.', 'बदलाव हर डिवाइस पर उसके अगले कनेक्शन के समय पहुँचते हैं।', 'बदल प्रत्येक उपकरणावर पुढील जोडणीच्या वेळी पोहोचतात.')}
+            />
+            <Tabs
+                label={say('What to show', 'क्या देखना है', 'काय पाहायचे')}
+                value={view}
+                onChange={setView}
+                className={view === 'USERS' ? '' : 'mb-5'}
+                options={[
+                    { value: 'USERS', label: say('Users', 'उपयोगकर्ता', 'वापरकर्ते'), count: users.length },
+                    { value: 'ROLES', label: say('Role permissions', 'भूमिकाओं के अधिकार', 'भूमिकांचे अधिकार') },
+                    { value: 'CENTRES', label: say('Facilities', 'केंद्र', 'संस्था'), count: facilities.length },
+                ]}
+            />
+            {view === 'USERS' && <Users facilities={facilities} />}
+            {view === 'ROLES' && <Roles />}
+            {view === 'CENTRES' && <Centres facilities={facilities} />}
+        </Page>
+    );
+}
+
+// ── users ───────────────────────────────────────────────────────────────────
+
+function Users({ facilities }: { facilities: readonly Facility[] }) {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const session = useSession()!;
+    const users = useDirectoryStore(s => s.users);
+    const [search, setSearch] = useState('');
+    const [editing, setEditing] = useState<{ user: StaffUser; isNew: boolean } | null>(null);
+
+    const posting = (u: StaffUser) => {
+        const centre = facilities.find(f => f.id === u.facilityId);
+        return centre ? shortName(centre, language) : u.facilityId ?? officeName(u.role, language);
+    };
+    const found = useMemo(
+        () => users
+            .filter(u => !search || `${u.name} ${u.staffId} ${u.role} ${roleName(u.role, language)} ${u.facilityId ?? ''} ${facilities.find(f => f.id === u.facilityId)?.name ?? ''}`.toLowerCase().includes(search.trim().toLowerCase()))
+            .sort((a, b) => STAFF_ROLES.indexOf(a.role) - STAFF_ROLES.indexOf(b.role) || a.name.localeCompare(b.name)),
+        [users, search, language, facilities]
+    );
+
+    return (
+        <>
+            <div className="filters joined one-line mb-5">
+                <p aria-hidden="true" className="label">{say('Search', 'खोजें', 'शोधा')}</p>
+                <input type="search" value={search} onChange={e => setSearch(e.target.value)} aria-label={say('Search users by name, staff ID, role or facility', 'नाम, स्टाफ़ आईडी, भूमिका या केंद्र से उपयोगकर्ता खोजें', 'नाव, स्टाफ आयडी, भूमिका किंवा संस्थेने वापरकर्ते शोधा')} className="input" />
+                <button
+                    type="button"
+                    className="btn btn-primary ml-auto max-sm:mt-3"
+                    onClick={() => setEditing({ isNew: true, user: { id: `u-${Date.now().toString(36)}`, name: '', role: 'ANM', facilityId: facilities.find(f => ROLE_FACILITY_TIERS.ANM.includes(f.type))?.id ?? null, staffId: '', active: true } })}
+                >
+                    {say('Add a user', 'उपयोगकर्ता जोड़ें', 'वापरकर्ता जोडा')}
+                </button>
+            </div>
+
+            <Section main title={say('Users', 'उपयोगकर्ता', 'वापरकर्ते')} aside={search.trim() && say(`Total: ${found.length}`, `कुल: ${found.length}`, `एकूण: ${found.length}`)}>
+                {found.length === 0 ? <Empty>{say('No matching users.', 'कोई मिलता उपयोगकर्ता नहीं।', 'जुळणारे वापरकर्ते नाहीत.')}</Empty> : (
+                    <div className="table-scroll" tabIndex={0} role="region" aria-label={say('Users', 'उपयोगकर्ता', 'वापरकर्ते')}>
+                        <table className="table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">{say('Name', 'नाम', 'नाव')}</th>
+                                    <th scope="col" className="max-sm:hidden">{say('Role', 'भूमिका', 'भूमिका')}</th>
+                                    <th scope="col" className="max-sm:hidden">{say('Place of posting', 'तैनाती का स्थान', 'नेमणुकीचे ठिकाण')}</th>
+                                    <th scope="col" className="max-sm:hidden">{say('Staff ID', 'स्टाफ़ आईडी', 'स्टाफ आयडी')}</th>
+                                    <th scope="col" className="w-24">{say('Action', 'कार्रवाई', 'कृती')}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {found.map(u => (
+                                    <tr key={u.id} className="sm:[&>*]:align-middle">
+                                        <th scope="row" className={u.active ? '' : 'font-normal text-ink-2'}>
+                                            {u.name}
+                                            {u.id === session.userId && <span className="font-normal text-ink-2"> {say('(you)', '(आप)', '(तुम्ही)')}</span>}
+                                            {!u.active && <span className="block text-sm">{say('Inactive', 'निष्क्रिय', 'निष्क्रिय')}</span>}
+                                            <span className="block text-sm font-normal text-ink-2 sm:hidden">{roleName(u.role, language)}, {posting(u)}<br />{u.staffId}</span>
+                                        </th>
+                                        <td className="max-sm:hidden">{roleName(u.role, language)}</td>
+                                        <td className="max-sm:hidden">{posting(u)}</td>
+                                        <td className="whitespace-nowrap max-sm:hidden">{u.staffId}</td>
+                                        <td>
+                                            <button type="button" className="btn btn-sm" onClick={() => setEditing({ user: u, isNew: false })}>
+                                                {say('Edit', 'बदलें', 'बदला')}<span className="sr-only"> {u.name}</span>
+                                            </button>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
                     </div>
+                )}
+            </Section>
+            {editing && <UserForm key={editing.user.id} {...editing} facilities={facilities} onClose={() => setEditing(null)} />}
+        </>
+    );
+}
 
-                    {tab === 'USERS' && (
-                        <GovPanel title="Staff directory" meta="role and posting decide what each user sees" flush>
-                            <div className="px-3 py-2 flex flex-wrap gap-2 items-center border-b border-slate-200">
-                                <input className={`${field} flex-1 min-w-[12rem]`} placeholder="Search name, staff ID, role, facility" value={filter} onChange={e => setFilter(e.target.value)} />
-                                <button type="button" className={primary} onClick={() => {
-                                    setIsNew(true);
-                                    setPinDraft('');
-                                    setEditing({ id: `u-${Date.now().toString(36)}`, name: '', role: 'ANM', facilityId: postingOptions('ANM')[0]?.id ?? null, staffId: '', active: true });
-                                }}>+ Add user</button>
-                            </div>
-                            {editing && (
-                                <div className="m-3 p-3 border border-[#1F3A6E] bg-[#F8FAFC] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 text-[12px] items-end">
-                                    <label className="lg:col-span-2">
-                                        <span className="block text-[11px] font-bold text-slate-600">Name</span>
-                                        <input className={`${field} w-full`} value={editing.name} onChange={e => setEditing({ ...editing, name: e.target.value })} />
-                                    </label>
-                                    <label>
-                                        <span className="block text-[11px] font-bold text-slate-600">Staff ID</span>
-                                        <input className={`${field} w-full font-mono`} value={editing.staffId} onChange={e => setEditing({ ...editing, staffId: e.target.value })} />
-                                    </label>
-                                    <label>
-                                        <span className="block text-[11px] font-bold text-slate-600">Role</span>
-                                        <select className={`${field} w-full`} value={editing.role} onChange={e => {
-                                            const role = e.target.value as StaffRole;
-                                            const options = postingOptions(role);
-                                            setEditing({ ...editing, role, facilityId: ROLE_FACILITY_TIERS[role].length === 0 ? null : options.some(f => f.id === editing.facilityId) ? editing.facilityId : options[0]?.id ?? null });
-                                        }}>
-                                            {STAFF_ROLES.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-                                        </select>
-                                    </label>
-                                    <label>
-                                        <span className="block text-[11px] font-bold text-slate-600">Posting</span>
-                                        {ROLE_FACILITY_TIERS[editing.role].length === 0 ? (
-                                            <span className="block px-2 py-1 text-[12px] text-slate-600">District / system (all facilities)</span>
-                                        ) : (
-                                            <select className={`${field} w-full`} value={editing.facilityId ?? ''} onChange={e => setEditing({ ...editing, facilityId: e.target.value })}>
-                                                {postingOptions(editing.role).map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
-                                            </select>
-                                        )}
-                                    </label>
-                                    <label>
-                                        <span className="block text-[11px] font-bold text-slate-600">{isNew ? 'PIN (4–6 digits)' : 'New PIN (leave blank to keep)'}</span>
-                                        <input className={`${field} w-full font-mono`} type="password" inputMode="numeric" autoComplete="new-password" maxLength={6}
-                                            value={pinDraft} onChange={e => setPinDraft(e.target.value.replace(/\D/g, ''))} />
-                                    </label>
-                                    <label className="flex items-center gap-1.5">
-                                        <input type="checkbox" checked={editing.active} onChange={e => setEditing({ ...editing, active: e.target.checked })} /> Active
-                                    </label>
-                                    <div className="flex gap-2 lg:col-span-4">
-                                        <button type="button" className={primary} onClick={() => void saveUser()}>{isNew ? 'Add user' : 'Save changes'}</button>
-                                        <button type="button" className={secondary} onClick={() => { setEditing(null); setPinDraft(''); }}>Cancel</button>
-                                    </div>
-                                </div>
-                            )}
-                            <div className="overflow-x-auto">
-                                <table className="gov-table w-full text-[12px]">
-                                    <thead>
-                                        <tr>
-                                            <th className="text-left">Name</th>
-                                            <th className="text-left">Role</th>
-                                            <th className="text-left">Posting</th>
-                                            <th className="text-left">Staff ID</th>
-                                            <th className="text-left">Status</th>
-                                            <th />
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {sorted.map(u => (
-                                            <tr key={u.id} className={u.active ? '' : 'opacity-60'}>
-                                                <td className="font-semibold">{u.name}{u.id === session.userId ? ' (you)' : ''}</td>
-                                                <td>{ROLE_LABELS[u.role]}</td>
-                                                <td>{facilityName(u.facilityId)}</td>
-                                                <td className="font-mono">{u.staffId}</td>
-                                                <td>{u.active ? 'Active' : 'Deactivated'}</td>
-                                                <td className="text-right">
-                                                    <button type="button" className={secondary} onClick={() => { setIsNew(false); setPinDraft(''); setEditing(u); }}>Edit</button>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </GovPanel>
-                    )}
+function UserForm({ user, isNew, facilities, onClose }: { user: StaffUser; isNew: boolean; facilities: readonly Facility[]; onClose: () => void }) {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const session = useSession()!;
+    const users = useDirectoryStore(s => s.users);
+    const upsert = useDirectoryStore(s => s.upsert);
+    const [draft, setDraft] = useState(user);
+    /** A PIN typed here is hashed before it is saved, and never stored as typed. */
+    const [pin, setPin] = useState('');
+    const [wrong, setWrong] = useState<{ field: 'name' | 'staffId' | 'posting' | 'pin' | 'active' | 'save'; text: string } | null>(null);
 
-                    {tab === 'ROLES' && (
-                        <>
-                            <GovPanel title="Permission matrix" meta="source: lib/auth/permissions.ts" flush>
-                                <p className="px-3 py-2 text-[12px] text-slate-700 border-b border-slate-200">
-                                    Roles are defined in one configuration file so a change applies to every screen, the mesh relay and the
-                                    district service together. This matrix is read from that file — it is what the app enforces.
-                                    Roles marked ◆ see every facility; the rest see only their own posting.
-                                </p>
-                                <div className="overflow-x-auto">
-                                    <table className="gov-table w-full text-[11px]">
-                                        <thead>
-                                            <tr>
-                                                <th className="text-left">Permission</th>
-                                                {STAFF_ROLES.map(r => (
-                                                    <th key={r} className="text-center whitespace-nowrap">{r}{DISTRICT_WIDE_ROLES.includes(r) ? ' ◆' : ''}</th>
-                                                ))}
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {ALL_PERMISSIONS.map(p => (
-                                                <tr key={p}>
-                                                    <td className="font-mono">{p}</td>
-                                                    {STAFF_ROLES.map(r => (
-                                                        <td key={r} className="text-center">
-                                                            {can(r, p) ? <span className="text-emerald-700 font-bold" aria-label="granted">✓</span> : <span className="text-slate-300" aria-label="not granted">—</span>}
-                                                        </td>
-                                                    ))}
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </GovPanel>
-                            <GovPanel title="Protected pages" flush>
-                                <div className="overflow-x-auto">
-                                    <table className="gov-table w-full text-[12px]">
-                                        <thead><tr><th className="text-left">Page</th><th className="text-left">Needs</th><th className="text-left">Open to</th></tr></thead>
-                                        <tbody>
-                                            {Object.entries(ROUTE_PERMISSIONS).map(([route, perm]) => (
-                                                <tr key={route}>
-                                                    <td className="font-mono">{route.endsWith('/') ? `${route}…` : route}</td>
-                                                    <td className="font-mono">{perm}</td>
-                                                    <td>{STAFF_ROLES.filter(r => can(r, perm)).map(r => ROLE_LABELS[r]).join(', ')}</td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                                <p className="px-3 py-2 text-[11px] text-slate-600">Every other page is public (citizen portal). Anything else answers “403 — Not permitted”.</p>
-                            </GovPanel>
-                        </>
-                    )}
+    const levels = ROLE_FACILITY_TIERS[draft.role];
+    const centresFor = (role: StaffRole) => facilities.filter(f => ROLE_FACILITY_TIERS[role].includes(f.type));
+    const centre = (id: string | null) => {
+        const f = facilities.find(x => x.id === id);
+        return f ? shortName(f, language) : id ?? '';
+    };
+    const error = (field: NonNullable<typeof wrong>['field']) => (wrong?.field === field ? wrong.text : null);
 
-                    {tab === 'FACILITIES' && (
-                        <GovPanel title="Facility directory" flush>
-                            {facilityDraft && (
-                                <div className="m-3 p-3 border border-[#1F3A6E] bg-[#F8FAFC] grid grid-cols-1 sm:grid-cols-2 gap-2 text-[12px] items-end">
-                                    <label className="sm:col-span-2">
-                                        <span className="block text-[11px] font-bold text-slate-600">Name</span>
-                                        <input className={`${field} w-full`} value={facilityDraft.name} onChange={e => setFacilityDraft({ ...facilityDraft, name: e.target.value })} />
-                                    </label>
-                                    <label>
-                                        <span className="block text-[11px] font-bold text-slate-600">Contact</span>
-                                        <input className={`${field} w-full`} value={facilityDraft.contact} onChange={e => setFacilityDraft({ ...facilityDraft, contact: e.target.value })} />
-                                    </label>
-                                    <label>
-                                        <span className="block text-[11px] font-bold text-slate-600">Officer in charge</span>
-                                        <input className={`${field} w-full`} value={facilityDraft.medicalOfficerInCharge} onChange={e => setFacilityDraft({ ...facilityDraft, medicalOfficerInCharge: e.target.value })} />
-                                    </label>
-                                    <label className="flex items-center gap-1.5">
-                                        <input type="checkbox" checked={facilityDraft.isOnline} onChange={e => setFacilityDraft({ ...facilityDraft, isOnline: e.target.checked })} /> Online (connected to the network)
-                                    </label>
-                                    <div className="flex gap-2">
-                                        <button type="button" className={primary} onClick={() => void saveFacilityDraft()}>Save</button>
-                                        <button type="button" className={secondary} onClick={() => setFacilityDraft(null)}>Cancel</button>
-                                    </div>
-                                </div>
-                            )}
-                            <div className="overflow-x-auto">
-                                <table className="gov-table w-full text-[12px]">
-                                    <thead>
-                                        <tr>
-                                            <th className="text-left">Facility</th>
-                                            <th>Tier</th>
-                                            <th className="text-left">Contact</th>
-                                            <th className="text-left">Officer in charge</th>
-                                            <th className="text-left">Staff posted</th>
-                                            <th>Online</th>
-                                            <th />
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {facilities.map(f => (
-                                            <tr key={f.id}>
-                                                <td className="font-semibold">{f.name}<span className="block font-mono text-[10px] text-slate-600">{f.id}</span></td>
-                                                <td className="text-center">{f.type}</td>
-                                                <td>{f.contact}</td>
-                                                <td>{f.medicalOfficerInCharge}</td>
-                                                <td className="text-[11px]">
-                                                    {users.filter(u => u.facilityId === f.id && u.active).map(u => `${u.name} (${u.role})`).join(', ') || <span className="text-red-700">Nobody</span>}
-                                                </td>
-                                                <td className="text-center">{f.isOnline ? 'Yes' : 'No'}</td>
-                                                <td className="text-right"><button type="button" className={secondary} onClick={() => setFacilityDraft(f)}>Edit</button></td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </GovPanel>
-                    )}
+    const setRole = (role: StaffRole) => {
+        const options = centresFor(role);
+        setDraft({ ...draft, role, facilityId: ROLE_FACILITY_TIERS[role].length === 0 ? null : options.some(f => f.id === draft.facilityId) ? draft.facilityId : options[0]?.id ?? null });
+    };
+
+    const save = async () => {
+        const u: StaffUser = { ...draft, name: draft.name.trim(), staffId: draft.staffId.trim(), facilityId: levels.length === 0 ? null : draft.facilityId };
+        if (u.name.length < 2) return setWrong({ field: 'name', text: say('Name is required.', 'नाम आवश्यक है।', 'नाव आवश्यक आहे.') });
+        if (!u.staffId) return setWrong({ field: 'staffId', text: say('Staff ID is required.', 'स्टाफ़ आईडी आवश्यक है।', 'स्टाफ आयडी आवश्यक आहे.') });
+        const taken = users.find(x => x.id !== u.id && x.staffId.toLowerCase() === u.staffId.toLowerCase());
+        if (taken) return setWrong({ field: 'staffId', text: say(`Staff ID already assigned to ${taken.name}.`, `यह स्टाफ़ आईडी ${taken.name} के नाम पर है।`, `हा स्टाफ आयडी ${taken.name} यांच्या नावे आहे.`) });
+        if (levels.length > 0 && !centresFor(u.role).some(f => f.id === u.facilityId)) return setWrong({ field: 'posting', text: say('Select a facility for this role.', 'इस भूमिका के लिए केंद्र चुनें।', 'या भूमिकेसाठी संस्था निवडा.') });
+        if (!u.active && u.id === session.userId) return setWrong({ field: 'active', text: say('Your own account cannot be deactivated.', 'अपना खाता निष्क्रिय नहीं किया जा सकता।', 'स्वतःचे खाते निष्क्रिय करता येत नाही.') });
+        if (pin && !PIN_PATTERN.test(pin)) return setWrong({ field: 'pin', text: say('The PIN must have 4 to 6 digits.', 'पिन 4 से 6 अंकों का होना चाहिए।', 'पिन 4 ते 6 अंकी असावा.') });
+        // Only a new account needs a PIN. A device holds the PINs of its own
+        // centre only, and the relay keeps the stored one when an edit sends
+        // none, so moving someone or switching them off must not ask for it.
+        if (isNew && !pin) return setWrong({ field: 'pin', text: say('PIN is required for a new user.', 'नए उपयोगकर्ता के लिए पिन आवश्यक है।', 'नवीन वापरकर्त्यासाठी पिन आवश्यक आहे.') });
+        try {
+            if (pin) u.pinHash = await hashPin(pin);
+            await upsert(u, wireOf(session)!);
+            toast.success(say(`${u.name} saved`, `${u.name} सहेजा गया`, `${u.name} जतन केले`));
+            const left = users.some(x => x.id !== u.id && x.active && x.role === user.role && x.facilityId === user.facilityId);
+            if (!isNew && user.facilityId && !left && (!u.active || u.facilityId !== user.facilityId || u.role !== user.role)) {
+                const role = roleName(user.role, language), at = centre(user.facilityId);
+                toast.error(say(
+                    `No active ${role} at ${at}. Referrals sent there will not be received.`,
+                    `${at} में कोई सक्रिय ${role} नहीं। वहाँ भेजे गए रेफरल प्राप्त नहीं होंगे।`,
+                    `${at} येथे सक्रिय ${role} नाही. तेथे पाठवलेले संदर्भ प्राप्त होणार नाहीत.`
+                ), { duration: 9000 });
+            }
+            onClose();
+        } catch (e) {
+            setWrong({ field: 'save', text: say(`Not saved. ${(e as Error).message}`, `सहेजा नहीं गया। ${(e as Error).message}`, `जतन झाले नाही. ${(e as Error).message}`) });
+        }
+    };
+
+    return (
+        <Dialog
+            title={isNew ? say('Add a user', 'उपयोगकर्ता जोड़ें', 'वापरकर्ता जोडा') : user.name}
+            onClose={onClose}
+            footer={<>
+                <button type="button" className="btn" onClick={onClose}>{say('Cancel', 'रद्द करें', 'रद्द करा')}</button>
+                <button type="submit" form="user-form" className="btn btn-primary">{isNew ? say('Add user', 'जोड़ें', 'जोडा') : say('Save changes', 'बदलाव सहेजें', 'बदल जतन करा')}</button>
+            </>}
+        >
+            <form id="user-form" noValidate className="space-y-4" onSubmit={e => { e.preventDefault(); setWrong(null); void save(); }}>
+                <Field label={say('Name', 'नाम', 'नाव')} htmlFor="user-name" error={error('name')}>
+                    <input id="user-name" className="input" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} autoComplete="off" />
+                </Field>
+                <Field label={say('Staff ID', 'स्टाफ़ आईडी', 'स्टाफ आयडी')} htmlFor="user-staff-id" error={error('staffId')}>
+                    <input id="user-staff-id" className="input" value={draft.staffId} onChange={e => setDraft({ ...draft, staffId: e.target.value })} autoComplete="off" autoCapitalize="characters" />
+                </Field>
+                <Field label={say('Role', 'भूमिका', 'भूमिका')} htmlFor="user-role">
+                    <select id="user-role" className="input" value={draft.role} onChange={e => setRole(e.target.value as StaffRole)}>
+                        {STAFF_ROLES.map(role => <option key={role} value={role}>{roleName(role, language)}</option>)}
+                    </select>
+                </Field>
+                {levels.length === 0 ? (
+                    <p className="text-sm text-ink-2">{say('District-level role. No facility posting.', 'जिला स्तर की भूमिका। किसी केंद्र पर तैनाती नहीं।', 'जिल्हा स्तरावरील भूमिका. संस्थेत नेमणूक नाही.')}</p>
+                ) : (
+                    <Field label={say('Place of posting', 'तैनाती का स्थान', 'नेमणुकीचे ठिकाण')} htmlFor="user-posting" error={error('posting')}>
+                        <select id="user-posting" className="input" value={draft.facilityId ?? ''} onChange={e => setDraft({ ...draft, facilityId: e.target.value })}>
+                            {centresFor(draft.role).map(f => <option key={f.id} value={f.id}>{shortName(f, language)}</option>)}
+                        </select>
+                    </Field>
+                )}
+                <Field
+                    label={isNew ? say('PIN', 'पिन', 'पिन') : say('New PIN (blank: no change)', 'नया पिन (ख़ाली: कोई बदलाव नहीं)', 'नवीन पिन (रिकामे: बदल नाही)')}
+                    htmlFor="user-pin"
+                    hint={say('4 to 6 digits', '4 से 6 अंक', '4 ते 6 अंक')}
+                    error={error('pin')}
+                >
+                    <input id="user-pin" className="input w-40" type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ''))} />
+                </Field>
+                <div>
+                    <label className="flex items-center gap-3 py-1">
+                        <input type="checkbox" className="h-5 w-5" checked={draft.active} onChange={e => setDraft({ ...draft, active: e.target.checked })} />
+                        {say('Active (sign-in permitted)', 'सक्रिय (साइन इन की अनुमति)', 'सक्रिय (साइन इनची परवानगी)')}
+                    </label>
+                    {error('active') && <p role="alert" className="text-sm font-medium text-red">{error('active')}</p>}
                 </div>
-            </main>
-        </div>
+                {error('save') && <Notice tone="danger" role="alert">{error('save')}</Notice>}
+            </form>
+        </Dialog>
+    );
+}
+
+// ── what each role may do ───────────────────────────────────────────────────
+
+function Roles() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const title = say('Role permissions', 'भूमिकाओं के अधिकार', 'भूमिकांचे अधिकार');
+    const seesAll = STAFF_ROLES.filter(role => DISTRICT_WIDE_ROLES.includes(role)).map(role => roleName(role, language)).join(say(' and ', ' और ', ' आणि '));
+
+    return (
+        <>
+            <Section main title={title}>
+                <p className="mb-4 text-sm">
+                    {say(
+                        `${seesAll}: all facilities. Other roles: own facility only. Permissions cannot be changed here.`,
+                        `${seesAll}: सभी केंद्र। अन्य भूमिकाएँ: केवल अपना केंद्र। अधिकार यहाँ बदले नहीं जा सकते।`,
+                        `${seesAll}: सर्व संस्था. इतर भूमिका: फक्त स्वतःची संस्था. अधिकार येथे बदलता येत नाहीत.`
+                    )}
+                </p>
+                <div className="table-scroll" tabIndex={0} role="region" aria-label={title}>
+                    <table className="table">
+                        <thead>
+                            <tr>
+                                <th scope="col" className="sticky left-0 z-10">{say('Permission', 'अधिकार', 'अधिकार')}</th>
+                                {STAFF_ROLES.map(role => <th key={role} scope="col" className="w-28 !text-center">{roleName(role, language)}</th>)}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {PERMISSIONS.map(permission => (
+                                <tr key={permission}>
+                                    <th scope="row" className="sticky left-0 z-10 min-w-[9rem] bg-[inherit] sm:min-w-[14rem]">{permissionWord(permission, language)}</th>
+                                    {STAFF_ROLES.map(role => (
+                                        <td key={role} className="!text-center">
+                                            {can(role, permission) && <><Icon name="check" className="inline h-5 w-5 text-brand" strokeWidth={2.5} /><span className="sr-only">{say('Yes', 'हाँ', 'होय')}</span></>}
+                                        </td>
+                                    ))}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            </Section>
+        </>
+    );
+}
+
+// ── centres ─────────────────────────────────────────────────────────────────
+
+function Centres({ facilities }: { facilities: readonly Facility[] }) {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const users = useDirectoryStore(s => s.users);
+    const [editing, setEditing] = useState<Facility | null>(null);
+
+    return (
+        <>
+            <Section main title={say('Facilities', 'केंद्र', 'संस्था')}>
+                <div className="table-scroll" tabIndex={0} role="region" aria-label={say('Facilities', 'केंद्र', 'संस्था')}>
+                    <table className="table table-stack">
+                        <thead>
+                            <tr>
+                                <th scope="col">{say('Facility', 'केंद्र', 'संस्था')}</th>
+                                <th scope="col">{say('Officer in charge', 'प्रभारी अधिकारी', 'प्रभारी अधिकारी')}</th>
+                                <th scope="col">{say('Phone', 'फ़ोन', 'फोन')}</th>
+                                <th scope="col">{say('Users', 'उपयोगकर्ता', 'वापरकर्ते')}</th>
+                                <th scope="col" className="w-24">{say('Action', 'कार्रवाई', 'कृती')}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {facilities.map(f => {
+                                const staff = users.filter(u => u.facilityId === f.id && u.active);
+                                return (
+                                    <tr key={f.id}>
+                                        <th scope="row">
+                                            <span className="max-sm:text-lg">{shortName(f, language)}</span>
+                                            {!f.isOnline && <span className="block text-sm font-normal text-ink-2">{say('No network connection', 'नेटवर्क कनेक्शन नहीं', 'नेटवर्क जोडणी नाही')}</span>}
+                                        </th>
+                                        <td><span className="text-ink-2 sm:hidden">{say('Officer in charge', 'प्रभारी अधिकारी', 'प्रभारी अधिकारी')}: </span>{f.medicalOfficerInCharge}</td>
+                                        <td className="whitespace-nowrap"><span className="text-ink-2 sm:hidden">{say('Phone', 'फ़ोन', 'फोन')}: </span>{f.contact}</td>
+                                        <td>
+                                            <span className="text-ink-2 sm:hidden">{say('Users', 'उपयोगकर्ता', 'वापरकर्ते')}: </span>
+                                            {staff.length === 0
+                                                ? <span className="font-medium text-red">{say('Nil', 'शून्य', 'नाही')}</span>
+                                                : staff.map(u => <span key={u.id} className="block">{u.name}, <span className="text-ink-2">{roleName(u.role, language)}</span></span>)}
+                                        </td>
+                                        <td className="max-sm:mt-2">
+                                            <button type="button" className="btn btn-sm" onClick={() => setEditing(f)}>{say('Edit', 'बदलें', 'बदला')}<span className="sr-only"> {shortName(f, language)}</span></button>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                </div>
+            </Section>
+            {editing && <CentreForm key={editing.id} centre={editing} onClose={() => setEditing(null)} />}
+        </>
+    );
+}
+
+function CentreForm({ centre, onClose }: { centre: Facility; onClose: () => void }) {
+    const say = useSay();
+    const saveFacility = useFacilityStore(s => s.saveFacility);
+    const language = useLanguageStore(s => s.language);
+    const [draft, setDraft] = useState(centre);
+    const [wrong, setWrong] = useState<string | null>(null);
+
+    const save = async () => {
+        const name = draft.name.trim();
+        if (name.length < 3) return setWrong(say('Name is required.', 'नाम आवश्यक है।', 'नाव आवश्यक आहे.'));
+        try {
+            await saveFacility({ ...draft, name });
+            toast.success(say(`${name} saved`, `${name} सहेजा गया`, `${name} जतन केले`));
+            onClose();
+        } catch (e) {
+            setWrong(say(`Not saved. ${(e as Error).message}`, `सहेजा नहीं गया। ${(e as Error).message}`, `जतन झाले नाही. ${(e as Error).message}`));
+        }
+    };
+
+    return (
+        <Dialog
+            title={shortName(centre, language)}
+            onClose={onClose}
+            footer={<>
+                <button type="button" className="btn" onClick={onClose}>{say('Cancel', 'रद्द करें', 'रद्द करा')}</button>
+                <button type="submit" form="centre-form" className="btn btn-primary">{say('Save changes', 'बदलाव सहेजें', 'बदल जतन करा')}</button>
+            </>}
+        >
+            <form id="centre-form" noValidate className="space-y-4" onSubmit={e => { e.preventDefault(); setWrong(null); void save(); }}>
+                <Field label={say('Full name', 'पूरा नाम', 'पूर्ण नाव')} htmlFor="centre-name" error={wrong}>
+                    <input id="centre-name" className="input" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} />
+                </Field>
+                <Field label={say('Officer in charge', 'प्रभारी अधिकारी', 'प्रभारी अधिकारी')} htmlFor="centre-officer">
+                    <input id="centre-officer" className="input" value={draft.medicalOfficerInCharge} onChange={e => setDraft({ ...draft, medicalOfficerInCharge: e.target.value })} />
+                </Field>
+                <Field label={say('Phone', 'फ़ोन', 'फोन')} htmlFor="centre-phone">
+                    <input id="centre-phone" className="input" type="tel" value={draft.contact} onChange={e => setDraft({ ...draft, contact: e.target.value })} />
+                </Field>
+                <label className="flex items-center gap-3 py-1">
+                    <input type="checkbox" className="h-5 w-5" checked={draft.isOnline} onChange={e => setDraft({ ...draft, isOnline: e.target.checked })} />
+                    {say('Network connection available', 'नेटवर्क कनेक्शन उपलब्ध', 'नेटवर्क जोडणी उपलब्ध')}
+                </label>
+            </form>
+        </Dialog>
     );
 }

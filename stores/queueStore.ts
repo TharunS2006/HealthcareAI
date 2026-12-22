@@ -8,6 +8,7 @@ import { QueueEntry } from '@/types/facility';
 import { getQueueEntries, saveQueueEntry, updateQueueStatus } from '@/lib/db';
 import { queueQueueEntry } from '@/lib/sync/outbox';
 import toast from 'react-hot-toast';
+import { sayNow } from '@/lib/hooks/useSay';
 
 /** The token as changed now: stamped, so the district service and a restoring device keep the newest copy. */
 const stamped = (entry: QueueEntry): QueueEntry => ({ ...entry, updatedAt: new Date().toISOString() });
@@ -62,7 +63,7 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
             await saveQueueEntry(entry);
             // Also at the district service, so the day's queue outlives this device.
             void queueQueueEntry(entry);
-            toast.success(`Token ${entry.tokenNumber} issued to ${entry.patientName}`);
+            toast.success(sayNow(`Token ${entry.tokenNumber} issued: ${entry.patientName}`, `टोकन ${entry.tokenNumber} जारी: ${entry.patientName}`, `टोकन ${entry.tokenNumber} दिला: ${entry.patientName}`));
         } catch (error) {
             console.error('Failed to save queue entry:', error);
             throw error;
@@ -79,7 +80,7 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
         const waiting = queue.filter(q => q.status === 'WAITING');
         if (waiting.length === 0) {
             set({ currentServing: null });
-            toast('No patients currently in waiting queue');
+            toast(sayNow('No patients waiting', 'कोई मरीज़ प्रतीक्षा में नहीं', 'प्रतीक्षेत रुग्ण नाहीत'));
             return;
         }
 
@@ -102,7 +103,7 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
             void queueQueueEntry(await updateQueueStatus(nextPatient.id, 'IN_CONSULTATION', doctorName));
         } catch (error) {
             console.error('Failed to advance the queue:', error);
-            toast.error('Could not call the next token — queue unchanged. Please retry.');
+            toast.error(sayNow('Next token not called. The queue is unchanged. Try again.', 'अगला टोकन नहीं बुलाया गया। कतार में कोई बदलाव नहीं। फिर प्रयास करें।', 'पुढील टोकन बोलावला गेला नाही. रांगेत बदल नाही. पुन्हा प्रयत्न करा.'));
             return;
         }
 
@@ -123,14 +124,14 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
 
         set({ queue: updatedQueue, currentServing: called });
 
-        toast.success(`Calling Token ${nextPatient.tokenNumber}: ${nextPatient.patientName}`);
+        toast.success(sayNow(`Token ${nextPatient.tokenNumber} called: ${nextPatient.patientName}`, `टोकन ${nextPatient.tokenNumber} बुलाया गया: ${nextPatient.patientName}`, `टोकन ${nextPatient.tokenNumber} बोलावला: ${nextPatient.patientName}`));
     },
 
     prioritizeEntry: async (id: string) => {
         const previous = get().queue;
         const entry = previous.find(q => q.id === id);
         if (!entry) {
-            toast.error('Token not found — priority unchanged');
+            toast.error(sayNow('Token no longer in the queue', 'टोकन अब कतार में नहीं है', 'टोकन आता रांगेत नाही'));
             return;
         }
 
@@ -144,11 +145,11 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
             const raised = stamped({ ...entry, priority: 'EMERGENCY' });
             await saveQueueEntry(raised);
             void queueQueueEntry(raised);
-            toast.success(`Priority Override applied for Token ${entry.tokenNumber}`);
+            toast.success(sayNow(`Token ${entry.tokenNumber} given priority: emergency`, `टोकन ${entry.tokenNumber} को प्राथमिकता: आपातकाल`, `टोकन ${entry.tokenNumber} ला प्राधान्य: आपत्कालीन`));
         } catch (error) {
             console.error('Failed to apply priority override:', error);
             set({ queue: previous });
-            toast.error(`Could not override priority for Token ${entry.tokenNumber}`);
+            toast.error(sayNow(`Token ${entry.tokenNumber} not given priority. Try again.`, `टोकन ${entry.tokenNumber} को प्राथमिकता नहीं दी जा सकी। फिर प्रयास करें।`, `टोकन ${entry.tokenNumber} ला प्राधान्य देता आले नाही. पुन्हा प्रयत्न करा.`));
         }
     },
 
@@ -190,7 +191,7 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
         } catch (error) {
             console.error('Failed to update queue entry status:', error);
             set({ queue: previousQueue, currentServing: previousServing });
-            toast.error(`Could not mark token as ${status} — no change saved`);
+            toast.error(sayNow('Token not changed. Try again.', 'टोकन बदला नहीं गया। फिर प्रयास करें।', 'टोकन बदलला नाही. पुन्हा प्रयत्न करा.'));
         }
     }
 }));

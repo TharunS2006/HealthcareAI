@@ -1,465 +1,237 @@
 /**
- * High-Risk Patient Follow-Up & Recall Engine — NalamMesh
- * Implements the 3 mandatory cohorts: Maternal (ANC/PNC), Child (Immunization/SAM), Chronic (NCD/TB)
- * Auto-generates weekly FHW task lists and triggers multilingual SMS recalls. */
+ * Follow-ups: the visits due to high-risk mothers, children and people with
+ * long-term illness, as a list to work down. Each visit comes from the
+ * patient's own record (lib/followup/recall.ts); recording one is saved there
+ * and sets the next date. A reminder opens the phone's own SMS app, which is
+ * the only thing that sends it.
+ */
 
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
-import { motion } from 'framer-motion';
-import Sidebar from '@/components/shared/Sidebar';
-import MobileMenu from '@/components/shared/MobileMenu';
-import Icon from '@/components/gov/Icon';
-import { usePatientStore } from '@/stores/patientStore';
-import { useLanguageStore } from '@/stores/languageStore';
-import { t } from '@/lib/i18n';
-import { openSmsComposer } from '@/lib/sms/fallback';
-import toast from 'react-hot-toast';
-import { useSession } from '@/lib/auth/session';
-import { isDistrictWide } from '@/lib/auth/permissions';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { recallTasksFrom, recordFollowUpVisit, type RecallTask } from '@/lib/followup/recall';
+import toast from 'react-hot-toast';
+import { Segmented, Tabs } from '@/components/ui/Choice';
+import Dialog from '@/components/ui/Dialog';
+import { Empty, Page, PageHead, Section } from '@/components/ui/Page';
+import { isDistrictWide } from '@/lib/auth/permissions';
+import { useSession } from '@/lib/auth/session';
 import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { fullName } from '@/lib/data/levels';
+import { recallTasksFrom, recordFollowUpVisit, type Cohort, type RecallTask } from '@/lib/followup/recall';
+import { useSay } from '@/lib/hooks/useSay';
+import { openSmsComposer } from '@/lib/sms/fallback';
+import { centreLabel } from '@/lib/utils/facilityName';
+import { fullDate, shortDate } from '@/lib/utils/time';
+import { useLanguageStore, type Language } from '@/stores/languageStore';
+import { usePatientStore } from '@/stores/patientStore';
 
+function reminder(task: RecallTask, language: Language): string {
+    const facility = FACILITY_NETWORK.find(f => f.id === task.registeredAtFacilityId);
+    const centre = facility ? fullName(facility, language) : '';
+    if (language === 'mr') {
+        const place = centre || 'आपल्या आरोग्य केंद्रात';
+        return task.cohort === 'MATERNAL'
+            ? `[आरोग्य संदेश] श्रीमती ${task.patientName}, आपली पुढील ANC तपासणी ${place} येथे नियोजित आहे. कृपया आशा ताईंशी संपर्क साधा. मोफत रुग्णवाहिका: 102.`
+            : task.cohort === 'CHILD'
+              ? `[आरोग्य संदेश] ${task.patientName} यांचे लसीकरण व वजन तपासणी दिवस जवळ आला आहे. कृपया अंगणवाडी केंद्रात या.`
+              : `[आरोग्य संदेश] ${task.patientName}, आपली नियमित तपासणी ${place} येथे देय आहे.`;
+    }
+    if (language === 'hi') {
+        const place = centre || 'अपने स्वास्थ्य केंद्र';
+        return task.cohort === 'MATERNAL'
+            ? `[स्वास्थ्य संदेश] श्रीमती ${task.patientName}, आपकी अगली ANC जाँच ${place} में होनी है। कृपया आशा दीदी से संपर्क करें। मुफ़्त एम्बुलेंस: 102.`
+            : task.cohort === 'CHILD'
+              ? `[स्वास्थ्य संदेश] ${task.patientName} के टीकाकरण और वज़न जाँच का दिन आ रहा है। कृपया आंगनवाड़ी केंद्र आएँ।`
+              : `[स्वास्थ्य संदेश] ${task.patientName}, आपकी नियमित जाँच ${place} में होनी है।`;
+    }
+    const place = centre || 'your health centre';
+    return task.cohort === 'MATERNAL'
+        ? `[Health message] ${task.patientName}, your next pregnancy check-up is due at ${place}. Please contact your ASHA worker. Free ambulance: 102.`
+        : task.cohort === 'CHILD'
+          ? `[Health message] Vaccination and weighing for ${task.patientName} is due soon. Please come to the anganwadi centre.`
+          : `[Health message] ${task.patientName}, your regular check-up is due at ${place}.`;
+}
 
 export default function FollowUpPage() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const session = useSession();
     const { patients, loadPatients, addPatient } = usePatientStore();
-    const { language } = useLanguageStore();
 
-    const [activeTab, setActiveTab] = useState<'ALL' | 'MATERNAL' | 'CHILD' | 'CHRONIC'>('ALL');
-    const [searchQuery, setSearchQuery] = useState('');
-    const [selectedTasks, setSelectedTasks] = useState<string[]>([]);
-    const [smsModalPatient, setSmsModalPatient] = useState<RecallTask | null>(null);
-    const [customSmsText, setCustomSmsText] = useState('');
+    const [cohort, setCohort] = useState<'ALL' | Cohort>('ALL');
+    const [search, setSearch] = useState('');
+    const [message, setMessage] = useState<{ task: RecallTask; language: Language; text: string } | null>(null);
+    // Reminders opened since the page was. Only the phone's SMS app sends one;
+    // this marks which the worker has started, nothing more.
+    const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
 
     useEffect(() => {
-        loadPatients();
+        void loadPatients();
     }, [loadPatients]);
 
-    // One task per high-risk flag on a patient's own record (lib/followup/recall.ts):
-    // what is due comes from the record, and a recorded visit is saved on it.
-    const tasks = useMemo(() => recallTasksFrom(patients), [patients]);
-    // SMS reminders opened this session. Only the device's SMS app sends them;
-    // this marks which ones the worker has started, nothing more.
-    const [smsOpened, setSmsOpened] = useState<Set<string>>(new Set());
+    // Patients registered at this worker's own centre; the district sees all.
+    const tasks = useMemo(() => {
+        const all = isDistrictWide(session?.role ?? null);
+        return recallTasksFrom(patients.filter(p => all || (session?.facilityId && p.registeredAtFacilityId === session.facilityId)), new Date(), language);
+    }, [patients, session?.role, session?.facilityId, language]);
 
-    const isEn = language === 'en';
-    const isHi = language === 'hi';
+    const q = search.trim().toLowerCase();
+    const shown = tasks.filter(t =>
+        (cohort === 'ALL' || t.cohort === cohort) &&
+        (!q || [t.patientName, t.village, t.condition, t.fieldWorker].some(text => text.toLowerCase().includes(q)))
+    );
+    const count = (c: Cohort) => tasks.filter(t => t.cohort === c).length;
 
-    /** Renders a due-day offset as a schedule label plus the real calendar date it lands on. */
-    const formatDue = (dueInDays: number | null): string => {
-        if (dueInDays === null) {
-            return isEn
-                ? 'Due on next Village Health & Nutrition Day (VHND)'
-                : isHi
-                ? 'अगले ग्राम स्वास्थ्य एवं पोषण दिवस (VHND) पर देय'
-                : 'पुढील ग्राम आरोग्य व पोषण दिनी (VHND) नियोजित';
-        }
+    const due = shown.filter(t => !t.visited);
+    const groups = [
+        { key: 'late', title: say('Overdue', 'विलंबित', 'मुदत उलटलेल्या'), tasks: due.filter(t => t.dueInDays !== null && t.dueInDays < 0) },
+        { key: 'week', title: say('Due this week', 'इस सप्ताह देय', 'या आठवड्यात देय'), tasks: due.filter(t => t.dueInDays !== null && t.dueInDays >= 0 && t.dueInDays <= 7) },
+        { key: 'later', title: say('Upcoming', 'आगामी', 'आगामी'), tasks: due.filter(t => t.dueInDays === null || t.dueInDays > 7) },
+        { key: 'done', title: say('Completed', 'पूर्ण', 'पूर्ण'), tasks: shown.filter(t => t.visited) },
+    ].filter(group => group.tasks.length > 0);
 
-        const due = new Date();
-        due.setDate(due.getDate() + dueInDays);
-        const dateStr = due.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-
-        if (dueInDays < 0) {
-            const n = Math.abs(dueInDays);
-            return isEn
-                ? `Overdue by ${n} day${n === 1 ? '' : 's'} (${dateStr})`
-                : isHi
-                ? `${n} दिन विलंबित (${dateStr})`
-                : `${n} दिवस विलंबित (${dateStr})`;
-        }
-        if (dueInDays === 0) {
-            return isEn ? `Due today (${dateStr})` : isHi ? `आज देय (${dateStr})` : `आज नियोजित (${dateStr})`;
-        }
-        return isEn
-            ? `Due in ${dueInDays} day${dueInDays === 1 ? '' : 's'} (${dateStr})`
-            : isHi
-            ? `${dueInDays} दिन में देय (${dateStr})`
-            : `${dueInDays} दिवसांत नियोजित (${dateStr})`;
+    const when = (t: RecallTask): string => {
+        if (t.dueInDays === null) return say('Next VHND', 'अगला VHND', 'पुढील VHND');
+        const date = shortDate(t.dueDate, language);
+        const n = Math.abs(t.dueInDays);
+        if (t.dueInDays < 0) return say(`Due ${date}, overdue by ${n} ${n === 1 ? 'day' : 'days'}`, `देय ${date}, ${n} दिन का विलंब`, `देय ${date}, ${n} दिवस विलंब`);
+        if (t.dueInDays === 0) return say('Today', 'आज', 'आज');
+        if (t.dueInDays === 1) return say('Tomorrow', 'कल', 'उद्या');
+        return date;
     };
 
-    // Only the recalls for patients registered at this worker's own facility.
-    // A task whose patient is not on this device is kept out rather than shown
-    // to everyone.
-    const session = useSession();
-    const scopedTasks = tasks.filter(t => {
-        if (isDistrictWide(session?.role ?? null)) return true;
-        const patient = patients.find(p => p.id === t.patientId);
-        return Boolean(session?.facilityId && patient?.registeredAtFacilityId === session.facilityId);
-    });
-
-    const filteredTasks = scopedTasks.filter(t => {
-        const matchesCohort = activeTab === 'ALL' || t.cohort === activeTab;
-        const matchesSearch = t.patientName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                              t.village.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                              t.condition.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                              t.fieldWorker.toLowerCase().includes(searchQuery.toLowerCase());
-        return matchesCohort && matchesSearch;
-    });
-
-    const maternalCount = scopedTasks.filter(t => t.cohort === 'MATERNAL').length;
-    const childCount = scopedTasks.filter(t => t.cohort === 'CHILD').length;
-    const chronicCount = scopedTasks.filter(t => t.cohort === 'CHRONIC').length;
-    const completedCount = scopedTasks.filter(t => t.visited).length;
-
-    const handleMarkComplete = async (task: RecallTask) => {
+    const recordVisit = async (task: RecallTask) => {
         const patient = patients.find(p => p.id === task.patientId);
         if (!patient) {
-            toast.error('This patient is no longer on this device');
+            toast.error(say('Patient record not found on this device', 'मरीज़ का रिकॉर्ड इस डिवाइस पर नहीं मिला', 'रुग्णाची नोंद या उपकरणावर आढळली नाही'));
             return;
         }
         const updated = recordFollowUpVisit(patient, task.flagIndex);
         try {
             await addPatient(updated);
         } catch {
-            toast.error('The visit could not be saved on this device — try again');
+            toast.error(say('The visit could not be saved. Try again.', 'मुलाक़ात सहेजी नहीं जा सकी। फिर कोशिश करें।', 'भेट जतन झाली नाही. पुन्हा प्रयत्न करा.'));
             return;
         }
-        const next = updated.highRiskFlags?.[task.flagIndex]?.nextFollowUpDate;
-        toast.success(`Visit recorded for ${task.patientName}${next ? ` — next follow-up ${new Date(next).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : ''}`);
+        const next = shortDate(updated.highRiskFlags?.[task.flagIndex]?.nextFollowUpDate, language);
+        toast.success(say(`Visit recorded: ${task.patientName}. Next visit: ${next}.`, `मुलाक़ात दर्ज: ${task.patientName}। अगली मुलाक़ात: ${next}।`, `भेट नोंदवली: ${task.patientName}. पुढील भेट: ${next}.`));
     };
 
-    const handleOpenSMSModal = (task: RecallTask) => {
-        setSmsModalPatient(task);
-        // The patient's own facility, in Marathi where the directory has it.
-        const facility = FACILITY_NETWORK.find(f => f.id === task.registeredAtFacilityId);
-        const place = facility?.nameMarathi || facility?.name || 'आपल्या आरोग्य केंद्रात';
-        const template = task.cohort === 'MATERNAL'
-            ? `[आरोग्य संदेश] श्रीमती ${task.patientName}, आपली पुढील ANC तपासणी ${place} येथे नियोजित आहे. कृपया आशा ताईंशी संपर्क साधा. मोफत रुग्णवाहिका: 102.`
-            : task.cohort === 'CHILD'
-            ? `[आरोग्य संदेश] ${task.patientName} यांचे लसीकरण व वजन तपासणी दिवस जवळ आला आहे. कृपया अंगणवाडी केंद्रात या.`
-            : `[आरोग्य संदेश] ${task.patientName}, आपली नियमित तपासणी ${place} येथे देय आहे.`;
-        setCustomSmsText(template);
-    };
-
-    const handleSendSMS = () => {
-        if (!smsModalPatient) return;
-        setSmsOpened(prev => new Set(prev).add(smsModalPatient.id));
-
-        // Real handoff on mobile/Capacitor: the carrier SMS channel needs no data connection.
-        const handedOff = openSmsComposer(smsModalPatient.phone, customSmsText);
-
-        if (handedOff) {
-            toast.success(`SMS composer opened for ${smsModalPatient.phone}`, { icon: <Icon name="sms" className="w-4 h-4" /> });
+    const openSms = () => {
+        if (!message) return;
+        const { task, text } = message;
+        if (openSmsComposer(task.phone, text)) {
+            setOpened(before => new Set(before).add(task.id));
+            toast.success(say('Opened in the SMS app. Press send there.', 'SMS ऐप में खोला गया। वहाँ से भेजें।', 'SMS ॲपमध्ये उघडले. तेथून पाठवा.'));
         } else {
-            toast(
-                `The SMS app did not open on this device — nothing was sent. Open this recall on a phone with a SIM to send it to ${smsModalPatient.phone}.`,
-                { icon: <Icon name="sms" className="w-4 h-4" />, duration: 5000 }
-            );
+            toast(say(`Not sent. This device has no SMS app; use a phone with a SIM to message ${task.phone}.`, `भेजा नहीं गया। इस डिवाइस में SMS ऐप नहीं है; ${task.phone} के लिए सिम वाला फ़ोन उपयोग करें।`, `पाठवले नाही. या उपकरणात SMS ॲप नाही; ${task.phone} साठी सिम असलेला फोन वापरा.`), { duration: 6000 });
         }
-        setSmsModalPatient(null);
+        setMessage(null);
     };
-
 
     return (
-        <div className="flex bg-bg-page min-h-screen font-sans text-txt-primary">
-            <Sidebar />
+        <Page>
+            <PageHead title={say('High-risk follow-up', 'उच्च जोखिम फॉलो-अप', 'अतिजोखीम पाठपुरावा')} note={session && centreLabel(session.facilityId, session.facilityName ?? '', language)} />
 
-            <main className="flex-1 p-4 md:p-6 overflow-y-auto min-w-0">
-                <MobileMenu />
+            <Tabs
+                label={say('Category', 'श्रेणी', 'वर्ग')}
+                value={cohort}
+                onChange={setCohort}
+                options={[
+                    { value: 'ALL', label: say('All', 'सभी', 'सर्व'), count: tasks.length },
+                    { value: 'MATERNAL', label: say('Maternal', 'मातृ', 'माता'), count: count('MATERNAL') },
+                    { value: 'CHILD', label: say('Child', 'शिशु', 'बालक'), count: count('CHILD') },
+                    { value: 'CHRONIC', label: say('Chronic', 'दीर्घकालिक', 'दीर्घकालीन'), count: count('CHRONIC') },
+                ]}
+            />
+            <div className="filters joined mb-5">
+                <label htmlFor="followup-search" className="label">{say('Name, village or field worker', 'नाम, गाँव या कार्यकर्ता', 'नाव, गाव किंवा कार्यकर्ता')}</label>
+                <input id="followup-search" type="search" value={search} onChange={e => setSearch(e.target.value)} className="input max-w-[24rem]" />
+            </div>
 
-                <div className="max-w-7xl mx-auto space-y-6">
+            {groups.length === 0 && (
+                <Section title={say('Visits', 'मुलाक़ातें', 'भेटी')}>
+                    <Empty>
+                        {tasks.length === 0
+                            ? say('No high-risk patients registered.', 'कोई उच्च जोखिम मरीज़ पंजीकृत नहीं।', 'अतिजोखमीचे रुग्ण नोंदणीकृत नाहीत.')
+                            : say('No matching records.', 'कोई मिलता रिकॉर्ड नहीं।', 'जुळणाऱ्या नोंदी नाहीत.')}
+                    </Empty>
+                </Section>
+            )}
 
-                    {/* Header */}
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                        <div>
-                            <div className="flex items-center gap-2 mb-1">
-                                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
-                                <span className="text-xs font-bold text-rose-700 uppercase tracking-wider">
-                                    National Health Mission • Maternal, Child & Chronic Care Surveillance
-                                </span>
-                            </div>
-                            <h1 className="text-2xl md:text-3xl font-extrabold text-emerald-deep tracking-tight">
-                                High-Risk Follow-Up & Recall Engine
-                            </h1>
-                            <p className="text-xs text-txt-secondary mt-0.5">
-                                Automated FHW task schedules & multilingual SMS recall for Maternal, Child, and Chronic Care Pathways
-                            </p>
-                        </div>
-
-                    </div>
-
-                    {/* 3 Mandatory Named Cohorts KPI Cards */}
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                        {/* 1. Maternal Pathway */}
-                        <div
-                            onClick={() => setActiveTab('MATERNAL')}
-                            className={`surface-card p-4 cursor-pointer transition-all ${
-                                activeTab === 'MATERNAL' ? 'ring-2 ring-rose-400 shadow-md bg-rose-50/30' : ''
-                            }`}
-                        >
-                            <div className="flex justify-between items-start">
-                                <div>
-                                    <span className="text-[10px] font-extrabold text-rose-700 uppercase tracking-wider block">
-                                        1. Maternal Care Cohort
-                                    </span>
-                                    <h3 className="text-2xl font-black text-rose-950 mt-0.5">{maternalCount} Active</h3>
-                                </div>
-                                <span className="p-2 bg-rose-100 text-rose-700 rounded"><Icon name="maternal" className="w-5 h-5" /></span>
-                            </div>
-                            <p className="text-[11px] text-txt-muted mt-2">
-                                ANC 1-4 visits, Preeclampsia & Severe Anemia surveillance
-                            </p>
-                        </div>
-
-                        {/* 2. Child / Immunization Pathway */}
-                        <div
-                            onClick={() => setActiveTab('CHILD')}
-                            className={`surface-card p-4 cursor-pointer transition-all ${
-                                activeTab === 'CHILD' ? 'ring-2 ring-amber-400 shadow-md bg-amber-50/30' : ''
-                            }`}
-                        >
-                            <div className="flex justify-between items-start">
-                                <div>
-                                    <span className="text-[10px] font-extrabold text-amber-700 uppercase tracking-wider block">
-                                        2. Child & Malnutrition (SAM)
-                                    </span>
-                                    <h3 className="text-2xl font-black text-amber-950 mt-0.5">{childCount} Active</h3>
-                                </div>
-                                <span className="p-2 bg-amber-100 text-amber-700 rounded"><Icon name="child" className="w-5 h-5" /></span>
-                            </div>
-                            <p className="text-[11px] text-txt-muted mt-2">
-                                Immunization milestones & MUAC Malnutrition tracking
-                            </p>
-                        </div>
-
-                        {/* 3. Chronic NCD Pathway */}
-                        <div
-                            onClick={() => setActiveTab('CHRONIC')}
-                            className={`surface-card p-4 cursor-pointer transition-all ${
-                                activeTab === 'CHRONIC' ? 'ring-2 ring-blue-400 shadow-md bg-blue-50/30' : ''
-                            }`}
-                        >
-                            <div className="flex justify-between items-start">
-                                <div>
-                                    <span className="text-[10px] font-extrabold text-blue-700 uppercase tracking-wider block">
-                                        3. Chronic NCD & TB Pathway
-                                    </span>
-                                    <h3 className="text-2xl font-black text-blue-950 mt-0.5">{chronicCount} Active</h3>
-                                </div>
-                                <span className="p-2 bg-blue-100 text-blue-700 rounded"><Icon name="stethoscope" className="w-5 h-5" /></span>
-                            </div>
-                            <p className="text-[11px] text-txt-muted mt-2">
-                                Hypertension, Diabetes & DOTS TB adherence recall
-                            </p>
-                        </div>
-
-                        {/* 4. Overall Compliance */}
-                        <div className="surface-card p-4">
-                            <div className="flex justify-between items-start">
-                                <div>
-                                    <span className="text-[10px] font-extrabold text-emerald-800 uppercase tracking-wider block">
-                                        FHW Compliance Score
-                                    </span>
-                                    <h3 className="text-2xl font-black text-emerald-900 mt-0.5">
-                                        {scopedTasks.length === 0 ? 0 : Math.round((completedCount / scopedTasks.length) * 100)}%
-                                    </h3>
-                                </div>
-                                <span className="p-2 bg-emerald-100 text-emerald-800 rounded"><Icon name="target" className="w-5 h-5" /></span>
-                            </div>
-                            <p className="text-[11px] text-txt-muted mt-2">
-                                {completedCount} of {scopedTasks.length} weekly visits completed
-                            </p>
-                        </div>
-                    </div>
-
-                    {/* Filter & Search Toolbar */}
-                    <div className="surface-card p-4 flex flex-col md:flex-row items-center justify-between gap-4">
-                        <div className="flex items-center gap-2 overflow-x-auto w-full md:w-auto">
-                            {(['ALL', 'MATERNAL', 'CHILD', 'CHRONIC'] as const).map((tab) => (
-                                <button
-                                    key={tab}
-                                    onClick={() => setActiveTab(tab)}
-                                    className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-                                        activeTab === tab
-                                            ? 'bg-emerald-deep text-white shadow-sm'
-                                            : 'bg-gray-100 text-txt-secondary hover:bg-gray-200'
-                                    }`}
-                                >
-                                    {tab === 'ALL' ? 'All Cohorts (6)' : tab === 'MATERNAL' ? 'Maternal ANC (2)' : tab === 'CHILD' ? 'Child / SAM (2)' : 'Chronic NCD / TB (2)'}
-                                </button>
-                            ))}
-                        </div>
-
-                        <div className="relative w-full md:w-72">
-                            <input
-                                type="text"
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                placeholder="Search by patient, village, ASHA..."
-                                className="w-full pl-9 pr-4 py-2 bg-gray-50 border border-border-subtle rounded-xl text-xs focus:ring-2 focus:ring-emerald-deep focus:outline-none"
-                            />
-                            <svg className="w-4 h-4 text-txt-muted absolute left-3 top-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                            </svg>
-                        </div>
-                    </div>
-
-                    {/* Task List Table / Cards */}
-                    <div className="space-y-3">
-                        <div className="flex items-center justify-between px-2">
-                            <h2 className="text-xs font-black text-txt-muted uppercase tracking-wider">
-                                Assigned Frontline Health Worker (ASHA/ANM) Field Tasks ({filteredTasks.length})
-                            </h2>
-                            <span className="text-xs text-txt-muted font-medium">
-                                Most urgent first
-                            </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-3">
-                            {filteredTasks.map((task) => (
-                                <motion.div
-                                    key={task.id}
-                                    initial={{ opacity: 0, y: 5 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    className={`surface-card p-5 transition-all ${
-                                        task.priority === 'CRITICAL'
-                                            ? 'border-l-red-600 bg-red-50/20'
-                                            : task.priority === 'HIGH'
-                                            ? 'border-l-amber-500'
-                                            : 'border-l-emerald-500'
-                                    }`}
-                                >
-                                    <div className="flex flex-col lg:flex-row justify-between lg:items-center gap-4">
-                                        <div className="space-y-1.5 flex-1">
-                                            <div className="flex items-center gap-2.5 flex-wrap">
-                                                <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider ${
-                                                    task.cohort === 'MATERNAL' ? 'bg-rose-100 text-rose-800' :
-                                                    task.cohort === 'CHILD' ? 'bg-amber-100 text-amber-800' :
-                                                    'bg-blue-100 text-blue-800'
-                                                }`}>
-                                                    {task.cohort}
-                                                </span>
-
-                                                <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                                                    task.priority === 'CRITICAL' ? 'bg-red-600 text-white' :
-                                                    task.priority === 'HIGH' ? 'bg-amber-700 text-white' :
-                                                    'bg-emerald-600 text-white'
-                                                }`}>
-                                                    {task.priority}
-                                                </span>
-
-                                                <h3 className="text-base font-extrabold text-emerald-deep">
-                                                    {task.patientName} ({task.age}y, {task.gender})
-                                                </h3>
-
-                                                <span className="text-xs text-txt-muted font-medium inline-flex items-center gap-1">
-                                                    <Icon name="map-pin" className="w-3 h-3" /> {task.village}
-                                                </span>
+            <div className="space-y-5">
+                {groups.map(group => (
+                    <Section key={group.key} id={`visits-${group.key}`} urgent={group.key === 'late'} title={group.title} aside={say(`Total: ${group.tasks.length}`, `कुल: ${group.tasks.length}`, `एकूण: ${group.tasks.length}`)}>
+                        <table className="table table-stack">
+                            <thead>
+                                <tr>
+                                    <th scope="col" className="w-48">{say('Patient', 'मरीज़', 'रुग्ण')}</th>
+                                    <th scope="col">{say('Condition and action required', 'स्थिति और आवश्यक कार्रवाई', 'स्थिती व आवश्यक कृती')}</th>
+                                    <th scope="col" className="w-56">{say('Due date', 'देय तिथि', 'देय दिनांक')}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {group.tasks.map(task => (
+                                    <tr key={task.id}>
+                                        <th scope="row">
+                                            <Link href={`/record?id=${encodeURIComponent(task.patientId)}`} className="link text-base">{task.patientName}</Link>
+                                            <span className="block font-normal text-ink-2">{[task.age, task.village].filter(Boolean).join(', ')}</span>
+                                        </th>
+                                        <td>
+                                            <p className="font-semibold">{task.condition}</p>
+                                            <p className="mt-0.5 max-w-text">{task.actionNeeded}</p>
+                                        </td>
+                                        <td>
+                                            <p className={`font-semibold max-sm:mt-2 ${group.key === 'late' ? 'text-red' : ''}`}>{when(task)}</p>
+                                            {task.lastVisitAt && <p>{say(`Last visit ${fullDate(task.lastVisitAt, language)}`, `पिछली मुलाक़ात ${fullDate(task.lastVisitAt, language)}`, `मागील भेट ${fullDate(task.lastVisitAt, language)}`)}</p>}
+                                            {task.phone
+                                                ? <p><a href={`tel:${task.phone.replace(/[^\d+]/g, '')}`} className="link tnum">{task.phone}</a></p>
+                                                : <p className="text-ink-2">{say('No phone number', 'फ़ोन नंबर नहीं', 'फोन क्रमांक नाही')}</p>}
+                                            {task.fieldWorker && <p className="text-ink-2">{task.fieldWorker}</p>}
+                                            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+                                                {!task.visited && <button type="button" onClick={() => void recordVisit(task)} className="btn btn-sm">{say('Record visit', 'मुलाक़ात दर्ज करें', 'भेट नोंदवा')}</button>}
+                                                {task.phone && (
+                                                    <button type="button" onClick={() => setMessage({ task, language: 'mr', text: reminder(task, 'mr') })} className="btn-text">
+                                                        {opened.has(task.id) ? say('SMS opened', 'SMS खोला गया', 'SMS उघडला') : say('SMS', 'SMS', 'SMS')}
+                                                    </button>
+                                                )}
                                             </div>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </Section>
+                ))}
+            </div>
 
-                                            <p className="text-xs font-semibold text-txt-primary">
-                                                {task.condition}
-                                            </p>
-
-                                            <div className="p-2.5 bg-gray-50 border border-border-subtle rounded-xl text-xs text-txt-secondary">
-                                                <strong>To check on the visit:</strong> {task.actionNeeded}
-                                            </div>
-
-                                            <div className="flex items-center gap-4 text-xs text-txt-muted pt-1">
-                                                <span className="inline-flex items-center gap-1"><Icon name="community-worker" className="w-3.5 h-3.5" /> Field worker: <strong>{task.fieldWorker || 'not recorded'}</strong></span>
-                                                <span>Schedule: <strong className="text-rose-700">{formatDue(task.dueInDays)}</strong></span>
-                                                {task.lastVisitAt && <span>Last visit: <strong>{new Date(task.lastVisitAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</strong></span>}
-                                                <span className="inline-flex items-center gap-1"><Icon name="phone" className="w-3 h-3" /> {task.phone || 'no phone recorded'}</span>
-                                                {smsOpened.has(task.id) && <span className="text-teal-800 font-semibold">SMS app opened</span>}
-                                            </div>
-                                        </div>
-
-                                        {/* Action Buttons */}
-                                        <div className="flex flex-row lg:flex-col gap-2 shrink-0 justify-end">
-                                            <button
-                                                onClick={() => handleOpenSMSModal(task)}
-                                                disabled={!task.phone}
-                                                className="px-3.5 py-2 bg-white border border-border-subtle hover:bg-teal-50 text-teal-800 text-xs font-bold rounded-xl shadow-sm flex items-center justify-center gap-1.5"
-                                            >
-                                                <Icon name="sms" className="w-3.5 h-3.5" /> SMS Reminder
-                                            </button>
-
-                                            {!task.visited ? (
-                                                <button
-                                                    onClick={() => void handleMarkComplete(task)}
-                                                    className="px-3.5 py-2 bg-emerald-deep hover:bg-emerald-800 text-white text-xs font-bold rounded-xl shadow-sm flex items-center justify-center gap-1.5"
-                                                >
-                                                    <span>✓ Mark Visited</span>
-                                                </button>
-                                            ) : (
-                                                <span className="px-3.5 py-2 bg-emerald-100 text-emerald-800 text-xs font-extrabold rounded-xl text-center">
-                                                    ✓ Visit Done
-                                                </span>
-                                            )}
-
-                                            <Link
-                                                href={`/record?id=${task.patientId}`}
-                                                className="px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-txt-secondary text-xs font-semibold rounded-xl text-center"
-                                            >
-                                                View LHR →
-                                            </Link>
-                                        </div>
-                                    </div>
-                                </motion.div>
-                            ))}
-                        </div>
-                    </div>
-
-                </div>
-
-                {/* SMS Recall Modal */}
-                {smsModalPatient && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center p-safe-4 bg-black/60">
-                        <div className="bg-white rounded p-6 max-w-lg w-full shadow-xl border border-border-subtle space-y-4">
-                            <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-2.5">
-                                    <Icon name="sms" className="w-6 h-6 text-emerald-deep" />
-                                    <div>
-                                        <h3 className="text-base font-bold text-emerald-deep">
-                                            Vernacular SMS Recall Dispatcher
-                                        </h3>
-                                        <span className="text-xs text-txt-muted">
-                                            To: {smsModalPatient.patientName} ({smsModalPatient.phone})
-                                        </span>
-                                    </div>
-                                </div>
-                                <button onClick={() => setSmsModalPatient(null)} className="text-txt-muted hover:text-txt-primary">✕</button>
-                            </div>
-
-                            <div className="space-y-2">
-                                <label className="text-xs font-bold text-txt-secondary">
-                                    Message Text (Localized in Marathi / Hindi / English):
-                                </label>
-                                <textarea
-                                    value={customSmsText}
-                                    onChange={(e) => setCustomSmsText(e.target.value)}
-                                    rows={4}
-                                    className="w-full p-3 bg-gray-50 border border-border-subtle rounded-xl text-xs font-mono focus:ring-2 focus:ring-emerald-deep focus:outline-none"
-                                />
-                                <div className="flex items-start gap-1.5 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2 mt-1">
-                                    <Icon name="alert-siren" className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
-                                    <span>
-                                        Opens your phone&apos;s SMS app with this message pre-filled — works on a mobile
-                                        device with SIM connectivity (no data needed). There is no server-side SMS
-                                        gateway; on a desktop the composer will not open.
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div className="flex gap-2 justify-end pt-2">
-                                <button
-                                    onClick={() => setSmsModalPatient(null)}
-                                    className="px-4 py-2 bg-gray-100 text-txt-secondary text-xs font-bold rounded-xl"
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    onClick={handleSendSMS}
-                                    className="px-4 py-2 bg-emerald-deep text-white text-xs font-bold rounded-xl shadow"
-                                >
-                                    Open SMS on Device
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                )}
-            </main>
-        </div>
+            {message && (
+                <Dialog
+                    title={say('SMS reminder', 'SMS अनुस्मारक', 'SMS स्मरणपत्र')}
+                    note={`${message.task.patientName}, ${message.task.phone}`}
+                    onClose={() => setMessage(null)}
+                    footer={
+                        <>
+                            <button type="button" onClick={() => setMessage(null)} className="btn">{say('Cancel', 'रद्द करें', 'रद्द करा')}</button>
+                            <button type="button" onClick={openSms} className="btn btn-primary">{say('Open in the SMS app', 'SMS ऐप में खोलें', 'SMS ॲपमध्ये उघडा')}</button>
+                        </>
+                    }
+                >
+                    <Segmented
+                        label={say('Language of the message', 'संदेश की भाषा', 'संदेशाची भाषा')}
+                        value={message.language}
+                        onChange={lang => setMessage({ ...message, language: lang, text: reminder(message.task, lang) })}
+                        options={[{ value: 'mr', label: 'मराठी' }, { value: 'hi', label: 'हिन्दी' }, { value: 'en', label: 'English' }]}
+                        className="mb-4 max-w-sm"
+                    />
+                    <label htmlFor="sms-text" className="label">{say('Message', 'संदेश', 'संदेश')}</label>
+                    <textarea id="sms-text" lang={message.language} rows={5} value={message.text} onChange={e => setMessage({ ...message, text: e.target.value })} className="input" />
+                    <p className="mt-2 text-sm text-ink-2">
+                        {say('Sent from this phone’s SIM as an ordinary SMS.', 'इस फ़ोन के सिम से साधारण SMS के रूप में भेजा जाएगा।', 'या फोनच्या सिमवरून साधा SMS म्हणून पाठवला जाईल.')}
+                    </p>
+                </Dialog>
+            )}
+        </Page>
     );
 }

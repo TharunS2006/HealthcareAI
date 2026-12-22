@@ -105,7 +105,7 @@ try {
         const state = await page.evaluate(() => ({
             path: location.pathname,
             started: typeof window.next === 'object',
-            offlinePage: document.title.includes('ऑफलाइन'),
+            offlinePage: document.title.startsWith('No network'),
         })).catch(() => ({ path: '?', started: false, offlinePage: false }));
         page.off('requestfailed', onFailed);
         page.off('response', onResponse);

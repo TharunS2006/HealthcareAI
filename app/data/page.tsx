@@ -1,97 +1,99 @@
 /**
- * Data Inspector — NalamMesh
- *
- * The screen that turns the project's central claim into something a visitor can
- * check instead of take on trust. NalamMesh says a record is captured on a device
- * with no network, held in that device's own database, and uploaded to the
- * district service when connectivity returns. Every other screen shows the
- * *consequences* of that — a queue, a board, a scorecard. This one shows the two
- * databases themselves, side by side, with the raw rows.
+ * The two databases, as they are: this device's own, which works with no
+ * network, and the district service's, which devices upload to when there is
+ * one. For whoever has to check that a record made offline really arrived.
  *
  * Three things it must get right:
- *
- *   - An unreachable cloud must never render as an empty cloud. "Nothing has
- *     been uploaded" and "I could not ask" are opposite claims, and a judge
- *     reading the wrong one concludes the sync does not work.
- *   - The device column must never fall back to seed data. Other readers in
- *     lib/db.ts substitute seeds for an empty store so screens are never blank;
- *     here an empty store is a fact worth reporting, so inspectStores does not.
- *   - The match between the two sides has to be computed from the ids actually
- *     present on both, not asserted in prose. A record that exists in both
- *     databases is the whole demonstration.
+ *   - A district service that cannot be reached must not look like an empty
+ *     one. "Nothing was uploaded" and "I could not ask" are opposite answers.
+ *   - The device's side never shows seed data in place of an empty store.
+ *     Other readers in lib/db.ts do, so that screens are not blank; here an
+ *     empty store is a fact.
+ *   - What is in both is worked out from the ids present on both sides.
  */
 
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import Sidebar from '@/components/shared/Sidebar';
-import MobileMenu from '@/components/shared/MobileMenu';
-import { inspectStores, type StoreSnapshot } from '@/lib/db';
-import { getOutboxDepth } from '@/lib/sync/outbox';
-import { fetchStore, type StoreDump } from '@/lib/sync/cloudRecords';
-import { reportingBaseUrl } from '@/lib/cloudEndpoint';
 import PilotStudyPanel from '@/components/dashboard/PilotStudyPanel';
+import { Tabs } from '@/components/ui/Choice';
+import Icon from '@/components/ui/Icon';
+import { Empty, Notice, Page, PageHead, Section } from '@/components/ui/Page';
+import { reportingBaseUrl } from '@/lib/cloudEndpoint';
+import { PRODUCTION } from '@/lib/config/mode';
+import { inspectStores, type StoreSnapshot } from '@/lib/db';
+import { useSay, type Say } from '@/lib/hooks/useSay';
+import { fetchStore, type StoreDump, type StoreResult } from '@/lib/sync/cloudRecords';
 
-/** How often both sides are re-read, so an upload appears without a click. */
+/** How often both sides are read again, so an upload appears by itself. */
 const POLL_MS = 15_000;
 
-type CloudState =
-    | { kind: 'loading' }
-    | { kind: 'ok'; store: StoreDump; at: number }
-    | { kind: 'error'; reason: 'offline' | 'unreachable' | 'timeout' | 'error' | 'forbidden' | 'no-session'; at: number };
+type Failure = Extract<StoreResult, { ok: false }>['reason'];
+type Service = { kind: 'loading' } | { kind: 'ok'; store: StoreDump } | { kind: 'error'; reason: Failure };
 
-// 'unreachable' is worded by CloudUnavailable instead, because it is the only
-// reason where naming the address is what tells the operator what to fix.
-const CLOUD_REASON: Record<'offline' | 'timeout' | 'error' | 'forbidden' | 'no-session', string> = {
-    offline: 'This device is offline, so the district store cannot be read.',
-    forbidden: 'The district record service refused this role — the full store is open to the District Health Officer and Super Admin only.',
-    'no-session': 'You are signed in on this device only, so the district record service cannot confirm who is asking. Sign in again with your PIN while the relay is reachable.',
-    timeout: 'The district record service took too long to answer.',
-    error: 'The district record service returned an unexpected response.',
-};
+/** What each of this device's stores holds. */
+function storeName(name: string, say: Say): string {
+    switch (name) {
+        case 'appointments': return say('Appointments', 'अपॉइंटमेंट', 'भेटीच्या वेळा');
+        case 'auditLog': return say('Audit trail', 'ऑडिट ट्रेल', 'ऑडिट ट्रेल');
+        case 'diagnostics': return say('Laboratory tests', 'प्रयोगशाला जाँच', 'प्रयोगशाळा तपासण्या');
+        case 'facilities': return say('Facilities', 'केंद्र', 'संस्था');
+        case 'facilityResources': return say('Beds and staff on duty', 'बिस्तर व ड्यूटी पर कर्मचारी', 'खाटा व कर्तव्यावरील कर्मचारी');
+        case 'maintenanceLog': return say('Faults and repairs', 'ख़राबी व मरम्मत', 'बिघाड व दुरुस्ती');
+        case 'medicineStock': return say('Medicine stock', 'दवा स्टॉक', 'औषध साठा');
+        case 'notifications': return say('Notifications', 'सूचनाएँ', 'सूचना');
+        case 'patients': return say('Patients', 'मरीज़', 'रुग्ण');
+        case 'queue': return say('OPD tokens', 'ओपीडी टोकन', 'ओपीडी टोकन');
+        case 'referrals': return say('Referrals', 'रेफरल', 'संदर्भ');
+        case 'syncQueue': return say('Pending upload', 'अपलोड लंबित', 'अपलोड प्रलंबित');
+        case 'users': return say('User accounts', 'उपयोगकर्ता खाते', 'वापरकर्ता खाती');
+        default: return name;
+    }
+}
 
-/** Human names for the IndexedDB object stores, which are camelCase on disk. */
-const STORE_LABELS: Record<string, string> = {
-    appointments: 'Appointments',
-    auditLog: 'Audit trail',
-    diagnostics: 'Diagnostic orders',
-    facilities: 'Facility directory',
-    medicineStock: 'Medicine stock',
-    patients: 'Patients',
-    queue: 'OPD queue tokens',
-    referrals: 'Referrals',
-    syncQueue: 'Sync queue',
-};
+export default function DataVerificationPage() {
+    const say = useSay();
+    const [view, setView] = useState<'RECORDS' | 'PILOT'>('RECORDS');
+    return (
+        <Page>
+            <PageHead
+                title={say('Data verification', 'डेटा सत्यापन', 'माहिती पडताळणी')}
+                note={say('Records as stored on this device and at the district service.', 'इस डिवाइस और जिला सेवा पर सहेजे गए रिकॉर्ड।', 'या उपकरणावर आणि जिल्हा सेवेत साठवलेल्या नोंदी.')}
+            />
+            <Tabs
+                label={say('What to show', 'क्या देखना है', 'काय पाहायचे')}
+                value={view}
+                onChange={setView}
+                className="mb-5"
+                options={[
+                    { value: 'RECORDS', label: say('Records', 'रिकॉर्ड', 'नोंदी') },
+                    { value: 'PILOT', label: say('Pilot study', 'पायलट अध्ययन', 'पथदर्शी अभ्यास') },
+                ]}
+            />
+            {view === 'RECORDS' ? <Records /> : <PilotStudyPanel />}
+        </Page>
+    );
+}
 
-export default function DataInspectorPage() {
+function Records() {
+    const say = useSay();
     const [local, setLocal] = useState<StoreSnapshot[] | null>(null);
     const [localError, setLocalError] = useState<string | null>(null);
-    const [outbox, setOutbox] = useState<number | null>(null);
-    const [cloud, setCloud] = useState<CloudState>({ kind: 'loading' });
+    const [service, setService] = useState<Service>({ kind: 'loading' });
     const [open, setOpen] = useState<Record<string, boolean>>({});
-    const [online, setOnline] = useState(true);
-
-    const toggle = (key: string) => setOpen((prev) => ({ ...prev, [key]: !prev[key] }));
+    const toggle = (key: string) => setOpen(prev => ({ ...prev, [key]: !prev[key] }));
 
     const reload = useCallback(async () => {
-        // IndexedDB is the one source here that cannot be down — but it can be
-        // blocked (private browsing, a failed upgrade), and a blank column with
-        // no explanation would read as "the device holds nothing".
+        // The device's database can be blocked, by private browsing for one, and a
+        // blank list would then read as "nothing is stored here".
         try {
             setLocal(await inspectStores(25));
             setLocalError(null);
         } catch (err) {
-            setLocalError(err instanceof Error ? err.message : 'IndexedDB could not be opened.');
+            setLocalError(err instanceof Error ? err.message : 'IndexedDB');
         }
-        try {
-            setOutbox(await getOutboxDepth());
-        } catch {
-            setOutbox(null);
-        }
-
         const result = await fetchStore(50);
-        if (result.ok) setCloud({ kind: 'ok', store: result.store, at: Date.now() });
-        else setCloud({ kind: 'error', reason: result.reason, at: Date.now() });
+        setService(result.ok ? { kind: 'ok', store: result.store } : { kind: 'error', reason: result.reason });
     }, []);
 
     useEffect(() => {
@@ -100,446 +102,186 @@ export default function DataInspectorPage() {
         return () => clearInterval(poll);
     }, [reload]);
 
-    useEffect(() => {
-        const sync = () => setOnline(navigator.onLine);
-        sync();
-        window.addEventListener('online', sync);
-        window.addEventListener('offline', sync);
-        return () => {
-            window.removeEventListener('online', sync);
-            window.removeEventListener('offline', sync);
-        };
-    }, []);
-
-    const deviceRows = useMemo(
-        () => (local ?? []).reduce((sum, s) => sum + s.count, 0),
-        [local]
-    );
-
-    /** Patient ids this device holds, used to mark which cloud rows came from here. */
-    const localPatientIds = useMemo(() => {
-        const patients = (local ?? []).find((s) => s.name === 'patients');
-        const ids = (patients?.rows ?? []).map((r) => (r as { id?: string }).id).filter(Boolean);
-        return new Set(ids as string[]);
+    const idsHere = useMemo(() => {
+        const patients = local?.find(s => s.name === 'patients')?.rows ?? [];
+        return new Set(patients.map(r => (r as { id?: string }).id).filter(Boolean) as string[]);
     }, [local]);
-
-    const cloudStore = cloud.kind === 'ok' ? cloud.store : null;
-    const matched = useMemo(() => {
-        if (!cloudStore) return 0;
-        return cloudStore.patient_records.filter((r) => localPatientIds.has(r.id)).length;
-    }, [cloudStore, localPatientIds]);
+    const store = service.kind === 'ok' ? service.store : null;
+    const inBoth = store ? store.patient_records.filter(r => idsHere.has(r.id)).length : 0;
 
     return (
-        <div className="flex bg-bg-page min-h-screen font-sans text-txt-primary">
-            <Sidebar />
-
-            <main className="flex-1 p-4 md:p-6 overflow-y-auto min-w-0">
-                <MobileMenu />
-
-                <div className="max-w-7xl mx-auto space-y-5">
-
-                    {/* Header */}
-                    <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-4">
-                        <div>
-                            <div className="flex items-center gap-2 mb-1">
-                                <span className={`w-2.5 h-2.5 rounded-full ${online ? 'bg-gov-green' : 'bg-gov-amber'}`} />
-                                <span className="text-xs font-bold text-gov-navy uppercase tracking-wider">
-                                    {online ? 'Device online' : 'Device offline — on-device data below is still live'}
-                                </span>
-                            </div>
-                            <h1 className="text-2xl md:text-3xl font-extrabold text-emerald-deep tracking-tight">
-                                Data Inspector
-                            </h1>
-                            <p className="text-xs text-txt-secondary mt-1 max-w-3xl">
-                                The two databases NalamMesh runs on, shown raw. On the left, this device&apos;s own
-                                IndexedDB — written and read with no network at all. On the right, the district
-                                record store this device uploads to once connectivity returns. A record present in
-                                both is a record that survived the trip.
-                            </p>
-                        </div>
-
-                        <button
-                            type="button"
-                            onClick={() => void reload()}
-                            className="border border-gov-navy bg-gov-navy px-4 py-2 text-sm font-bold text-white hover:bg-gov-navy-hover"
-                        >
-                            Refresh both
-                        </button>
-                    </div>
-
-                    <SummaryStrip
-                        deviceRows={deviceRows}
-                        deviceStores={local?.length ?? 0}
-                        outbox={outbox}
-                        cloud={cloud}
-                        matched={matched}
+        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
+            <Section main id="device" title={say('Records on this device', 'इस डिवाइस के रिकॉर्ड', 'या उपकरणावरील नोंदी')} aside="IndexedDB">
+                {localError ? (
+                    <Notice tone="danger" role="alert">
+                        <strong className="font-semibold">{say('The database on this device cannot be read.', 'इस डिवाइस का डेटाबेस पढ़ा नहीं जा सका।', 'या उपकरणाचा डेटाबेस वाचता आला नाही.')}</strong> {localError}
+                    </Notice>
+                ) : !local ? (
+                    <Empty>{say('Loading.', 'लोड हो रहा है।', 'लोड होत आहे.')}</Empty>
+                ) : (
+                    <Stores
+                        open={open}
+                        onToggle={toggle}
+                        stores={local.map(s => ({
+                            key: `local:${s.name}`,
+                            label: storeName(s.name, say),
+                            name: s.name,
+                            count: s.count,
+                            rows: s.rows,
+                            encrypted: s.rows.length === 0 ? null : s.sealed === s.rows.length,
+                        }))}
                     />
+                )}
+            </Section>
 
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-
-                        {/* ── device ─────────────────────────────────────── */}
-                        <section className="border border-border-subtle bg-white">
-                            <PanelHeader
-                                eyebrow="Tier 1 — this device"
-                                title="IndexedDB · nalammesh-rural-db"
-                                note="Written offline. Survives a reload, a restart and a flight-mode day."
+            <div className="min-w-0 space-y-5">
+                <Section main id="service" title={say('Records at the district service', 'जिला सेवा के रिकॉर्ड', 'जिल्हा सेवेतील नोंदी')} aside="SQLite">
+                    {service.kind === 'loading' && <Empty>{say('Loading.', 'लोड हो रहा है।', 'लोड होत आहे.')}</Empty>}
+                    {service.kind === 'error' && <NotRead reason={service.reason} />}
+                    {store && (
+                        <>
+                            <Stores
+                                open={open}
+                                onToggle={toggle}
+                                stores={[
+                                    {
+                                        key: 'service:patients',
+                                        label: say('Patient records', 'मरीज़ रिकॉर्ड', 'रुग्ण नोंदी'),
+                                        name: 'patient_records',
+                                        count: store.patient_records_total,
+                                        rows: store.patient_records,
+                                        noteFor: row => idsHere.has((row as { id: string }).id)
+                                            ? say('also on this device', 'इस डिवाइस पर भी', 'या उपकरणावरही')
+                                            : say('from another device', 'दूसरे डिवाइस से', 'दुसऱ्या उपकरणावरून'),
+                                    },
+                                    {
+                                        key: 'service:referrals',
+                                        label: say('Referrals', 'रेफरल', 'संदर्भ'),
+                                        name: 'care_referrals',
+                                        count: store.care_referrals_total,
+                                        rows: store.care_referrals,
+                                    },
+                                ]}
                             />
+                            <p className="mt-3 text-sm text-ink-2">{say(`Patients also on this device: ${inBoth}`, `इस डिवाइस पर भी मौजूद मरीज़: ${inBoth}`, `या उपकरणावरही असलेले रुग्ण: ${inBoth}`)}</p>
+                        </>
+                    )}
+                </Section>
 
-                            {localError && (
-                                <p className="border-b border-gov-red bg-gov-red-bg px-4 py-3 text-xs text-gov-red">
-                                    <span className="font-bold">This device&apos;s database could not be read.</span>{' '}
-                                    {localError} The stores below are not a picture of what is stored — they are
-                                    a picture of a failed read.
-                                </p>
-                            )}
-
-                            {local === null && !localError && (
-                                <p className="px-4 py-6 text-sm text-txt-muted">Reading this device&apos;s stores…</p>
-                            )}
-
-                            {local?.map((snapshot) => (
-                                <StoreRow
-                                    key={snapshot.name}
-                                    label={STORE_LABELS[snapshot.name] ?? snapshot.name}
-                                    technical={snapshot.name}
-                                    count={snapshot.count}
-                                    sealed={snapshot.sealed}
-                                    truncated={snapshot.truncated}
-                                    shown={snapshot.rows.length}
-                                    isOpen={Boolean(open[`local:${snapshot.name}`])}
-                                    onToggle={() => toggle(`local:${snapshot.name}`)}
-                                    rows={snapshot.rows}
-                                />
-                            ))}
-                        </section>
-
-                        {/* ── cloud ──────────────────────────────────────── */}
-                        <section className="border border-border-subtle bg-white">
-                            <PanelHeader
-                                eyebrow="Tier 3 — district cloud"
-                                title="SQLite · district.db"
-                                note={`Served by the reporting service at ${reportingBaseUrl()}`}
-                            />
-
-                            {cloud.kind === 'loading' && (
-                                <p className="px-4 py-6 text-sm text-txt-muted">Asking the district record service…</p>
-                            )}
-
-                            {cloud.kind === 'error' && <CloudUnavailable reason={cloud.reason} />}
-
-                            {cloudStore && (
-                                <>
-                                    <StoreRow
-                                        label="Patient records"
-                                        technical="patient_records"
-                                        count={cloudStore.patient_records_total}
-                                        shown={cloudStore.patient_records.length}
-                                        truncated={cloudStore.patient_records_total > cloudStore.patient_records.length}
-                                        isOpen={Boolean(open['cloud:patients'])}
-                                        onToggle={() => toggle('cloud:patients')}
-                                        rows={cloudStore.patient_records}
-                                        tagFor={(row) =>
-                                            localPatientIds.has((row as { id: string }).id)
-                                                ? { text: 'Also on this device', tone: 'match' as const }
-                                                : { text: 'From another device', tone: 'other' as const }
-                                        }
-                                    />
-                                    <StoreRow
-                                        label="Care referrals"
-                                        technical="care_referrals"
-                                        count={cloudStore.care_referrals_total}
-                                        shown={cloudStore.care_referrals.length}
-                                        truncated={cloudStore.care_referrals_total > cloudStore.care_referrals.length}
-                                        isOpen={Boolean(open['cloud:referrals'])}
-                                        onToggle={() => toggle('cloud:referrals')}
-                                        rows={cloudStore.care_referrals}
-                                    />
-                                    <p className="border-t border-border-subtle px-4 py-3 text-[0.6875rem] leading-relaxed text-txt-muted">
-                                        Each row carries both the columns the service indexes on and the{' '}
-                                        <code className="font-mono">payload</code> the device actually sent. They are
-                                        shown together on purpose: it is the payload that shows nothing was reshaped
-                                        in transit.
-                                    </p>
-                                </>
-                            )}
-                        </section>
-                    </div>
-
-                    <PilotStudyPanel />
-
-                    <WhatThisShows />
-                </div>
-            </main>
+                <Section id="follow" title={say('Checking synchronisation', 'सिंक की जाँच', 'सिंकची तपासणी')} side>
+                    <ol className="list-decimal space-y-1.5 pl-5 text-sm">
+                        <li>{say('Turn off the network and register a patient. “Pending upload” increases on this device.', 'नेटवर्क बंद करके एक मरीज़ का पंजीकरण करें। इस डिवाइस पर “अपलोड लंबित” बढ़ेगा।', 'नेटवर्क बंद करून एका रुग्णाची नोंदणी करा. या उपकरणावर “अपलोड प्रलंबित” वाढेल.')}</li>
+                        <li>{say('Turn on the network. The record appears at the district service within a few seconds.', 'नेटवर्क चालू करें। कुछ सेकंड में रिकॉर्ड जिला सेवा पर दिखेगा।', 'नेटवर्क सुरू करा. काही सेकंदांत नोंद जिल्हा सेवेत दिसेल.')}</li>
+                        <li>{say('Open the record on both sides and compare. The service keeps it unchanged under “payload”.', 'दोनों ओर रिकॉर्ड खोलकर मिलाएँ। सेवा उसे “payload” में बिना बदले रखती है।', 'दोन्ही बाजूंना नोंद उघडून पडताळा. सेवा ती “payload” मध्ये न बदलता ठेवते.')}</li>
+                    </ol>
+                </Section>
+            </div>
         </div>
     );
 }
 
-// ── header strip ─────────────────────────────────────────────────────────────
-
-function SummaryStrip({
-    deviceRows,
-    deviceStores,
-    outbox,
-    cloud,
-    matched,
-}: {
-    deviceRows: number;
-    deviceStores: number;
-    outbox: number | null;
-    cloud: CloudState;
-    matched: number;
-}) {
-    const cloudRows =
-        cloud.kind === 'ok'
-            ? cloud.store.patient_records_total + cloud.store.care_referrals_total
-            : null;
-
-    const tiles: { label: string; value: string; note: string; tone: 'navy' | 'green' | 'amber' }[] = [
-        {
-            label: 'On this device',
-            value: `${deviceRows}`,
-            note: `rows across ${deviceStores} object stores`,
-            tone: 'navy',
-        },
-        {
-            label: 'Waiting to upload',
-            value: outbox === null ? '—' : `${outbox}`,
-            // A non-zero outbox is not a fault. It is the design working: the
-            // record is safe on the device and will go when there is a network.
-            note: outbox ? 'held on device until a network appears' : 'nothing queued',
-            tone: outbox ? 'amber' : 'green',
-        },
-        {
-            label: 'In the district cloud',
-            value: cloudRows === null ? '—' : `${cloudRows}`,
-            note: cloudRows === null ? 'store could not be read' : 'patient records + care referrals',
-            tone: cloudRows === null ? 'amber' : 'navy',
-        },
-        {
-            label: 'In both databases',
-            value: cloud.kind === 'ok' ? `${matched}` : '—',
-            note: 'patient ids present on this device and in the cloud',
-            tone: matched > 0 ? 'green' : 'navy',
-        },
-    ];
-
-    const toneClass = {
-        navy: 'border-gov-blue-border bg-gov-blue-bg text-gov-navy',
-        green: 'border-gov-green-border bg-gov-green-bg text-gov-green-dark',
-        amber: 'border-gov-amber bg-gov-amber-bg text-gov-amber',
+function NotRead({ reason }: { reason: Failure }) {
+    const say = useSay();
+    const why: Record<Failure, string> = {
+        offline: say('This device is offline.', 'यह डिवाइस ऑफ़लाइन है।', 'हे उपकरण ऑफलाइन आहे.'),
+        unreachable: say(`No response from ${reportingBaseUrl()}.`, `${reportingBaseUrl()} से कोई उत्तर नहीं।`, `${reportingBaseUrl()} कडून उत्तर नाही.`),
+        timeout: say('No response in time.', 'समय पर उत्तर नहीं मिला।', 'वेळेत उत्तर मिळाले नाही.'),
+        forbidden: say('Access not permitted for this role.', 'इस भूमिका को पहुँच की अनुमति नहीं।', 'या भूमिकेला प्रवेशाची परवानगी नाही.'),
+        'no-session': say('Available after sign-in with a network connection.', 'नेटवर्क के साथ साइन इन करने पर उपलब्ध।', 'नेटवर्कसह साइन इन केल्यावर उपलब्ध.'),
+        error: say('The service returned an error.', 'सेवा में त्रुटि है।', 'सेवेत त्रुटी आहे.'),
     };
-
     return (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {tiles.map((tile) => (
-                <div key={tile.label} className={`border p-3 ${toneClass[tile.tone]}`}>
-                    <p className="text-[0.625rem] font-bold uppercase tracking-wider">{tile.label}</p>
-                    <p className="text-2xl font-extrabold tabular-nums leading-tight mt-0.5">{tile.value}</p>
-                    <p className="text-[0.6875rem] leading-snug mt-0.5">{tile.note}</p>
-                </div>
-            ))}
-        </div>
-    );
-}
-
-function PanelHeader({ eyebrow, title, note }: { eyebrow: string; title: string; note: string }) {
-    return (
-        <div className="border-b border-border-subtle bg-[#F8FAFC] px-4 py-3">
-            <p className="text-[0.625rem] font-bold uppercase tracking-wider text-txt-muted">{eyebrow}</p>
-            <h2 className="text-sm font-extrabold text-emerald-deep font-mono">{title}</h2>
-            <p className="text-[0.6875rem] text-txt-secondary mt-0.5">{note}</p>
-        </div>
-    );
-}
-
-function CloudUnavailable({ reason }: { reason: 'offline' | 'unreachable' | 'timeout' | 'error' | 'forbidden' | 'no-session' }) {
-    return (
-        <div className="border-b border-gov-amber bg-gov-amber-bg px-4 py-3">
-            <p className="text-sm font-extrabold text-gov-amber">The district store was not read</p>
-            <p className="text-xs text-txt-primary mt-1">
-                {reason === 'unreachable'
-                    ? `No response from the district record service at ${reportingBaseUrl()}.`
-                    : CLOUD_REASON[reason]}
-            </p>
-            <p className="text-xs text-txt-primary mt-2">
-                This panel is blank because the question could not be asked — not because the store is
-                empty. The device column on the left is unaffected: it never needed the network, which is
-                the point being demonstrated. Start the service with{' '}
-                <code className="font-mono bg-white border border-gov-amber px-1">
-                    cd backend &amp;&amp; uvicorn app.main:app --port 8000
-                </code>
-                .
-            </p>
-        </div>
-    );
-}
-
-// ── one expandable store ─────────────────────────────────────────────────────
-
-function StoreRow({
-    label,
-    technical,
-    count,
-    shown,
-    truncated,
-    isOpen,
-    onToggle,
-    rows,
-    tagFor,
-    sealed = 0,
-}: {
-    label: string;
-    technical: string;
-    count: number;
-    shown: number;
-    truncated: boolean;
-    /** Rows shown that are stored encrypted on this device. */
-    sealed?: number;
-    isOpen: boolean;
-    onToggle: () => void;
-    rows: unknown[];
-    tagFor?: (row: unknown) => { text: string; tone: 'match' | 'other' };
-}) {
-    return (
-        <div className="border-b border-border-subtle last:border-b-0">
-            <button
-                type="button"
-                onClick={onToggle}
-                aria-expanded={isOpen}
-                className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-bg-surface-hover"
-            >
-                <span className="min-w-0">
-                    <span className="block text-sm font-bold text-txt-primary">{label}</span>
-                    <span className="block font-mono text-[0.6875rem] text-txt-muted">
-                        {technical}
-                        {sealed > 0 && (
-                            <span className="ml-2 rounded-sm bg-gov-green-bg px-1.5 py-0.5 font-sans text-[0.625rem] font-bold text-gov-green-dark">
-                                {sealed === shown ? 'encrypted at rest' : `${sealed} of ${shown} shown encrypted at rest`}
-                            </span>
-                        )}
-                    </span>
-                </span>
-                <span className="flex shrink-0 items-center gap-3">
-                    <span className="text-lg font-extrabold tabular-nums text-emerald-deep">{count}</span>
-                    <span className="text-[0.6875rem] font-bold uppercase tracking-wide text-gov-blue">
-                        {isOpen ? 'Hide' : 'View'}
-                    </span>
-                </span>
-            </button>
-
-            {isOpen && (
-                <div className="border-t border-border-subtle bg-[#F8FAFC] px-4 py-3 space-y-2">
-                    {count === 0 && (
-                        <p className="text-xs text-txt-muted">
-                            This store is empty. That is the stored state, not a failed read.
-                        </p>
-                    )}
-
-                    {truncated && (
-                        <p className="text-[0.6875rem] text-gov-amber font-bold">
-                            Showing the {shown} most recent of {count} rows.
-                        </p>
-                    )}
-
-                    {rows.map((row, i) => {
-                        const tag = tagFor?.(row);
-                        return (
-                            <details key={rowKey(row, i)} className="border border-border-subtle bg-white">
-                                <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-gov-navy">
-                                    <span className="font-mono">{rowLabel(row, i)}</span>
-                                    {tag && (
-                                        <span
-                                            className={`ml-2 rounded-sm px-1.5 py-0.5 text-[0.625rem] font-bold ${
-                                                tag.tone === 'match'
-                                                    ? 'bg-gov-green-bg text-gov-green-dark'
-                                                    : 'bg-gov-blue-bg text-gov-blue'
-                                            }`}
-                                        >
-                                            {tag.text}
-                                        </span>
-                                    )}
-                                </summary>
-                                {/* The row is wide and the page must not scroll sideways, so the
-                                    JSON gets its own horizontal scroller. */}
-                                <pre className="overflow-x-auto border-t border-border-subtle px-3 py-2 font-mono text-[0.6875rem] leading-relaxed text-txt-primary">
-{JSON.stringify(row, null, 2)}
-                                </pre>
-                            </details>
-                        );
-                    })}
-                </div>
+        <Notice tone="attention" role="status">
+            <p><strong className="font-semibold">{say('District service not available.', 'जिला सेवा उपलब्ध नहीं।', 'जिल्हा सेवा उपलब्ध नाही.')}</strong> {why[reason]}</p>
+            <p className="mt-1">{say('Records on this device are not affected.', 'इस डिवाइस के रिकॉर्ड पर कोई असर नहीं।', 'या उपकरणावरील नोंदींवर परिणाम नाही.')}</p>
+            {!PRODUCTION && reason === 'unreachable' && (
+                <p className="mt-2">{say('To start it on this computer:', 'इस कंप्यूटर पर चालू करने के लिए:', 'या संगणकावर सुरू करण्यासाठी:')} <code className="text-sm">cd backend &amp;&amp; uvicorn app.main:app --port 8000</code></p>
             )}
-        </div>
+        </Notice>
     );
 }
 
-/** A stable React key for a row of unknown shape. */
+interface Store {
+    key: string;
+    label: string;
+    /** The store's name in the database. */
+    name: string;
+    count: number;
+    rows: unknown[];
+    /** Null where there is no row to tell by. Left out where it does not apply. */
+    encrypted?: boolean | null;
+    noteFor?: (row: unknown) => string;
+}
+
+/** Every store with its size, and its newest rows when opened. */
+function Stores({ stores, open, onToggle }: { stores: Store[]; open: Record<string, boolean>; onToggle: (key: string) => void }) {
+    const say = useSay();
+    const locks = stores.some(s => s.encrypted !== undefined);
+    return (
+        <table className="table">
+            <thead>
+                <tr>
+                    <th scope="col">{say('Record', 'रिकॉर्ड', 'नोंद')}</th>
+                    {locks && <th scope="col" className="w-28">{say('Encrypted', 'एन्क्रिप्टेड', 'एन्क्रिप्टेड')}</th>}
+                    <th scope="col" className="num w-20">{say('Rows', 'पंक्तियाँ', 'ओळी')}</th>
+                </tr>
+            </thead>
+            {stores.map(s => (
+                <tbody key={s.key}>
+                    <tr className="sm:[&>*]:align-middle">
+                        <th scope="row" className="!p-0">
+                            <button type="button" onClick={() => onToggle(s.key)} aria-expanded={Boolean(open[s.key])} className="touch-target flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-wash">
+                                <Icon name="chevron-down" className={`h-4 w-4 shrink-0 text-ink-2 ${open[s.key] ? '' : '-rotate-90'}`} />
+                                <span className="min-w-0">
+                                    <span className="font-semibold">{s.label}</span>{' '}
+                                    <span className="block font-normal text-ink-2 [overflow-wrap:anywhere]">{s.name}</span>
+                                </span>
+                            </button>
+                        </th>
+                        {locks && <td>{s.encrypted == null ? '' : s.encrypted ? say('Yes', 'हाँ', 'होय') : say('No', 'नहीं', 'नाही')}</td>}
+                        <td className="num font-semibold">{s.count}</td>
+                    </tr>
+                    {open[s.key] && (
+                        <tr>
+                            <td colSpan={locks ? 3 : 2}>
+                                {s.count === 0 && <p className="text-ink-2">{say('No records.', 'कोई रिकॉर्ड नहीं।', 'नोंदी नाहीत.')}</p>}
+                                {s.count > s.rows.length && <p className="mb-2 text-ink-2">{say(`Latest ${s.rows.length} of ${s.count}`, `${s.count} में नवीनतम ${s.rows.length}`, `${s.count} पैकी अलीकडील ${s.rows.length}`)}</p>}
+                                {s.rows.map((row, i) => (
+                                    <details key={rowKey(row, i)} className="border-t first:border-t-0">
+                                        <summary className="cursor-pointer py-1.5">
+                                            {rowTitle(row, i)}
+                                            {s.noteFor && <span className="text-ink-2">, {s.noteFor(row)}</span>}
+                                        </summary>
+                                        {/* Laid out from zero width, so that a long line scrolls here and does not widen the table. */}
+                                        <pre className="mb-3 max-h-96 w-0 min-w-full overflow-auto bg-wash p-3 text-xs leading-relaxed" tabIndex={0}>{JSON.stringify(row, null, 2)}</pre>
+                                    </details>
+                                ))}
+                            </td>
+                        </tr>
+                    )}
+                </tbody>
+            ))}
+            <tfoot>
+                <tr>
+                    <th scope="row">{say('Total', 'कुल', 'एकूण')}</th>
+                    {locks && <td />}
+                    <td className="num">{stores.reduce((sum, s) => sum + s.count, 0)}</td>
+                </tr>
+            </tfoot>
+        </table>
+    );
+}
+
 function rowKey(row: unknown, index: number): string {
     const id = (row as { id?: unknown })?.id;
     return typeof id === 'string' ? id : `row-${index}`;
 }
 
-/**
- * A one-line title for a row of unknown shape.
- *
- * Nine object stores hold nine different shapes, so this reads the few fields
- * they tend to share rather than switching on the store name — which would have
- * to be updated every time a store is added.
- */
-function rowLabel(row: unknown, index: number): string {
+/** A line to know a row by, from the few fields the stores have in common. */
+function rowTitle(row: unknown, index: number): string {
     const r = (row ?? {}) as Record<string, unknown>;
-    const id = typeof r.id === 'string' ? r.id : null;
-    const name =
-        typeof r.name === 'string'
-            ? r.name
-            : typeof r.patientName === 'string'
-              ? r.patientName
-              : typeof r.medicineName === 'string'
-                ? r.medicineName
-                : typeof r.action === 'string'
-                  ? r.action
-                  : null;
-
-    if (id && name) return `${id} · ${name}`;
-    if (id) return id;
-    if (name) return name;
-    return `row ${index + 1}`;
-}
-
-// ── footer ───────────────────────────────────────────────────────────────────
-
-function WhatThisShows() {
-    return (
-        <section className="border border-border-subtle bg-white p-4">
-            <h2 className="text-sm font-extrabold text-emerald-deep">How to read this screen</h2>
-            <ol className="mt-2 space-y-1.5 text-xs text-txt-secondary list-decimal pl-4">
-                <li>
-                    <span className="font-bold text-txt-primary">Turn the network off</span> and register a
-                    patient from OPD Intake. The device column grows immediately; the cloud column does not
-                    change, and &ldquo;Waiting to upload&rdquo; goes up.
-                </li>
-                <li>
-                    <span className="font-bold text-txt-primary">Turn the network back on.</span> Within a few
-                    seconds the outbox drains, the cloud column grows by the same record, and the patient id
-                    appears in both — the &ldquo;In both databases&rdquo; tile counts exactly those.
-                </li>
-                <li>
-                    <span className="font-bold text-txt-primary">Open the row on each side.</span> The JSON is
-                    the same record: captured offline on the device, stored verbatim in the district store,
-                    which is what the Pre-Arrival Board then reads to prepare for the patient.
-                </li>
-                <li>
-                    <span className="font-bold text-txt-primary">Stop the backend</span> and reload. The device
-                    column is unchanged and the app keeps working — the cloud is optional by design, and this
-                    screen says so in place of the cloud data rather than showing an empty store.
-                </li>
-            </ol>
-            <p className="mt-3 border-t border-border-subtle pt-2 text-[0.6875rem] text-txt-muted">
-                <span className="font-bold text-gov-amber">Note for deployment:</span> the district endpoints,
-                including the one behind this screen, answer only a signed-in staff session whose role allows
-                it, and they return identified patient records. Keep the service on the facility or district
-                network, behind HTTPS, even so.
-            </p>
-        </section>
-    );
+    const text = (key: string) => (typeof r[key] === 'string' ? (r[key] as string) : null);
+    const name = text('name') ?? text('patientName') ?? text('medicineName') ?? text('action');
+    const id = text('id') ?? text('facilityId');
+    return [name, id].filter(Boolean).join(', ') || `${index + 1}`;
 }

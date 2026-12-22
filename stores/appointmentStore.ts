@@ -8,6 +8,7 @@
 
 import { create } from 'zustand';
 import toast from 'react-hot-toast';
+import { sayNow } from '@/lib/hooks/useSay';
 import { Appointment } from '@/types/appointment';
 import { QueueEntry } from '@/types/facility';
 import { getAppointments, saveAppointment, updateAppointmentStatus, saveQueueEntry } from '@/lib/db';
@@ -51,11 +52,11 @@ export const useAppointmentStore = create<AppointmentStore>((set, get) => ({
         try {
             await saveAppointment(appt);
             void queueAppointment(appt);
-            toast.success(`Appointment booked — ${appt.requestedDate}, ${appt.slot}`);
+            toast.success(sayNow(`Appointment booked: ${appt.patientName}`, `अपॉइंटमेंट दर्ज: ${appt.patientName}`, `भेट नोंदवली: ${appt.patientName}`));
         } catch (error) {
             console.error('Failed to save appointment:', error);
             set(state => ({ appointments: state.appointments.filter(a => a.id !== appt.id) }));
-            toast.error('Could not book the appointment — nothing saved');
+            toast.error(sayNow('Appointment not booked. Nothing was saved.', 'अपॉइंटमेंट दर्ज नहीं हुआ। कुछ सहेजा नहीं गया।', 'भेट नोंदवली गेली नाही. काहीही जतन झाले नाही.'));
         }
     },
 
@@ -66,17 +67,17 @@ export const useAppointmentStore = create<AppointmentStore>((set, get) => ({
         }));
         try {
             void queueAppointment(await updateAppointmentStatus(id, status));
-            toast.success(`Appointment ${status.toLowerCase()}`);
+            toast.success(sayNow(`Appointment ${status === 'CANCELLED' ? 'cancelled' : 'confirmed'}`, status === 'CANCELLED' ? 'अपॉइंटमेंट रद्द हुआ' : 'अपॉइंटमेंट पक्का हुआ', status === 'CANCELLED' ? 'भेट रद्द झाली' : 'भेट निश्चित झाली'));
         } catch (error) {
             console.error('Failed to update appointment:', error);
             set({ appointments: previous });
-            toast.error(`Could not update the appointment — no change saved`);
+            toast.error(sayNow('Appointment not changed. Try again.', 'अपॉइंटमेंट बदला नहीं गया। फिर प्रयास करें।', 'भेट बदलली नाही. पुन्हा प्रयत्न करा.'));
         }
     },
 
     convertToToken: async (appt, patient) => {
         if (appt.status === 'CONVERTED_TO_TOKEN' && appt.tokenId) {
-            toast('This appointment is already checked in');
+            toast(sayNow('Patient already in the queue', 'मरीज़ पहले से कतार में है', 'रुग्ण आधीच रांगेत आहे'));
             return null;
         }
         // References the EXISTING patient by id — no new patient record is created.
@@ -92,7 +93,7 @@ export const useAppointmentStore = create<AppointmentStore>((set, get) => ({
             facilityName: appt.facilityName,
             registeredAt: new Date().toISOString(),
             priority: 'ROUTINE',
-            chiefComplaint: `Confirmed appointment — ${appt.department}`,
+            chiefComplaint: `Appointment, ${appt.department}`,
             status: 'WAITING',
             updatedAt: new Date().toISOString(),
         };
@@ -108,12 +109,12 @@ export const useAppointmentStore = create<AppointmentStore>((set, get) => ({
             await saveQueueEntry(token);
             void queueQueueEntry(token);
             void queueAppointment(await updateAppointmentStatus(appt.id, 'CONVERTED_TO_TOKEN', { tokenId: token.id }));
-            toast.success(`Checked in — token ${token.tokenNumber} added to the OPD queue`);
+            toast.success(sayNow(`Token ${token.tokenNumber} issued: ${appt.patientName}`, `टोकन ${token.tokenNumber} जारी: ${appt.patientName}`, `टोकन ${token.tokenNumber} दिला: ${appt.patientName}`));
             return token.tokenNumber;
         } catch (error) {
             console.error('Failed to convert appointment to token:', error);
             set({ appointments: previous });
-            toast.error('Check-in failed — no token created');
+            toast.error(sayNow('Token not issued. Try again.', 'टोकन जारी नहीं हुआ। फिर प्रयास करें।', 'टोकन दिला गेला नाही. पुन्हा प्रयत्न करा.'));
             return null;
         }
     },

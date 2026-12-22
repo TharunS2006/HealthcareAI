@@ -151,7 +151,7 @@ check('the declining facility can still see the patient it declined', wf.canView
 const rrSent = mustOk(act(rr, 'SEND', 'u-anm-kothi', 4), 'resend').referral;
 const reNotes = wf.notificationsFor(rrSent, rrSent.timeline.at(-1)!, SEED_USERS);
 check('the new receiver is notified of the re-routed referral, the old one is not',
-    reNotes.length > 0 && reNotes.every(n => n.recipient_user_id === 'u-mo-perimili') && reNotes[0].message.startsWith('Re-routed'),
+    reNotes.length > 0 && reNotes.every(n => n.recipient_user_id === 'u-mo-perimili') && reNotes[0].message.includes('rejected by another facility'),
     reNotes.map(n => n.recipient_user_id).join(','));
 
 // ---------------------------------------------------------------------------
@@ -184,7 +184,7 @@ check('the notification row has the table\'s columns', ['id', 'recipient_user_id
 n = mustOk(act(n, 'OPEN', 'u-mo-bhamragad', 2), 'o').referral;
 const onOpen = wf.notificationsFor(n, n.timeline.at(-1)!, SEED_USERS);
 check('opening tells the Sub Centre "Seen by PHC at [time]"',
-    onOpen.length === 1 && onOpen[0].recipient_user_id === 'u-anm-kothi' && onOpen[0].message.startsWith('Seen by'), onOpen[0]?.message);
+    onOpen.length === 1 && onOpen[0].recipient_user_id === 'u-anm-kothi' && onOpen[0].message.includes('Seen by PHC'), onOpen[0]?.message);
 for (const [action, extra] of [['ACKNOWLEDGE', {}], ['ACCEPT', { reservation }]] as const) {
     n = mustOk(act(n, action, 'u-mo-bhamragad', 3, extra), action).referral;
     const notes = wf.notificationsFor(n, n.timeline.at(-1)!, SEED_USERS);

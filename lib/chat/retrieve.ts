@@ -12,7 +12,11 @@
  */
 
 import type { Language } from '@/stores/languageStore';
+import { clinicHours } from '@/lib/data/patientServices';
+import { meetsNeed, needNamedIn } from '@/lib/data/careNeeds';
+import { serviceName } from '@/lib/data/serviceNames';
 import type { FacilityType } from '@/types/facility';
+import { weekday } from '@/lib/utils/time';
 import {
     CLINICAL_THRESHOLDS,
     listFacilities,
@@ -28,6 +32,10 @@ export interface ChatAnswer {
     text: string;
     source: string;
     confidence: 'high' | 'medium';
+    /** The screen the answer is about, for a link under it. */
+    link?: { href: string; label: string };
+    /** A greeting, or a pointer to a page: there is no fact in it to attribute. */
+    pointer?: true;
 }
 
 interface Intent {
@@ -70,10 +78,12 @@ function detectTier(q: string): FacilityType | null {
     return null;
 }
 
+// The Hindi and Marathi words below stand without \b, which knows only the
+// Latin alphabet.
 function detectPriority(q: string): 'RED' | 'YELLOW' | 'GREEN' | null {
-    if (/\bred\b|\bemergency\b|\bcritical\b/i.test(q)) return 'RED';
-    if (/\byellow\b|\burgent\b/i.test(q)) return 'YELLOW';
-    if (/\bgreen\b|\broutine\b|\bstable\b/i.test(q)) return 'GREEN';
+    if (/\bred\b|\bemergency\b|\bcritical\b|लाल|आपात|आपत्काल/i.test(q)) return 'RED';
+    if (/\byellow\b|\burgent\b|पीला|पीले|पिवळ/i.test(q)) return 'YELLOW';
+    if (/\bgreen\b|\broutine\b|\bstable\b|हरा|हरे|हिरव/i.test(q)) return 'GREEN';
     return null;
 }
 
@@ -81,15 +91,15 @@ function detectPriority(q: string): 'RED' | 'YELLOW' | 'GREEN' | null {
 // Deliberately narrow: each one needs two signals, so an ordinary sentence that
 // happens to contain "where" does not get routed to the referral protocol.
 
-const REFERRAL_VERB = /\b(refer|referral|send|route|transfer|escalate|shift)\b/i;
-const DESTINATION = /\b(where|which|whom|hospital|facility|centre|center|unit|tier)\b/i;
+const REFERRAL_VERB = /\b(refer|referral|send|route|transfer|escalate|shift)\b|रेफर|भेज|पाठव/i;
+const DESTINATION = /\b(where|which|whom|hospital|facility|centre|center|unit|tier)\b|कहाँ|कहां|किस|कौन|कुठे|कोठे|कोणत/i;
 // A worker names the tier far more often than the word "facility" — and just as
 // often asks routing the other way round ("can I keep this one here?"), which
 // carries no destination word at all. Kept separate from DESTINATION so it only
 // widens the branch that already demands an urgency and a person alongside it.
 const TIER = /\b(sc|phc|chc|sdh|dh|sub-?cent(re|er)|here)\b/i;
-const SCHEDULE_SUBJECT = /\b(anc|antenatal|immunis\w*|immuniz\w*|vaccin\w*|clinic|camp|ncd|screening|vhnd|specialist|opd)\b/i;
-const WHEN = /\b(when|next|what day|which day|timing|timings|schedule)\b/i;
+const SCHEDULE_SUBJECT = /\b(anc|antenatal|immunis\w*|immuniz\w*|vaccin\w*|clinic|camp|ncd|screening|vhnd|specialist|opd)\b|टीकाकरण|लसीकरण|क्लिनिक|ओपीडी/i;
+const WHEN = /\b(when|next|what day|which day|timing|timings|schedule)\b|कब|किस दिन|कधी|केव्हा|कोणत्या दिवशी/i;
 const MEDICINE_NOUN = /\b(medicine|medicines|drug|drugs|tablet|tablets|stock)\b/i;
 const AVAILABILITY = /\b(stock|stocked|available|availability|have|got|left|supply|supplies)\b/i;
 const CASE_NOUN = /\b(case|cases|patient|patients|mother|child|baby|infant|woman|man|victim)\b/i;
@@ -164,78 +174,123 @@ function matchServiceTerms(q: string): string[] {
 }
 
 /**
- * Sentence frames around the data. The facts themselves come from the knowledge
- * base (already localized where the source data is), but the connecting prose
- * has to be written per language — an ASHA reading a Marathi interface should
- * not get her referral instruction back in English.
+ * The sentences around the data, written in each language. An ASHA reading in
+ * Marathi should not get her referral instruction back in English.
  */
 const PHRASES = {
     en: {
-        referral: (priority: string, tierName: string, tier: string, action: string) =>
-            `For a ${priority} case: refer to ${tierName} (${tier}) or higher. ${action}`,
-        serviceFound: (term: string, list: string) => `"${term}" is available at: ${list}.`,
-        serviceMissing: (term: string) =>
-            `No facility in the network currently lists "${term}" among its services or equipment.`,
-        scheduleAt: (tier: string, lines: string) => `At ${tier}: ${lines}.`,
-        nextOn: 'next on',
-        medicineStock: 'Open Medicine Stock from the sidebar to see live, facility-specific essential-medicine availability — stock levels change too often for me to state a number here.',
-        navigate: (label: string, path: string) => `${label} — go to ${path} in the app.`,
-        dangerRed: 'RED (immediate referral)',
-        dangerYellow: 'YELLOW (urgent, expedite)',
-        dangerAvpu: 'or an unresponsive/pain-only AVPU',
-        escalateOnly: 'A danger sign can only raise the triage level — it never lowers one already set.',
-        greetStaff:
-            'Namaste. Answers here come from this portal\'s own records — danger-sign thresholds, where to refer a case, which facility has a service or piece of equipment, free entitlements, clinic days, and where a screen lives in the app. Try: "Where do I refer a RED case?", "Which facility has a blood bank?", or "When is the next ANC clinic?"',
-        greetPublic:
-            'Namaste. Answers here come from this portal\'s own records — which health centre offers what, clinic and camp days, free entitlements under the government schemes, and where to go for a particular treatment. Try: "Which facility has a blood bank?", "When is the next immunisation day?", or "Is treatment free under Ayushman Bharat?"',
-        thanksBack:
-            'Anytime. Ask again whenever you need — thresholds, referral routing, facility services, entitlements or clinic days.',
+        availableAt: (what: string) => `${what}: available at`,
+        noneHas: (what: string) => `${what}: not listed at any facility in this app.`,
+        clinicDays: (tier: string) => `Clinic days at a ${tier}:`,
+        clinicDay: (what: string, hours: string, day: string) => `${what}: ${hours}, next on ${day}`,
+        clinicToday: (what: string, hours: string) => `${what}: ${hours}, today`,
+        stock: 'The current stock position is on the Medicine stock page.',
+        stockForPublic: 'The stock position changes during the day. Confirm with the pharmacist of the facility before travelling.',
+        open: (screen: string) => `See the ${screen} page.`,
+        greetStaff: 'Namaste. Information is available on danger signs, referral, services and equipment of facilities, free services, clinic days and the pages of this app. Examples: “Where do I refer a red case?”, “Which facility has a blood bank?”, “When is the next ANC clinic?”',
+        greetPublic: 'Namaste. Information is available on health facilities, clinic days, free services and treatment. Examples: “Which facility has a blood bank?”, “When is the next vaccination day?”, “Is treatment free under Ayushman Bharat?”',
+        welcome: 'You are welcome.',
     },
     hi: {
-        referral: (priority: string, tierName: string, tier: string, action: string) =>
-            `${priority} केस के लिए: ${tierName} (${tier}) या उससे ऊपर रेफर करें। ${action}`,
-        serviceFound: (term: string, list: string) => `"${term}" यहाँ उपलब्ध है: ${list}।`,
-        serviceMissing: (term: string) =>
-            `नेटवर्क की किसी भी सुविधा में अभी "${term}" सेवा या उपकरण सूचीबद्ध नहीं है।`,
-        scheduleAt: (tier: string, lines: string) => `${tier} पर: ${lines}।`,
-        nextOn: 'अगली तिथि',
-        medicineStock: 'साइडबार में औषधि भंडार खोलें — सुविधा-वार अत्यावश्यक दवाओं की वर्तमान उपलब्धता वहीं दिखती है। भंडार इतनी जल्दी बदलता है कि यहाँ संख्या बताना सही नहीं होगा।',
-        navigate: (label: string, path: string) => `${label} — ऐप में ${path} पर जाएँ।`,
-        dangerRed: 'RED (तत्काल रेफरल)',
-        dangerYellow: 'YELLOW (तत्काल, प्राथमिकता से)',
-        dangerAvpu: 'या रोगी अनुत्तरदायी / केवल दर्द पर प्रतिक्रिया (AVPU)',
-        escalateOnly: 'खतरे का संकेत ट्राइएज स्तर केवल बढ़ा सकता है — पहले से निर्धारित स्तर को कभी घटाता नहीं।',
-        greetStaff:
-            'नमस्ते। यहाँ उत्तर इसी पोर्टल के अभिलेखों से आते हैं — खतरे के संकेतों की सीमाएँ, किस केस को कहाँ रेफर करें, किस सुविधा में कौन-सी सेवा या उपकरण है, नि:शुल्क हकदारी, क्लिनिक के दिन, और ऐप में कौन-सी स्क्रीन कहाँ है। पूछकर देखें: "RED केस कहाँ रेफर करें?", "ब्लड बैंक किस सुविधा में है?", या "अगला ANC क्लिनिक कब है?"',
-        greetPublic:
-            'नमस्ते। यहाँ उत्तर इसी पोर्टल के अभिलेखों से आते हैं — कौन-सा स्वास्थ्य केंद्र क्या सेवा देता है, क्लिनिक और शिविर के दिन, सरकारी योजनाओं की नि:शुल्क हकदारी, और इलाज के लिए कहाँ जाएँ। पूछकर देखें: "ब्लड बैंक किस सुविधा में है?", "अगला टीकाकरण दिवस कब है?", या "क्या आयुष्मान भारत में इलाज नि:शुल्क है?"',
-        thanksBack:
-            'कभी भी पूछें। ज़रूरत पड़ने पर फिर पूछिए — सीमाएँ, रेफरल मार्ग, सुविधा सेवाएँ, हकदारी या क्लिनिक के दिन।',
+        availableAt: (what: string) => `${what}: यहाँ उपलब्ध`,
+        noneHas: (what: string) => `${what}: इस ऐप के किसी केंद्र में दर्ज नहीं।`,
+        clinicDays: (tier: string) => `${tier} पर क्लिनिक के सामान्य दिन:`,
+        clinicDay: (what: string, hours: string, day: string) => `${what}: ${hours}, अगली बार ${day}`,
+        clinicToday: (what: string, hours: string) => `${what}: ${hours}, आज`,
+        stock: 'वर्तमान स्टॉक की स्थिति दवा स्टॉक पेज पर है।',
+        stockForPublic: 'दवा का स्टॉक दिन में बदलता रहता है। यात्रा से पहले केंद्र के फ़ार्मासिस्ट से पुष्टि करें।',
+        open: (screen: string) => `“${screen}” पेज देखें।`,
+        greetStaff: 'नमस्ते। खतरे के संकेत, रेफरल, केंद्रों की सेवाओं व उपकरणों, नि:शुल्क सेवाओं, क्लिनिक के दिनों और इस ऐप के पेजों की जानकारी उपलब्ध है। उदाहरण: “RED केस कहाँ रेफर करें?”, “ब्लड बैंक किस केंद्र में है?”, “अगला ANC क्लिनिक कब है?”',
+        greetPublic: 'नमस्ते। स्वास्थ्य केंद्रों, क्लिनिक के दिनों, नि:शुल्क सेवाओं और इलाज की जानकारी उपलब्ध है। उदाहरण: “ब्लड बैंक किस केंद्र में है?”, “अगला टीकाकरण दिवस कब है?”, “क्या आयुष्मान भारत में इलाज मुफ़्त है?”',
+        welcome: 'धन्यवाद।',
     },
     mr: {
-        referral: (priority: string, tierName: string, tier: string, action: string) =>
-            `${priority} रुग्णासाठी: ${tierName} (${tier}) किंवा त्यावरील संस्थेकडे संदर्भित करा. ${action}`,
-        serviceFound: (term: string, list: string) => `"${term}" येथे उपलब्ध आहे: ${list}.`,
-        serviceMissing: (term: string) =>
-            `नेटवर्कमधील कोणत्याही सुविधेत सध्या "${term}" ही सेवा किंवा उपकरण नोंदलेले नाही.`,
-        scheduleAt: (tier: string, lines: string) => `${tier} येथे: ${lines}.`,
-        nextOn: 'पुढील दिनांक',
-        medicineStock: 'साइडबारमधील औषध साठा उघडा — तेथे सुविधानिहाय अत्यावश्यक औषधांची चालू उपलब्धता दिसते. साठा इतक्या वेळा बदलतो की येथे आकडा सांगणे योग्य होणार नाही.',
-        navigate: (label: string, path: string) => `${label} — अ‍ॅपमध्ये ${path} येथे जा.`,
-        dangerRed: 'RED (तात्काळ संदर्भ)',
-        dangerYellow: 'YELLOW (तातडीचे, प्राधान्याने)',
-        dangerAvpu: 'किंवा रुग्ण प्रतिसादहीन / फक्त वेदनेला प्रतिसाद (AVPU)',
-        escalateOnly: 'धोक्याचे लक्षण ट्राइएज पातळी केवळ वाढवू शकते — आधी ठरलेली पातळी कधीही कमी करत नाही.',
-        greetStaff:
-            'नमस्कार. येथील उत्तरे याच पोर्टलच्या नोंदींमधून येतात — धोक्याच्या लक्षणांच्या मर्यादा, कोणत्या रुग्णाला कुठे संदर्भित करायचे, कोणत्या सुविधेत कोणती सेवा किंवा उपकरण आहे, मोफत हक्क, क्लिनिकचे दिवस, आणि अ‍ॅपमधील स्क्रीन कुठे आहे. विचारून पहा: "RED रुग्ण कुठे संदर्भित करावा?", "ब्लड बँक कोणत्या सुविधेत आहे?", किंवा "पुढील ANC क्लिनिक कधी आहे?"',
-        greetPublic:
-            'नमस्कार. येथील उत्तरे याच पोर्टलच्या नोंदींमधून येतात — कोणते आरोग्य केंद्र कोणती सेवा देते, क्लिनिक व शिबिराचे दिवस, शासकीय योजनांतील मोफत हक्क, आणि उपचारासाठी कुठे जावे. विचारून पहा: "ब्लड बँक कोणत्या सुविधेत आहे?", "पुढील लसीकरण दिवस कधी आहे?", किंवा "आयुष्मान भारतमध्ये उपचार मोफत आहेत का?"',
-        thanksBack:
-            'कधीही विचारा. गरज पडेल तेव्हा पुन्हा विचारा — मर्यादा, संदर्भ मार्ग, सुविधा सेवा, हक्क किंवा क्लिनिकचे दिवस.',
+        availableAt: (what: string) => `${what}: येथे उपलब्ध`,
+        noneHas: (what: string) => `${what}: या ॲपमधील कोणत्याही संस्थेत नोंद नाही.`,
+        clinicDays: (tier: string) => `${tier} मध्ये क्लिनिकचे नेहमीचे दिवस:`,
+        clinicDay: (what: string, hours: string, day: string) => `${what}: ${hours}, पुढील वेळी ${day}`,
+        clinicToday: (what: string, hours: string) => `${what}: ${hours}, आज`,
+        stock: 'सध्याची साठ्याची स्थिती औषध साठा पानावर आहे.',
+        stockForPublic: 'औषधांचा साठा दिवसभरात बदलतो. प्रवासापूर्वी संस्थेच्या औषधनिर्मात्यांकडून खात्री करा.',
+        open: (screen: string) => `“${screen}” हे पान पाहा.`,
+        greetStaff: 'नमस्कार. धोक्याची लक्षणे, संदर्भ, संस्थांच्या सेवा व उपकरणे, मोफत सेवा, क्लिनिकचे दिवस आणि या ॲपमधील पाने यांची माहिती उपलब्ध आहे. उदाहरणे: “RED रुग्ण कुठे पाठवावा?”, “रक्तपेढी कोणत्या केंद्रात आहे?”, “पुढील ANC क्लिनिक कधी आहे?”',
+        greetPublic: 'नमस्कार. आरोग्य संस्था, क्लिनिकचे दिवस, मोफत सेवा आणि उपचार यांची माहिती उपलब्ध आहे. उदाहरणे: “रक्तपेढी कोणत्या केंद्रात आहे?”, “पुढील लसीकरण दिवस कधी आहे?”, “आयुष्मान भारतमध्ये उपचार मोफत आहेत का?”',
+        welcome: 'धन्यवाद.',
+    },
+} as const;
+
+/** Where an answer came from, said under it. */
+const SOURCES = {
+    en: {
+        assistant: 'topics covered',
+        triage: 'triage rules of this app',
+        referral: 'referral rules of this app',
+        centres: 'directory of health facilities',
+        entitlements: 'National Health Mission and PM-JAY entitlements. Eligibility of a person is not checked here',
+        clinicDays: 'usual clinic days by type of facility',
+        menu: 'pages of this app',
+    },
+    hi: {
+        assistant: 'उपलब्ध विषय',
+        triage: 'इस ऐप के ट्राइएज नियम',
+        referral: 'इस ऐप के रेफरल नियम',
+        centres: 'स्वास्थ्य केंद्रों की निर्देशिका',
+        entitlements: 'राष्ट्रीय स्वास्थ्य मिशन और PM-JAY के अधिकार। किसी व्यक्ति की पात्रता यहाँ नहीं जाँची जाती',
+        clinicDays: 'केंद्र के प्रकार के अनुसार क्लिनिक के सामान्य दिन',
+        menu: 'इस ऐप के पेज',
+    },
+    mr: {
+        assistant: 'उपलब्ध विषय',
+        triage: 'या ॲपचे ट्राइएज नियम',
+        referral: 'या ॲपचे संदर्भ नियम',
+        centres: 'आरोग्य संस्थांची निर्देशिका',
+        entitlements: 'राष्ट्रीय आरोग्य अभियान व PM-JAY चे हक्क. एखाद्या व्यक्तीची पात्रता येथे तपासली जात नाही',
+        clinicDays: 'संस्थेच्या प्रकारानुसार क्लिनिकचे नेहमीचे दिवस',
+        menu: 'या ॲपमधील पाने',
     },
 } as const;
 
 const phrasesFor = (language: Language) => PHRASES[language] ?? PHRASES.en;
+const sourcesFor = (language: Language) => SOURCES[language] ?? SOURCES.en;
+
+/**
+ * The limits as a list, worst first. The numbers and units are the same in
+ * every language, because SpO2, mmHg and mg/dL are what the monitors and the
+ * registers read.
+ */
+function dangerSignText(language: Language): string {
+    const t = CLINICAL_THRESHOLDS;
+    const say = (en: string, hi: string, mr: string) => (language === 'hi' ? hi : language === 'mr' ? mr : en);
+    const red = [
+        say(`SpO2 below ${t.spo2.criticalBelow}%`, `SpO2 ${t.spo2.criticalBelow}% से कम`, `SpO2 ${t.spo2.criticalBelow}% पेक्षा कमी`),
+        say(`Pulse above ${t.heartRate.criticalAbove}, or below ${t.heartRate.criticalBelow}`, `नाड़ी ${t.heartRate.criticalAbove} से ऊपर, या ${t.heartRate.criticalBelow} से कम`, `नाडी ${t.heartRate.criticalAbove} च्या वर, किंवा ${t.heartRate.criticalBelow} पेक्षा कमी`),
+        say(`Systolic BP ${t.systolic.criticalAboveOrEqual} or more, or ${t.systolic.criticalBelowOrEqual} or less`, `ऊपर का बीपी ${t.systolic.criticalAboveOrEqual} या अधिक, या ${t.systolic.criticalBelowOrEqual} या कम`, `वरचा बीपी ${t.systolic.criticalAboveOrEqual} किंवा जास्त, किंवा ${t.systolic.criticalBelowOrEqual} किंवा कमी`),
+        say(`Diastolic BP ${t.diastolic.criticalAboveOrEqual} or more`, `नीचे का बीपी ${t.diastolic.criticalAboveOrEqual} या अधिक`, `खालचा बीपी ${t.diastolic.criticalAboveOrEqual} किंवा जास्त`),
+        say(`Respiratory rate ${t.respiratoryRate.criticalAboveOrEqual} or more per minute, or ${t.respiratoryRate.criticalBelowOrEqual} or less`, `श्वसन दर ${t.respiratoryRate.criticalAboveOrEqual} या अधिक प्रति मिनट, या ${t.respiratoryRate.criticalBelowOrEqual} या कम`, `श्वसन दर ${t.respiratoryRate.criticalAboveOrEqual} किंवा जास्त प्रति मिनिट, किंवा ${t.respiratoryRate.criticalBelowOrEqual} किंवा कमी`),
+        say(`Blood sugar ${t.glucose.criticalAboveOrEqual} mg/dL or more, or ${t.glucose.criticalBelowOrEqual} or less`, `शुगर ${t.glucose.criticalAboveOrEqual} mg/dL या अधिक, या ${t.glucose.criticalBelowOrEqual} या कम`, `साखर ${t.glucose.criticalAboveOrEqual} mg/dL किंवा जास्त, किंवा ${t.glucose.criticalBelowOrEqual} किंवा कमी`),
+        say('Responds only to pain, or not at all', 'केवल दर्द पर प्रतिक्रिया, या कोई प्रतिक्रिया नहीं', 'फक्त वेदनेला प्रतिसाद, किंवा प्रतिसाद नाही'),
+    ];
+    const yellow = [
+        say(`SpO2 below ${t.spo2.cautionBelow}%`, `SpO2 ${t.spo2.cautionBelow}% से कम`, `SpO2 ${t.spo2.cautionBelow}% पेक्षा कमी`),
+        say(`Pulse above ${t.heartRate.cautionAbove}`, `नाड़ी ${t.heartRate.cautionAbove} से ऊपर`, `नाडी ${t.heartRate.cautionAbove} च्या वर`),
+        say(`Systolic BP ${t.systolic.cautionAboveOrEqual} or more, or diastolic ${t.diastolic.cautionAboveOrEqual} or more`, `ऊपर का बीपी ${t.systolic.cautionAboveOrEqual} या अधिक, या नीचे का ${t.diastolic.cautionAboveOrEqual} या अधिक`, `वरचा बीपी ${t.systolic.cautionAboveOrEqual} किंवा जास्त, किंवा खालचा ${t.diastolic.cautionAboveOrEqual} किंवा जास्त`),
+        say(`Respiratory rate ${t.respiratoryRate.cautionAboveOrEqual} or more per minute`, `श्वसन दर ${t.respiratoryRate.cautionAboveOrEqual} या अधिक प्रति मिनट`, `श्वसन दर ${t.respiratoryRate.cautionAboveOrEqual} किंवा जास्त प्रति मिनिट`),
+        say(`Temperature ${t.temperature.cautionAboveOrEqual}°F or more`, `तापमान ${t.temperature.cautionAboveOrEqual}°F या अधिक`, `तापमान ${t.temperature.cautionAboveOrEqual}°F किंवा जास्त`),
+        say(`Blood sugar ${t.glucose.cautionAboveOrEqual} mg/dL or more`, `शुगर ${t.glucose.cautionAboveOrEqual} mg/dL या अधिक`, `साखर ${t.glucose.cautionAboveOrEqual} mg/dL किंवा जास्त`),
+    ];
+    return [
+        `**${say('Red', 'लाल', 'लाल')}** ${say('(any one of the following). Refer immediately.', '(इनमें से कोई एक)। तुरंत रेफर करें।', '(यापैकी कोणतेही एक). तत्काळ संदर्भित करा.')}`,
+        ...red.map(line => `- ${line}`),
+        '',
+        `**${say('Yellow', 'पीला', 'पिवळा')}** ${say('(any one of the following). Early consultation with a Medical Officer.', '(इनमें से कोई एक)। चिकित्सा अधिकारी से शीघ्र परामर्श।', '(यापैकी कोणतेही एक). वैद्यकीय अधिकाऱ्यांचा लवकर सल्ला.')}`,
+        ...yellow.map(line => `- ${line}`),
+        '',
+        say('A danger sign raises the triage level and never lowers it.', 'खतरे का संकेत ट्राइएज स्तर बढ़ाता है, घटाता कभी नहीं।', 'धोक्याचे लक्षण ट्राइएज पातळी वाढवते, कमी कधीच करत नाही.'),
+    ].join('\n');
+}
+
+/** "Ventilators (12)" is how the record counts them; the answer names them. */
+const plainTerm = (term: string, language: Language) => serviceName(term, language).replace(/\s*\(\d+\)$/, '');
 
 const INTENTS: Intent[] = [
     {
@@ -249,38 +304,23 @@ const INTENTS: Intent[] = [
             const kind = courtesyKind(q);
             if (kind === null) return null;
             return {
-                text:
-                    kind === 'thanks'
-                        ? p.thanksBack
-                        : // Same facts either way; a visitor is simply not offered the
-                          // staff screens they have no login for.
-                          ctx.role
-                          ? p.greetStaff
-                          : p.greetPublic,
-                source: 'NalamMesh assistant — what this portal can answer',
+                // The same facts either way; a visitor is not offered the staff
+                // screens they have no login for.
+                text: kind === 'thanks' ? p.welcome : ctx.role ? p.greetStaff : p.greetPublic,
+                source: sourcesFor(ctx.language).assistant,
                 confidence: 'high',
+                pointer: true,
             };
         },
     },
     {
         name: 'danger-signs',
         keywords: ['danger sign', 'threshold', 'critical value', 'red flag', 'spo2', 'oxygen', 'heart rate', 'pulse', 'blood pressure', 'bp ', 'respiratory rate', 'breathing rate', 'glucose', 'sugar level', 'fever', 'temperature', 'vitals mean', 'when to refer', 'when is a patient red', 'iphs threshold'],
-        resolve: (_q, ctx) => {
-            const t = CLINICAL_THRESHOLDS;
-            const p = phrasesFor(ctx.language);
-            // The numbers and units stay as written in every language: SpO2, mmHg and
-            // mg/dL are what the monitors and the registers actually read.
-            const lines = [
-                `${p.dangerRed}: SpO2 < ${t.spo2.criticalBelow}%, HR > ${t.heartRate.criticalAbove} / < ${t.heartRate.criticalBelow} bpm, systolic ≤ ${t.systolic.criticalBelowOrEqual} / ≥ ${t.systolic.criticalAboveOrEqual} mmHg, diastolic ≥ ${t.diastolic.criticalAboveOrEqual} mmHg, RR ≥ ${t.respiratoryRate.criticalAboveOrEqual} / ≤ ${t.respiratoryRate.criticalBelowOrEqual} per min, glucose ≤ ${t.glucose.criticalBelowOrEqual} / ≥ ${t.glucose.criticalAboveOrEqual} mg/dL, ${p.dangerAvpu}.`,
-                `${p.dangerYellow}: SpO2 < ${t.spo2.cautionBelow}%, HR > ${t.heartRate.cautionAbove} bpm, BP ≥ ${t.systolic.cautionAboveOrEqual}/${t.diastolic.cautionAboveOrEqual} mmHg, RR ≥ ${t.respiratoryRate.cautionAboveOrEqual} per min, temp ≥ ${t.temperature.cautionAboveOrEqual}°F, glucose ≥ ${t.glucose.cautionAboveOrEqual} mg/dL.`,
-                p.escalateOnly,
-            ];
-            return {
-                text: lines.join(' '),
-                source: 'NalamMesh triage engine (IPHS/NHM danger-sign protocol) — these are the exact values the app enforces, not general guidance.',
-                confidence: 'high',
-            };
-        },
+        resolve: (_q, ctx) => ({
+            text: dangerSignText(ctx.language),
+            source: sourcesFor(ctx.language).triage,
+            confidence: 'high',
+        }),
     },
     {
         name: 'referral-routing',
@@ -295,11 +335,9 @@ const INTENTS: Intent[] = [
             ((DESTINATION.test(q) || TIER.test(q)) && detectPriority(q) !== null && CASE_NOUN.test(q)),
         resolve: (q, ctx) => {
             const priority = detectPriority(q) ?? 'RED';
-            const g = referralGuidance(priority);
-            const p = phrasesFor(ctx.language);
             return {
-                text: p.referral(priority, localize(g.tierName, ctx.language), g.tier, localize(g.action, ctx.language)),
-                source: 'NalamMesh referral pathway (SC → PHC → CHC → SDH → DH)',
+                text: localize(referralGuidance(priority).action, ctx.language),
+                source: sourcesFor(ctx.language).referral,
                 confidence: detectPriority(q) ? 'high' : 'medium',
             };
         },
@@ -310,38 +348,39 @@ const INTENTS: Intent[] = [
         // Only a service named in full counts as structural. A single shared
         // word is too weak — "what medicines are in stock" overlaps the service
         // "General Medicine" but is a stock question, not a directory one.
-        match: (q) => ALL_TERMS.some((t) => t.length > 4 && q.includes(t.toLowerCase())),
+        // The other way in is a care need by its everyday name, "X-ray" or
+        // "रक्तपेढी", asked about with a "where" or a "which".
+        match: (q) => ALL_TERMS.some((t) => t.length > 4 && q.includes(t.toLowerCase())) || (DESTINATION.test(q) && needNamedIn(q) !== undefined),
         resolve: (q, ctx) => {
-            const terms = matchServiceTerms(q);
-            if (terms.length === 0) return null;
+            const need = needNamedIn(q);
+            const term = matchServiceTerms(q)[0];
+            if (!need && !term) return null;
             const p = phrasesFor(ctx.language);
-            const matches = findFacilitiesByService(terms[0]);
-            if (matches.length === 0) {
-                return {
-                    text: p.serviceMissing(terms[0]),
-                    source: 'NalamMesh facility directory',
-                    confidence: 'medium',
-                };
-            }
-            const list = matches.map((f) => `${f.name} (${f.tier})`).join(', ');
+            const matches = need ? listFacilities().filter(f => meetsNeed(f, need)) : findFacilitiesByService(term);
+            const what = need ? need.label[ctx.language] : plainTerm(term, ctx.language);
+            const source = sourcesFor(ctx.language).centres;
+            if (matches.length === 0) return { text: p.noneHas(what), source, confidence: 'medium' };
             return {
-                text: p.serviceFound(terms[0], list),
-                source: 'NalamMesh facility directory',
+                text: [p.availableAt(what), ...matches.map(f => `- ${localize(f.title, ctx.language)}`)].join('\n'),
+                source,
                 confidence: 'high',
+                link: linkTo('/facilities', ctx),
             };
         },
     },
     {
         name: 'entitlements',
-        keywords: ['pmjay', 'ayushman', 'abha', 'free medicine', 'free of cost', 'scheme', 'entitlement', 'jsy', 'janani suraksha', 'is it free', 'do i have to pay'],
+        keywords: ['pmjay', 'ayushman', 'abha', 'free medicine', 'free of cost', 'scheme', 'entitlement', 'jsy', 'janani suraksha', 'is it free', 'do i have to pay', 'आयुष्मान', 'मुफ़्त', 'मुफ्त', 'मोफत', 'योजना'],
         resolve: (q, ctx) => {
-            const tier = detectTier(q) ?? 'PHC';
+            // PMJAY pays for treatment in a hospital, so a question about it is
+            // answered for one; the rest is free from the Sub-Centre up.
+            const tier = detectTier(q) ?? (/pmjay|ayushman bharat|jan arogya|आयुष्मान भारत|जन आरोग्य/.test(q) ? 'DH' : 'PHC');
             const e = entitlementsAt(tier);
-            const lines = e.lines.map((l) => localize(l, ctx.language)).join(' ');
             return {
-                text: lines,
-                source: 'NHM/IPHS entitlement facts (display-only — not an eligibility determination)',
+                text: e.lines.map(line => `- **${localize(line.what, ctx.language)}:** ${localize(line, ctx.language)}`).join('\n'),
+                source: sourcesFor(ctx.language).entitlements,
                 confidence: detectTier(q) ? 'high' : 'medium',
+                link: linkTo('/services-info', ctx),
             };
         },
     },
@@ -353,12 +392,15 @@ const INTENTS: Intent[] = [
             const tier = detectTier(q) ?? 'PHC';
             const s = scheduleAt(tier);
             const p = phrasesFor(ctx.language);
-            const lines = s.entries
-                .map((e) => `${localize(e.label, ctx.language)}: ${e.time}, ${p.nextOn} ${e.nextDate}`)
-                .join('. ');
+            const today = new Date().toDateString();
+            const lines = s.entries.map(e => {
+                const what = localize(e.label, ctx.language);
+                const hours = clinicHours(e.time, ctx.language);
+                return `- ${e.next.toDateString() === today ? p.clinicToday(what, hours) : p.clinicDay(what, hours, weekday(e.next, ctx.language))}`;
+            });
             return {
-                text: p.scheduleAt(tier, lines),
-                source: 'NalamMesh tier service schedule',
+                text: [p.clinicDays(tier), ...lines].join('\n'),
+                source: sourcesFor(ctx.language).clinicDays,
                 confidence: detectTier(q) ? 'high' : 'medium',
             };
         },
@@ -367,31 +409,41 @@ const INTENTS: Intent[] = [
         name: 'medicine-stock',
         keywords: ['medicine stock', 'medicine available', 'out of stock', 'do we have', 'essential medicine', 'drug available'],
         match: (q) => MEDICINE_NOUN.test(q) && AVAILABILITY.test(q),
-        resolve: (_q, ctx) => ({
-            text: phrasesFor(ctx.language).medicineStock,
-            source: 'NalamMesh app guidance',
-            confidence: 'medium',
-        }),
+        resolve: (_q, ctx) => {
+            const p = phrasesFor(ctx.language);
+            const link = linkTo('/medicine', ctx);
+            return { text: link ? p.stock : p.stockForPublic, source: sourcesFor(ctx.language).menu, confidence: 'medium', link, pointer: true };
+        },
     },
     {
         name: 'app-navigation',
         keywords: ['how do i', 'where do i log', 'where is the', 'how to register', 'how to add', 'how to view', 'where can i see', 'navigate to', 'which screen'],
         match: (q) => NAV_VERB.test(q) && NAV_NOUN.test(q),
         resolve: (q, ctx) => {
-            const needle = q.toLowerCase();
-            const routes = routesForRole(ctx.role);
-            const hit = routes.find((r) =>
-                localize(r.label, ctx.language).toLowerCase().split(/\W+/).some((w) => w.length > 3 && needle.includes(w))
-            );
+            // The screen whose name shares the most words with the question.
+            const asked = new Set(q.toLowerCase().split(/[^a-z0-9]+/));
+            const ranked = routesForRole(ctx.role)
+                .map(route => ({ route, shared: route.words.filter(word => asked.has(word)).length }))
+                .sort((a, b) => b.shared - a.shared);
+            const hit = ranked[0]?.shared ? ranked[0].route : null;
             if (!hit) return null;
+            const label = localize(hit.label, ctx.language);
             return {
-                text: phrasesFor(ctx.language).navigate(localize(hit.label, ctx.language), hit.path),
-                source: 'NalamMesh app navigation map',
+                text: phrasesFor(ctx.language).open(label),
+                source: sourcesFor(ctx.language).menu,
                 confidence: 'high',
+                link: { href: hit.path, label },
+                pointer: true,
             };
         },
     },
 ];
+
+/** A link to a screen, where this reader may open it. */
+function linkTo(path: string, ctx: RetrieveContext): ChatAnswer['link'] {
+    const route = routesForRole(ctx.role).find(r => r.path === path);
+    return route && { href: path, label: localize(route.label, ctx.language) };
+}
 
 const MIN_KEYWORD_HITS = 1;
 

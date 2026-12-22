@@ -219,19 +219,19 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
             : undefined;
         const userId = typeof givenId === 'string' ? givenId : byStaffId?.id ?? `staff:${String(staffId).trim().toUpperCase()}`;
         if ((await store.pinFailures(userId)) >= MAX_PIN_FAILURES) {
-            return { ok: false, status: 423, reason: `Too many wrong PINs — this account is locked for up to ${LOCKOUT_SECONDS / 60} minutes` };
+            return { ok: false, status: 423, reason: `Too many wrong PINs. This account is locked for up to ${LOCKOUT_SECONDS / 60} minutes` };
         }
         const user = await directoryUser(userId);
         if (user && user.active && !user.pinHash) {
-            return { ok: false, status: 403, reason: 'No PIN has been set for this account — ask the Super Admin to set one' };
+            return { ok: false, status: 403, reason: 'No PIN has been set for this account. Ask the Super Admin to set one' };
         }
         if (!user || !user.active || !(await verifyPin(pin, user.pinHash))) {
             const failures = await store.recordPinFailure(userId, LOCKOUT_SECONDS);
             log('Sign-in refused', { userId, failures });
             if (failures >= MAX_PIN_FAILURES) {
-                return { ok: false, status: 423, reason: `Too many wrong PINs — this account is locked for up to ${LOCKOUT_SECONDS / 60} minutes` };
+                return { ok: false, status: 423, reason: `Too many wrong PINs. This account is locked for up to ${LOCKOUT_SECONDS / 60} minutes` };
             }
-            return { ok: false, status: 401, reason: `Wrong staff member or PIN — ${MAX_PIN_FAILURES - failures} attempt(s) left` };
+            return { ok: false, status: 401, reason: `Wrong staff member or PIN. Tries left: ${MAX_PIN_FAILURES - failures}` };
         }
         await store.clearPinFailures(userId);
         const { token, expiresAt } = signToken({ sub: user.id, role: user.role, fac: user.facilityId ?? null, name: user.name }, secret);
@@ -576,7 +576,7 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
         (req: express.Request, res: express.Response) => {
             handler(req, res).catch((error: unknown) => {
                 log('Relay request failed', { path: req.path, error: error instanceof Error ? error.message : String(error) });
-                if (!res.headersSent) res.status(503).json({ error: 'The relay could not reach its store — try again shortly' });
+                if (!res.headersSent) res.status(503).json({ error: 'The relay could not reach its store. Try again shortly' });
             });
         };
 
@@ -591,7 +591,7 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
         // and one from before builds said anything says nothing.
         if (!demoAccounts && (req.body ?? {}).build !== 'production') {
             log('Sign-in refused: not a production build of the app', { build: String((req.body ?? {}).build ?? 'unstated') });
-            return res.status(403).json({ error: 'This relay holds real records and signs in only the production build of the app — install the production build' });
+            return res.status(403).json({ error: 'This relay holds real records and signs in only the production build of the app. Install that build' });
         }
         const result = await signIn(req.body);
         send(res, result, v => v, 200);
@@ -686,7 +686,7 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
         if (!abhaNumber) return res.status(400).json({ error: 'An ABHA number is 14 digits, e.g. 91-1234-5678-9012' });
         // Each request texts the citizen: cap them per number so nobody can flood a phone.
         if ((await store.recordPinFailure(`abha-otp:${abhaNumber}`, ABHA_OTP_WINDOW_SECONDS)) > ABHA_OTP_REQUESTS) {
-            return res.status(429).json({ error: 'Too many OTP requests for this ABHA number — try again in 15 minutes' });
+            return res.status(429).json({ error: 'Too many OTPs were asked for with this ABHA number. Try again in 15 minutes' });
         }
         try {
             res.json(await abdm.requestOtp(abhaNumber));
@@ -702,7 +702,7 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
             return res.status(400).json({ error: 'Send the transaction id and the 6-digit OTP' });
         }
         if ((await store.recordPinFailure(`abha-verify:${txnId}`, ABHA_OTP_WINDOW_SECONDS)) > ABHA_VERIFY_ATTEMPTS) {
-            return res.status(429).json({ error: 'Too many attempts — request a new OTP' });
+            return res.status(429).json({ error: 'Too many attempts. Ask for a new OTP' });
         }
         try {
             const account = await abdm.verifyOtp(txnId, otp);
@@ -772,17 +772,17 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
             return res.status(403).json({ error: 'This device holds another facility\'s records' });
         }
         const requests = await store.recordPinFailure(`vault-recover:${who.userId}`, 60 * 60);
-        if (requests > VAULT_RECOVERIES_PER_HOUR) return res.status(429).json({ error: 'Too many recovery requests — try again in an hour' });
+        if (requests > VAULT_RECOVERIES_PER_HOUR) return res.status(429).json({ error: 'Too many recovery requests. Try again in an hour' });
         const keys = blob.kid === escrow.kid ? escrow : earlierEscrow.get(blob.kid);
         if (!keys) {
-            return res.status(409).json({ error: 'This device\'s recovery copy was made for a relay key this relay no longer has (set NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS) — a colleague who has used this device can open it' });
+            return res.status(409).json({ error: 'This device\'s recovery copy was made for a relay key this relay no longer has (set NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS). A colleague who has used this device can open it' });
         }
         let key: Buffer;
         try {
             key = keys.open(blob);
         } catch {
             log('Device key recovery refused: the copy does not open', { userId: who.userId, deviceId: blob.deviceId });
-            return res.status(400).json({ error: 'The recovery copy does not open — it was altered, or names another facility' });
+            return res.status(400).json({ error: 'The recovery copy does not open: it was altered, or names another facility' });
         }
         log('Device records key recovered', { userId: who.userId, role: who.role, facilityId: blob.facilityId, deviceId: blob.deviceId, ...(keys !== escrow ? { earlierKey: blob.kid } : {}) });
         res.json({ key: key.toString('base64') });

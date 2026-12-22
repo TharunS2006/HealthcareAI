@@ -1,33 +1,39 @@
 /**
- * Referrals — the communication channel between facilities.
+ * Referrals between centres. A Sub-Centre raises and follows its referrals
+ * here; a PHC or hospital receives, answers and admits them; the District
+ * Health Officer watches the district. What each person may see and do is
+ * decided by lib/auth/permissions.ts and lib/referrals/workflow.ts; this page
+ * only arranges it.
  *
- * A Sub Centre raises and follows its referrals here; a PHC or hospital
- * receives, answers and admits them; the District Health Officer watches the
- * district. Every row, action and message is scoped by lib/auth/permissions.ts
- * and moved by lib/referrals/workflow.ts — this page only arranges them.
+ * On a wide screen an open referral sits beside the list. On a narrower one it
+ * takes the list's place, with a way back.
  */
 
 'use client';
 
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import Sidebar from '@/components/shared/Sidebar';
-import MobileMenu from '@/components/shared/MobileMenu';
+import NewReferralForm from '@/components/referrals/NewReferralForm';
 import ReferralBoard from '@/components/referrals/ReferralBoard';
 import ReferralDetail from '@/components/referrals/ReferralDetail';
-import NewReferralForm from '@/components/referrals/NewReferralForm';
+import { Page, PageHead, Section } from '@/components/ui/Page';
+import { can } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
-import { can, ROLE_LABELS } from '@/lib/auth/permissions';
-import { REFERRAL_TIMING } from '@/lib/referrals/config';
 import { useMediaQuery } from '@/lib/hooks/useMediaQuery';
+import { useSay } from '@/lib/hooks/useSay';
+import { REFERRAL_TIMING } from '@/lib/referrals/config';
+import { centreLabel } from '@/lib/utils/facilityName';
+import { useLanguageStore } from '@/stores/languageStore';
 
-function ReferralsWorkspace() {
+function Referrals() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
     const session = useSession();
     const router = useRouter();
     const params = useSearchParams();
     const [openId, setOpenId] = useState<string | null>(params?.get('id') ?? null);
     const [creating, setCreating] = useState(params?.get('new') === '1');
-    const wide = useMediaQuery('(min-width: 1280px)');
+    const wide = useMediaQuery('(min-width: 1180px)');
 
     // The bell links here with ?id=; follow it when it changes.
     useEffect(() => {
@@ -45,6 +51,7 @@ function ReferralsWorkspace() {
         setCreating(false);
         setOpenId(id);
         router.replace(`/referrals?id=${encodeURIComponent(id)}`, { scroll: false });
+        if (!wide) window.scrollTo({ top: 0 });
     };
     const close = () => {
         setOpenId(null);
@@ -52,57 +59,64 @@ function ReferralsWorkspace() {
         router.replace('/referrals', { scroll: false });
     };
 
-    const sidePanel = creating ? (
-        <NewReferralForm session={session} onCreated={r => openReferral(r.id)} onCancel={close} />
-    ) : openId ? (
-        <ReferralDetail referralId={openId} session={session} onClose={close} onOpenReferral={openReferral} />
-    ) : null;
+    if (creating) {
+        return (
+            <>
+                <PageHead title={say('New referral', 'नया रेफरल', 'नवीन संदर्भ')} />
+                <Section main title={say('Referral form', 'रेफरल फ़ॉर्म', 'संदर्भ फॉर्म')} aside={centreLabel(session.facilityId ?? '', session.facilityName, language)}>
+                    <NewReferralForm session={session} onCreated={r => openReferral(r.id)} onCancel={close} />
+                </Section>
+            </>
+        );
+    }
+
+    const head = (
+        <PageHead
+            title={say('Referrals', 'रेफरल', 'संदर्भ सेवा')}
+            note={say(
+                `Emergencies not acknowledged in ${REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} minutes are escalated to the District Health Officer.`,
+                `${REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} मिनट में पावती न मिलने पर आपातकालीन रेफरल जिला स्वास्थ्य अधिकारी को भेजे जाते हैं।`,
+                `${REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} मिनिटांत पोच न मिळाल्यास आपत्कालीन संदर्भ जिल्हा आरोग्य अधिकाऱ्यांकडे वर्ग होतात.`
+            )}
+        >
+            {canCreate && (
+                <button type="button" onClick={() => { setOpenId(null); setCreating(true); window.scrollTo({ top: 0 }); }} className="btn btn-primary">
+                    {say('New referral', 'नया रेफरल', 'नवीन संदर्भ')}
+                </button>
+            )}
+        </PageHead>
+    );
+
+    if (openId && !wide) {
+        return (
+            <>
+                <button type="button" onClick={close} className="btn btn-sm mb-4">{say('All referrals', 'सभी रेफरल', 'सर्व संदर्भ')}</button>
+                <ReferralDetail referralId={openId} session={session} onOpenReferral={openReferral} heading="h1" />
+            </>
+        );
+    }
 
     return (
-        <div className="max-w-[1500px] mx-auto space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 bg-white border border-slate-300 p-3">
-                <div>
-                    <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                        {ROLE_LABELS[session.role]} · {session.facilityName}
-                    </p>
-                    <h1 className="text-xl sm:text-2xl font-black text-[#1F3A6E] tracking-tight">Referrals between facilities</h1>
-                    <p className="text-[12px] text-slate-600">
-                        Created → Sent → Delivered → Acknowledged → Accepted / Rejected → Arrived → Admitted → Discharged.
-                        Unacknowledged Emergencies escalate to the DHO after {REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} minutes.
-                    </p>
+        <>
+            {head}
+            {openId ? (
+                <div className="grid grid-cols-[minmax(0,21rem)_minmax(0,1fr)] items-start gap-x-5">
+                    <ReferralBoard session={session} selectedId={openId} onOpen={openReferral} compact />
+                    <ReferralDetail referralId={openId} session={session} onClose={close} onOpenReferral={openReferral} />
                 </div>
-                {canCreate && (
-                    <button type="button" onClick={() => { setOpenId(null); setCreating(true); }} className="gov-btn gov-btn-primary text-sm shrink-0">
-                        + New referral
-                    </button>
-                )}
-            </div>
-
-            <div className={`grid gap-4 items-start ${sidePanel ? 'xl:grid-cols-[minmax(0,1fr)_30rem]' : ''}`}>
-                <ReferralBoard session={session} selectedId={openId} onOpen={openReferral} />
-                {/* Rendered once: beside the board on wide screens, over it on phones. */}
-                {sidePanel && (wide ? (
-                    <div className="sticky top-40">{sidePanel}</div>
-                ) : (
-                    <div className="fixed inset-0 z-[55] bg-black/40 overflow-y-auto p-safe-2 sm:p-safe-6" role="dialog" aria-modal="true">
-                        <div className="max-w-2xl mx-auto">{sidePanel}</div>
-                    </div>
-                ))}
-            </div>
-        </div>
+            ) : (
+                <ReferralBoard session={session} onOpen={openReferral} />
+            )}
+        </>
     );
 }
 
 export default function ReferralsPage() {
     return (
-        <div className="flex bg-bg-page min-h-screen font-sans text-txt-primary">
-            <Sidebar />
-            <main className="flex-1 p-3 md:p-5 overflow-y-auto min-w-0">
-                <MobileMenu />
-                <Suspense fallback={<p className="text-xs text-slate-600 p-6">Loading referrals…</p>}>
-                    <ReferralsWorkspace />
-                </Suspense>
-            </main>
-        </div>
+        <Page>
+            <Suspense fallback={null}>
+                <Referrals />
+            </Suspense>
+        </Page>
     );
 }

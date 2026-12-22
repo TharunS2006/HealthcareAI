@@ -86,16 +86,6 @@ export function departmentLine(lang: string): string {
     return `${dep('authority', lang)} | ${dep('programme', lang)}`;
 }
 
-/**
- * District qualifier for page headings — returns an empty string on a generic
- * deployment so callers can append it unconditionally without producing
- * a dangling em dash.
- */
-export function districtSuffix(lang: string): string {
-    const d = dep('district', lang);
-    return d ? ` — ${d}` : '';
-}
-
 /** True when this build is branded for a specific district. */
 export function hasDistrict(): boolean {
     return DEPLOYMENT.district.en.trim().length > 0;

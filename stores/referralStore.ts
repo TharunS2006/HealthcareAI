@@ -21,6 +21,7 @@ import { create } from 'zustand';
 import { VaultLockedError } from '@/lib/security/vault';
 import { v4 as uuidv4 } from 'uuid';
 import toast from 'react-hot-toast';
+import { sayNow } from '@/lib/hooks/useSay';
 import * as wf from '@/lib/referrals/workflow';
 import type { ActionInput, FacilityRef, NewReferralInput } from '@/lib/referrals/workflow';
 import { REFERRAL_TIMING } from '@/lib/referrals/config';
@@ -44,7 +45,8 @@ import type { NotificationRecord } from '@/types/referral';
 
 export type StoreResult<T = ReferralRecord> =
     | { ok: true; value: T; warning?: string }
-    | { ok: false; message: string };
+    /** `notSaved`: the write to this device failed, which is worth saying even for a step nobody asked for. */
+    | { ok: false; message: string; notSaved?: boolean };
 
 export interface DeliveryState {
     status: RelayOutcome['status'];
@@ -233,7 +235,7 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
         if (outcome.status === 'REFUSED') {
             // The relay applies the same role rules; a refusal means this device
             // and the network disagree about who may do what. Say so loudly.
-            toast.error(`The mesh relay refused this change: ${outcome.reason}`, { duration: 8000 });
+            toast.error(sayNow(`Change not accepted by the district relay: ${outcome.reason}`, `जिला रिले ने बदलाव स्वीकार नहीं किया: ${outcome.reason}`, `जिल्हा रिलेने बदल स्वीकारला नाही: ${outcome.reason}`), { duration: 8000 });
         }
         if (outcome.status === 'ACKED') {
             const current = get().referrals.find(r => r.id === next.id);
@@ -279,7 +281,7 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                     return;
                 }
                 console.error('Failed to load referrals:', error);
-                toast.error('Could not read referrals stored on this device');
+                toast.error(sayNow('Referrals on this device could not be read', 'इस डिवाइस के रेफरल पढ़े नहीं जा सके', 'या उपकरणावरील संदर्भ वाचता आले नाहीत'));
                 set({ isLoading: false, loaded: true });
             }
         },
@@ -295,7 +297,7 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                 await persist(result.referral, []);
             } catch (error) {
                 console.error('Failed to save referral:', error);
-                return { ok: false, message: 'Could not save the referral on this device — nothing was sent' };
+                return { ok: false, message: sayNow('Referral not saved on this device. Nothing was sent.', 'रेफरल इस डिवाइस पर सहेजा नहीं गया। कुछ भेजा नहीं गया।', 'संदर्भ या उपकरणावर जतन झाला नाही. काहीही पाठवले गेले नाही.') };
             }
             void broadcast(result.referral, [], wire(session));
             return { ok: true, value: result.referral };
@@ -303,7 +305,7 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
 
         act: async (referralId, input, session) => {
             const ref = get().referrals.find(r => r.id === referralId);
-            if (!ref) return { ok: false, message: 'This referral is not on this device' };
+            if (!ref) return { ok: false, message: sayNow('Referral not found on this device', 'रेफरल इस डिवाइस पर नहीं मिला', 'संदर्भ या उपकरणावर आढळला नाही') };
             const result = wf.applyAction(ref, {
                 ...input,
                 actor: actorOf(session),
@@ -317,7 +319,7 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                 await persist(result.referral, notifications);
             } catch (error) {
                 console.error('Failed to save referral change:', error);
-                return { ok: false, message: `Could not save — "${wf.ACTION_LABELS[input.action]}" was not recorded` };
+                return { ok: false, notSaved: true, message: sayNow('Action not saved on this device. Try again.', 'कार्रवाई इस डिवाइस पर सहेजी नहीं गई। फिर प्रयास करें।', 'कृती या उपकरणावर जतन झाली नाही. पुन्हा प्रयत्न करा.') };
             }
 
             let warning: string | undefined;
@@ -345,19 +347,19 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                 .finally(() => opening.delete(referralId));
             // Opening is automatic, so a refusal (a role that receives nothing,
             // say) is not the user's error to see — but a failed write is.
-            if (!result.ok && result.message.startsWith('Could not save')) toast.error(result.message);
+            if (!result.ok && result.notSaved) toast.error(result.message);
         },
 
         comment: async (referralId, text, session) => {
             const ref = get().referrals.find(r => r.id === referralId);
-            if (!ref) return { ok: false, message: 'This referral is not on this device' };
+            if (!ref) return { ok: false, message: sayNow('Referral not found on this device', 'रेफरल इस डिवाइस पर नहीं मिला', 'संदर्भ या उपकरणावर आढळला नाही') };
             const result = wf.addComment(ref, actorOf(session), text, new Date().toISOString(), uuidv4());
             if (!result.ok) return { ok: false, message: result.message };
             const notifications = wf.notificationsForComment(result.referral, result.comment, directory());
             try {
                 await persist(result.referral, notifications);
             } catch {
-                return { ok: false, message: 'Could not save the comment on this device' };
+                return { ok: false, message: sayNow('Message not saved on this device', 'संदेश इस डिवाइस पर सहेजा नहीं गया', 'संदेश या उपकरणावर जतन झाला नाही') };
             }
             void broadcast(result.referral, notifications, wire(session));
             return { ok: true, value: result.referral };
@@ -365,7 +367,7 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
 
         escalateOnward: async (referralId, target, reason, priority, session) => {
             const ref = get().referrals.find(r => r.id === referralId);
-            if (!ref) return { ok: false, message: 'This referral is not on this device' };
+            if (!ref) return { ok: false, message: sayNow('Referral not found on this device', 'रेफरल इस डिवाइस पर नहीं मिला', 'संदर्भ या उपकरणावर आढळला नाही') };
             if (!session.facilityId) return { ok: false, message: 'Your session has no facility' };
             const onward = await get().create(
                 {
@@ -461,7 +463,7 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                     return false;
                 }
                 console.error('Failed to store a referral from the mesh:', error);
-                toast.error(`A referral update for ${referral.patientName} could not be saved on this device`);
+                toast.error(sayNow(`Referral update not saved on this device: ${referral.patientName}`, `रेफरल का अद्यतन इस डिवाइस पर सहेजा नहीं गया: ${referral.patientName}`, `संदर्भातील बदल या उपकरणावर जतन झाला नाही: ${referral.patientName}`));
                 return false;
             }
             if (notifications.length) {

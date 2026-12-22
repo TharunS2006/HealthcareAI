@@ -1,327 +1,270 @@
 /**
- * Accountability Audit Trail — NalamMesh (the rural healthcare access problem, Module: Accountability)
+ * The audit trail, for the District Health Officer and the Super Admin: every
+ * action recorded on this device, with who took it, where and when, and what
+ * it changed (lib/db.ts, logAudit). It is read-only. Referral steps that came
+ * from other devices are here too, under whoever took them.
  *
- * Read-only view of every recorded action — referral lifecycle, bed and equipment
- * changes, maintenance, user administration, sign-ins, queue and stock — with who acted,
- * at which facility, when, and the before→after change. Open to the District Health
- * Officer and Super Admin (audit:view, lib/auth/permissions.ts). Data is this device's
- * IndexedDB auditLog store; referral events received from other devices are recorded
- * here too, under the user who took them.
- *
- * Below it, the district record service's access log: every request it answered for
- * identified records (uploads, pre-arrival board and Data Inspector reads), refused
- * ones included, under the user their session token names. */
+ * The second list is the district service's own: every request it answered or
+ * refused for patient records, under the person their session token names.
+ */
 
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import Sidebar from '@/components/shared/Sidebar';
-import MobileMenu from '@/components/shared/MobileMenu';
-import { getAuditLog } from '@/lib/db';
-import { fetchAccessLog, type AccessLogEntry, type AccessLogResult } from '@/lib/sync/cloudRecords';
-import { reportingBaseUrl } from '@/lib/cloudEndpoint';
-import { AuditLogEntry } from '@/types/facility';
+import { Segmented, Tabs } from '@/components/ui/Choice';
+import { Empty, Notice, Page, PageHead, Section } from '@/components/ui/Page';
+import { AUDIT_KINDS, auditAction, auditDetail, auditKind, type AuditKind } from '@/lib/audit/words';
+import { can, isStaffRole } from '@/lib/auth/permissions';
+import { roleName } from '@/lib/auth/roleNames';
 import { useSession } from '@/lib/auth/session';
-import { can, ROLE_LABELS, isStaffRole } from '@/lib/auth/permissions';
+import { reportingBaseUrl } from '@/lib/cloudEndpoint';
 import { FACILITY_NETWORK } from '@/lib/data/facilities';
-import Link from 'next/link';
+import { getAuditLog } from '@/lib/db';
+import { useSay } from '@/lib/hooks/useSay';
+import { fetchAccessLog, type AccessLogEntry, type AccessLogResult } from '@/lib/sync/cloudRecords';
+import { centreLabel } from '@/lib/utils/facilityName';
+import { dateTime } from '@/lib/utils/time';
+import { useLanguageStore } from '@/stores/languageStore';
+import type { AuditLogEntry } from '@/types/facility';
 
-type EntityFilter = 'ALL' | AuditLogEntry['entityType'];
-type AccessFailure = Extract<AccessLogResult, { ok: false }>['reason'];
-
-const fmt = (iso: string) => new Date(iso).toLocaleString('en-IN', {
-    day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
-});
-const facilityName = (id?: string | null) => (id ? FACILITY_NETWORK.find(f => f.id === id)?.name ?? id : 'District / system');
+const PAGE = 50;
 
 export default function AuditPage() {
+    const say = useSay();
     const session = useSession();
-    const role = session?.role ?? null;
-    const staffId = session?.staffId ?? null;
-    const [entries, setEntries] = useState<AuditLogEntry[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [filter, setFilter] = useState<EntityFilter>('ALL');
-    const [facility, setFacility] = useState<string>('ALL');
-
-    const permitted = can(role, 'audit:view');
-
-    useEffect(() => {
-        if (!permitted) { setLoading(false); return; }
-        let alive = true;
-        getAuditLog(500)
-            .then(rows => { if (alive) { setEntries(rows); setLoading(false); } })
-            .catch(() => { if (alive) setLoading(false); });
-        return () => { alive = false; };
-    }, [permitted]);
-
-    const filtered = useMemo(
-        () => entries
-            .filter(e => filter === 'ALL' || e.entityType === filter)
-            .filter(e => facility === 'ALL' || e.actorFacilityId === facility),
-        [entries, filter, facility]
-    );
-
-    const summarise = (json?: string): string => {
-        if (!json) return '';
-        try {
-            const obj = JSON.parse(json);
-            return Object.entries(obj).map(([k, v]) => `${k}: ${v}`).join(', ');
-        } catch { return json; }
-    };
-
-    const badgeFor = (t: AuditLogEntry['entityType']) =>
-        t === 'REFERRAL' ? 'bg-teal-100 text-teal-800'
-        : t === 'QUEUE' ? 'bg-indigo-100 text-indigo-800'
-        : t === 'MEDICINE' ? 'bg-amber-100 text-amber-800'
-        : t === 'RESOURCES' || t === 'MAINTENANCE' ? 'bg-blue-100 text-blue-800'
-        : t === 'USER' || t === 'FACILITY' || t === 'SESSION' ? 'bg-purple-100 text-purple-800'
-        : 'bg-slate-100 text-slate-700';
+    const [view, setView] = useState<'DEVICE' | 'SERVICE'>('DEVICE');
+    if (!session || !can(session.role, 'audit:view')) return null;
 
     return (
-        <div className="flex bg-bg-page min-h-screen font-sans text-txt-primary">
-            <Sidebar />
-            <main className="flex-1 p-4 md:p-6 overflow-y-auto min-w-0">
-                <MobileMenu />
-                <div className="max-w-7xl mx-auto space-y-6">
-
-                    {/* Header */}
-                    <div>
-                        <div className="flex items-center gap-2 mb-1">
-                            <span className="w-2.5 h-2.5 rounded-full bg-[#1F3A6E]" />
-                            <span className="text-xs font-bold text-[#1F3A6E] uppercase tracking-wider">
-                                Government of Maharashtra • Public Health — Accountability
-                            </span>
-                        </div>
-                        <h1 className="text-2xl md:text-3xl font-extrabold text-[#1F3A6E] tracking-tight">
-                            Accountability Audit Trail
-                        </h1>
-                        <p className="text-xs text-txt-secondary mt-0.5">
-                            Every recorded action — who, at which facility, when, and what changed
-                        </p>
-                    </div>
-
-                    {!permitted ? (
-                        <div className="surface-card p-8 text-center">
-                            <div className="w-12 h-12 rounded-full bg-red-50 border border-red-200 text-red-600 flex items-center justify-center mx-auto mb-3">
-                                <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                                </svg>
-                            </div>
-                            <h2 className="text-lg font-bold text-[#1F3A6E]">Restricted view</h2>
-                            <p className="text-sm text-txt-secondary mt-1 max-w-md mx-auto">
-                                The audit trail is available to the District Health Officer and Super Admin
-                                {role ? ` — you are signed in as ${ROLE_LABELS[role]}.` : '.'} {' '}
-                                {!role && <>Please <Link href="/staff/login" className="text-[#1F3A6E] underline font-bold">sign in</Link> with an authorised role.</>}
-                            </p>
-                        </div>
-                    ) : (
-                        <>
-                            {/* Filter pills */}
-                            <div className="surface-card p-3 flex flex-wrap items-center gap-1.5">
-                                {(['ALL', 'REFERRAL', 'RESOURCES', 'MAINTENANCE', 'USER', 'FACILITY', 'SESSION', 'QUEUE', 'MEDICINE', 'PATIENT', 'APPOINTMENT'] as EntityFilter[]).map(f => (
-                                    <button
-                                        key={f}
-                                        onClick={() => setFilter(f)}
-                                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                                            filter === f ? 'bg-[#1F3A6E] text-white shadow-sm' : 'bg-gray-100 text-txt-secondary hover:bg-gray-200'
-                                        }`}
-                                    >
-                                        {f}{f !== 'ALL' && ` (${entries.filter(e => e.entityType === f).length})`}
-                                    </button>
-                                ))}
-                                <select value={facility} onChange={e => setFacility(e.target.value)} className="ml-auto px-2 py-1 text-[11px] border border-slate-300 rounded" aria-label="Facility">
-                                    <option value="ALL">All facilities</option>
-                                    {FACILITY_NETWORK.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
-                                </select>
-                                <span className="text-[11px] text-txt-muted">
-                                    Signed in as <strong>{role ? ROLE_LABELS[role] : '—'}</strong>{staffId ? ` · ${staffId}` : ''} · {filtered.length} of {entries.length} entries
-                                </span>
-                            </div>
-
-                            {loading ? (
-                                <div className="surface-card p-8 text-center text-sm text-txt-secondary">Loading audit trail…</div>
-                            ) : filtered.length === 0 ? (
-                                <div className="surface-card p-8 text-center text-sm text-txt-secondary">
-                                    No audit entries yet. Actions like accepting a referral, calling a queue token, or
-                                    updating medicine stock will appear here.
-                                </div>
-                            ) : (
-                                <div className="surface-card overflow-x-auto" tabIndex={0} role="region" aria-label="Audit trail on this device">
-                                    <table className="gov-table w-full">
-                                        <thead>
-                                            <tr>
-                                                <th>When</th>
-                                                <th>Who</th>
-                                                <th>Facility</th>
-                                                <th>Entity</th>
-                                                <th>Action</th>
-                                                <th>Before → After</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {filtered.map(e => (
-                                                <tr key={e.id}>
-                                                    <td className="whitespace-nowrap text-xs">{fmt(e.timestamp)}</td>
-                                                    <td className="text-xs">
-                                                        <span className="font-semibold">{e.actorName ?? e.actorId}</span>
-                                                        <span className="block text-[10px] text-txt-muted">
-                                                            {isStaffRole(e.actorRole) ? ROLE_LABELS[e.actorRole] : e.actorRole} · <span className="font-mono">{e.actorId}</span>
-                                                        </span>
-                                                    </td>
-                                                    <td className="text-[11px]">{facilityName(e.actorFacilityId)}</td>
-                                                    <td>
-                                                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeFor(e.entityType)}`}>
-                                                            {e.entityType}
-                                                        </span>
-                                                        <span className="block text-[10px] text-txt-muted font-mono mt-0.5">{e.entityId}</span>
-                                                    </td>
-                                                    <td className="text-xs font-semibold">{e.action}</td>
-                                                    <td className="text-[11px] text-txt-secondary">
-                                                        {e.before && <span className="line-through text-txt-muted">{summarise(e.before)}</span>}
-                                                        {e.before && ' → '}
-                                                        <span>{summarise(e.after)}</span>
-                                                    </td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            )}
-
-                            <DistrictAccessLog />
-                        </>
-                    )}
-                </div>
-            </main>
-        </div>
+        <Page>
+            <PageHead
+                title={say('Audit trail', 'ऑडिट ट्रेल', 'ऑडिट ट्रेल')}
+                note={say('Read-only record of actions and access.', 'कार्यों और एक्सेस का रिकॉर्ड, केवल पढ़ने के लिए।', 'कृती आणि प्रवेशाची नोंद, फक्त वाचनासाठी.')}
+            />
+            <Tabs
+                label={say('Log', 'लॉग', 'लॉग')}
+                value={view}
+                onChange={setView}
+                options={[
+                    { value: 'DEVICE', label: say('Activity log', 'गतिविधि लॉग', 'कृती लॉग') },
+                    { value: 'SERVICE', label: say('Record access log', 'रिकॉर्ड एक्सेस लॉग', 'नोंदी प्रवेश लॉग') },
+                ]}
+            />
+            {view === 'DEVICE' ? <DeviceLog /> : <ServiceLog />}
+        </Page>
     );
 }
 
-// ── the district record service's access log ─────────────────────────────────
+// ── what was done, from this device's log ───────────────────────────────────
 
-// 'unreachable' is worded in the component, with the address, as on the Data Inspector.
-const ACCESS_REASON: Record<Exclude<AccessFailure, 'unreachable'>, string> = {
-    offline: 'This device is offline, so the district record service’s log cannot be read.',
-    forbidden: 'The district record service refused this role — its access log is open to the District Health Officer and Super Admin only.',
-    'no-session': 'You are signed in on this device only, so the district record service cannot confirm who is asking. Sign in again with your PIN while the relay is reachable.',
-    timeout: 'The district record service took too long to answer.',
-    error: 'The district record service returned an unexpected response.',
-};
-
-function outcome(status: number): { label: string; tone: string } {
-    if (status < 300) return { label: 'Answered', tone: 'bg-emerald-100 text-emerald-800' };
-    if (status === 401) return { label: 'Not signed in', tone: 'bg-red-100 text-red-800' };
-    if (status === 403) return { label: 'Refused', tone: 'bg-red-100 text-red-800' };
-    if (status === 413) return { label: 'Too large', tone: 'bg-amber-100 text-amber-900' };
-    if (status < 500) return { label: 'Rejected', tone: 'bg-amber-100 text-amber-900' };
-    return { label: 'Server error', tone: 'bg-red-100 text-red-800' };
-}
-
-function DistrictAccessLog() {
-    const [state, setState] = useState<
-        { kind: 'loading' } | { kind: 'ok'; entries: AccessLogEntry[] } | { kind: 'error'; reason: AccessFailure }
-    >({ kind: 'loading' });
-    const [attempt, setAttempt] = useState(0);
+function DeviceLog() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const [entries, setEntries] = useState<AuditLogEntry[] | null>(null);
+    const [kind, setKind] = useState<AuditKind | 'ALL'>('ALL');
+    const [centre, setCentre] = useState('ALL');
+    const [shown, setShown] = useState(PAGE);
 
     useEffect(() => {
         let alive = true;
-        fetchAccessLog(200).then(result => {
+        getAuditLog(500).then(rows => alive && setEntries(rows), () => alive && setEntries([]));
+        return () => { alive = false; };
+    }, []);
+
+    const found = useMemo(
+        () => (entries ?? []).filter(e => (kind === 'ALL' || e.entityType === kind) && (centre === 'ALL' || e.actorFacilityId === centre)),
+        [entries, kind, centre]
+    );
+    const kinds = AUDIT_KINDS.filter(k => entries?.some(e => e.entityType === k));
+    const label = say('Actions recorded on this device', 'इस डिवाइस पर दर्ज कार्य', 'या उपकरणावर नोंदवलेल्या कृती');
+
+    if (!entries) return <Section main title={label} className="mt-5"><Empty>{say('Loading.', 'लोड हो रहा है।', 'लोड होत आहे.')}</Empty></Section>;
+    return (
+        <>
+            <div className="filters joined mb-5 flex flex-wrap items-end gap-4">
+                <label className="w-full sm:w-56">
+                    <span className="label">{say('Category', 'श्रेणी', 'प्रकार')}</span>
+                    <select value={kind} onChange={e => { setKind(e.target.value as AuditKind | 'ALL'); setShown(PAGE); }} className="input">
+                        <option value="ALL">{say('All', 'सभी', 'सर्व')}</option>
+                        {kinds.map(k => <option key={k} value={k}>{auditKind(k, language)}</option>)}
+                    </select>
+                </label>
+                <label className="w-full sm:w-56">
+                    <span className="label">{say('Facility', 'केंद्र', 'संस्था')}</span>
+                    <select value={centre} onChange={e => { setCentre(e.target.value); setShown(PAGE); }} className="input">
+                        <option value="ALL">{say('All facilities', 'सभी केंद्र', 'सर्व संस्था')}</option>
+                        {FACILITY_NETWORK.map(f => <option key={f.id} value={f.id}>{centreLabel(f.id, f.name, language)}</option>)}
+                    </select>
+                </label>
+            </div>
+
+            <Section main title={label} aside={<span role="status">{say(`Total: ${found.length}`, `कुल: ${found.length}`, `एकूण: ${found.length}`)}</span>}>
+                {found.length === 0 ? (
+                    <Empty>{entries.length === 0
+                        ? say('No entries.', 'कोई प्रविष्टि नहीं।', 'नोंदी नाहीत.')
+                        : say('No matching entries.', 'कोई मिलती प्रविष्टि नहीं।', 'जुळणाऱ्या नोंदी नाहीत.')}</Empty>
+                ) : (
+                    <div className="table-scroll" tabIndex={0} role="region" aria-label={label}>
+                        <table className="table table-stack">
+                            <thead>
+                                <tr>
+                                    <th scope="col">{say('Date and time', 'दिनांक व समय', 'दिनांक व वेळ')}</th>
+                                    <th scope="col">{say('Action', 'कार्रवाई', 'कृती')}</th>
+                                    <th scope="col" className="min-w-[11rem]">{say('User', 'उपयोगकर्ता', 'वापरकर्ता')}</th>
+                                    <th scope="col">{say('Particulars', 'विवरण', 'तपशील')}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {found.slice(0, shown).map(e => {
+                                    const who = (
+                                        <>
+                                            {e.actorId === 'system' ? say('System', 'सिस्टम', 'सिस्टम') : e.actorName ?? e.actorId}
+                                            {isStaffRole(e.actorRole) && (
+                                                <span className="block text-sm text-ink-2">
+                                                    {roleName(e.actorRole, language)}{e.actorFacilityId ? `, ${centreLabel(e.actorFacilityId, e.actorFacilityId, language)}` : ''}
+                                                </span>
+                                            )}
+                                        </>
+                                    );
+                                    const details = (
+                                        <>
+                                            {auditDetail(e, language)}
+                                            {/* A sign-in names only the person, who is already in the row. */}
+                                            {e.entityId !== e.actorId && <span className="block break-all text-xs text-ink-3">{e.entityId}</span>}
+                                        </>
+                                    );
+                                    return (
+                                        <tr key={e.id}>
+                                            <td className="max-sm:text-sm max-sm:text-ink-2 sm:whitespace-nowrap">{dateTime(e.timestamp, language)}</td>
+                                            <td className="font-medium">{auditAction(e, language)}</td>
+                                            <td className="max-sm:mt-1">{who}</td>
+                                            <td className="text-ink-2 max-sm:mt-1 max-sm:text-sm">{details}</td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+                {found.length > shown && (
+                    <button type="button" onClick={() => setShown(shown + PAGE)} className="btn mt-4">{say('Show earlier entries', 'पुरानी प्रविष्टियाँ दिखाएँ', 'आधीच्या नोंदी दाखवा')}</button>
+                )}
+            </Section>
+        </>
+    );
+}
+
+// ── who read patient records, from the district service's log ───────────────
+
+type Failure = Extract<AccessLogResult, { ok: false }>['reason'];
+type LogState = { kind: 'loading' } | { kind: 'ok'; entries: AccessLogEntry[] } | { kind: 'error'; reason: Failure };
+
+function ServiceLog() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const [state, setState] = useState<LogState>({ kind: 'loading' });
+    const [attempt, setAttempt] = useState(0);
+    const [only, setOnly] = useState<'ALL' | 'REFUSED'>('ALL');
+
+    useEffect(() => {
+        let alive = true;
+        void fetchAccessLog(200).then(result => {
             if (alive) setState(result.ok ? { kind: 'ok', entries: result.entries } : { kind: 'error', reason: result.reason });
         });
         return () => { alive = false; };
     }, [attempt]);
 
-    const refresh = () => { setState({ kind: 'loading' }); setAttempt(a => a + 1); };
+    const why: Record<Failure, string> = {
+        offline: say('This device is offline.', 'यह डिवाइस ऑफ़लाइन है।', 'हे उपकरण ऑफलाइन आहे.'),
+        unreachable: say(`No response from ${reportingBaseUrl()}.`, `${reportingBaseUrl()} से कोई उत्तर नहीं।`, `${reportingBaseUrl()} कडून उत्तर नाही.`),
+        timeout: say('The district service did not respond in time.', 'जिला सेवा से समय पर उत्तर नहीं मिला।', 'जिल्हा सेवेकडून वेळेत उत्तर मिळाले नाही.'),
+        forbidden: say('Access not permitted for this role.', 'इस भूमिका को पहुँच की अनुमति नहीं।', 'या भूमिकेला प्रवेशाची परवानगी नाही.'),
+        'no-session': say('Available after sign-in with a network connection.', 'नेटवर्क के साथ साइन इन करने पर उपलब्ध।', 'नेटवर्कसह साइन इन केल्यावर उपलब्ध.'),
+        error: say('The district service returned an error.', 'जिला सेवा में त्रुटि है।', 'जिल्हा सेवेत त्रुटी आहे.'),
+    };
+    const outcome = (status: number) =>
+        status < 300 ? say('Permitted', 'अनुमति दी गई', 'परवानगी दिली')
+            : status === 401 ? say('Not signed in', 'साइन इन नहीं', 'साइन इन नाही')
+                : status === 403 ? say('Denied', 'अस्वीकृत', 'नाकारले')
+                    : status === 413 ? say('Too large', 'बहुत बड़ा', 'खूप मोठे')
+                        : status < 500 ? say('Rejected', 'स्वीकार नहीं हुआ', 'स्वीकारले नाही')
+                            : say('Service error', 'सेवा में त्रुटि', 'सेवेत त्रुटी');
 
+    const entries = state.kind === 'ok' ? state.entries.filter(e => only === 'ALL' || e.status >= 400) : [];
     return (
-        <section className="space-y-3" aria-labelledby="district-access-log">
-            <div className="flex flex-wrap items-end justify-between gap-2">
+        <>
+            <div className="filters joined mb-5 flex flex-wrap items-end justify-between gap-4">
                 <div>
-                    <h2 id="district-access-log" className="text-lg font-extrabold text-[#1F3A6E]">District record service: who read whose record</h2>
-                    <p className="text-xs text-txt-secondary mt-0.5 max-w-3xl">
-                        Every request the district service answered for identified records — uploads, pre-arrival board and
-                        Data Inspector reads — under the user their session token names. Refused attempts are listed too.
-                        Kept by the service, not this device.
-                    </p>
+                    <p id="which-requests" className="label">{say('Result', 'परिणाम', 'निकाल')}</p>
+                    <Segmented
+                        labelledBy="which-requests"
+                        value={only}
+                        onChange={setOnly}
+                        disabled={state.kind !== 'ok'}
+                        className="w-64"
+                        options={[{ value: 'ALL', label: say('All', 'सभी', 'सर्व') }, { value: 'REFUSED', label: say('Denied', 'अस्वीकृत', 'नाकारले') }]}
+                    />
                 </div>
-                <button
-                    type="button"
-                    onClick={refresh}
-                    disabled={state.kind === 'loading'}
-                    className="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#1F3A6E] text-white disabled:opacity-60"
-                >
-                    {state.kind === 'loading' ? 'Reading…' : 'Refresh'}
+                <button type="button" onClick={() => { setState({ kind: 'loading' }); setAttempt(a => a + 1); }} disabled={state.kind === 'loading'} className="btn">
+                    {say('Refresh', 'रीफ़्रेश करें', 'रीफ्रेश करा')}
                 </button>
             </div>
 
-            {state.kind === 'loading' ? (
-                <div className="surface-card p-6 text-center text-sm text-txt-secondary">Reading the district service’s access log…</div>
-            ) : state.kind === 'error' ? (
-                <div className="surface-card border-l-4 border-gov-amber bg-gov-amber-bg p-4" role="status">
-                    <p className="text-sm font-extrabold text-gov-amber">The district access log was not read</p>
-                    <p className="text-xs text-txt-primary mt-1">
-                        {state.reason === 'unreachable'
-                            ? `No response from the district record service at ${reportingBaseUrl()}.`
-                            : ACCESS_REASON[state.reason]}
-                    </p>
-                    <p className="text-xs text-txt-primary mt-1">
-                        This says nothing about what the log holds — it could not be asked. The trail above is unaffected.
-                    </p>
-                </div>
-            ) : state.entries.length === 0 ? (
-                <div className="surface-card p-6 text-center text-sm text-txt-secondary">
-                    The district service has answered no requests for records yet.
-                </div>
-            ) : (
-                <div className="surface-card overflow-x-auto" tabIndex={0} role="region" aria-label="District record service access log">
-                    <table className="gov-table w-full">
-                        <caption className="sr-only">Latest {state.entries.length} requests to the district record service, newest first</caption>
-                        <thead>
-                            <tr>
-                                <th>When</th>
-                                <th>Who</th>
-                                <th>Request</th>
-                                <th>Result</th>
-                                <th>Records</th>
-                                <th>From</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {state.entries.map((e, i) => {
-                                const result = outcome(e.status);
-                                return (
-                                    <tr key={`${e.at}-${i}`}>
-                                        <td className="whitespace-nowrap text-xs">{fmt(e.at)}</td>
-                                        <td className="text-xs">
-                                            {e.user_id ? (
-                                                <>
-                                                    <span className="font-mono font-semibold">{e.user_id}</span>
-                                                    <span className="block text-[10px] text-txt-muted">
-                                                        {isStaffRole(e.role) ? ROLE_LABELS[e.role] : e.role ?? '—'}
-                                                        {e.facility_id ? ` · ${facilityName(e.facility_id)}` : ''}
-                                                    </span>
-                                                </>
-                                            ) : (
-                                                <span className="text-txt-muted">No valid session</span>
-                                            )}
-                                        </td>
-                                        <td className="text-[11px] font-mono break-all">
-                                            {e.method} {e.path}{e.query ? `?${e.query}` : ''}
-                                        </td>
-                                        <td>
-                                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${result.tone}`}>
-                                                {result.label} · {e.status}
-                                            </span>
-                                        </td>
-                                        <td className="text-[11px] text-txt-secondary">{e.detail ?? '—'}</td>
-                                        <td className="text-[11px] font-mono text-txt-muted">{e.client ?? '—'}</td>
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
-                </div>
-            )}
-        </section>
+            <Section
+                main
+                title={say('Requests for patient records', 'मरीज़ रिकॉर्ड के अनुरोध', 'रुग्ण नोंदींसाठीच्या विनंत्या')}
+                aside={state.kind === 'ok' && say(`Total: ${entries.length}`, `कुल: ${entries.length}`, `एकूण: ${entries.length}`)}
+            >
+                <p className="mb-3 text-sm text-ink-2">
+                    {say(
+                        'Log kept by the district service. Denied requests are included.',
+                        'जिला सेवा द्वारा रखा गया लॉग। अस्वीकृत अनुरोध भी शामिल हैं।',
+                        'जिल्हा सेवेने ठेवलेला लॉग. नाकारलेल्या विनंत्याही समाविष्ट.'
+                    )}
+                </p>
+                {state.kind === 'loading' ? (
+                    <Empty>{say('Loading.', 'लोड हो रहा है।', 'लोड होत आहे.')}</Empty>
+                ) : state.kind === 'error' ? (
+                    <Notice tone="attention" role="status">
+                        <strong className="font-semibold">{say('Log not available.', 'लॉग उपलब्ध नहीं।', 'लॉग उपलब्ध नाही.')}</strong> {why[state.reason]}
+                    </Notice>
+                ) : (
+                    <>
+                        {entries.length === 0 ? <Empty>{say('No requests.', 'कोई अनुरोध नहीं।', 'विनंत्या नाहीत.')}</Empty> : (
+                            <div className="table-scroll" tabIndex={0} role="region" aria-label={say('District record service access log', 'जिला सेवा का एक्सेस लॉग', 'जिल्हा सेवेचा प्रवेश लॉग')}>
+                                <table className="table table-stack">
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">{say('Date and time', 'दिनांक व समय', 'दिनांक व वेळ')}</th>
+                                            <th scope="col">{say('User', 'उपयोगकर्ता', 'वापरकर्ता')}</th>
+                                            <th scope="col">{say('Records', 'रिकॉर्ड', 'नोंदी')}</th>
+                                            <th scope="col">{say('Result', 'परिणाम', 'निकाल')}</th>
+                                            <th scope="col">{say('Request', 'अनुरोध', 'विनंती')}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {entries.map((e, i) => (
+                                            <tr key={`${e.at}-${i}`}>
+                                                <td className="max-sm:text-sm max-sm:text-ink-2 sm:whitespace-nowrap">{dateTime(e.at, language)}</td>
+                                                <td>
+                                                    {e.user_id ?? say('Not signed in', 'साइन इन नहीं', 'साइन इन नाही')}
+                                                    {isStaffRole(e.role) && <span className="block text-sm text-ink-2">{roleName(e.role, language)}{e.facility_id ? `, ${centreLabel(e.facility_id, e.facility_id, language)}` : ''}</span>}
+                                                </td>
+                                                <td>{e.detail}</td>
+                                                <td className={`whitespace-nowrap ${e.status >= 400 ? 'font-semibold text-red' : ''}`}>{outcome(e.status)}</td>
+                                                <td className="break-all text-sm text-ink-2">
+                                                    {e.method} {e.path}{e.query ? `?${e.query}` : ''}
+                                                    {e.client && <span className="block text-xs text-ink-3">{say(`from ${e.client}`, `${e.client} से`, `${e.client} वरून`)}</span>}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </>
+                )}
+            </Section>
+        </>
     );
 }

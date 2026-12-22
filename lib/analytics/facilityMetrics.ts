@@ -245,45 +245,50 @@ export function computeDangerSignTelemetry(
  * each capability carries its recognised synonyms.
  */
 interface EssentialCapability {
-    label: string;
+    key: ServiceKey;
     aliases: string[];
 }
 
+/** The services the norms ask for. lib/analytics/scorecardWords.ts names them in three languages. */
+export type ServiceKey =
+    | 'outpatient' | 'emergency' | 'surgery' | 'bloodBank' | 'criticalCare'
+    | 'obstetricCare' | 'laboratory' | 'antenatal' | 'immunization';
+
 const CAPABILITY = {
     outpatient: {
-        label: 'Outpatient (OPD)',
+        key: 'outpatient',
         aliases: ['opd', 'outpatient', 'first contact care', 'general medicine', 'basic triage', 'basic emergency care'],
     },
     emergency: {
-        label: 'Emergency Care',
+        key: 'emergency',
         aliases: ['emergency', 'casualty', 'trauma', 'fru', 'first referral unit'],
     },
     surgery: {
-        label: 'Surgery',
+        key: 'surgery',
         aliases: ['surgery', 'surgical', 'operation theatre', 'ot'],
     },
     bloodBank: {
-        label: 'Blood Bank',
+        key: 'bloodBank',
         aliases: ['blood bank', 'blood storage'],
     },
     criticalCare: {
-        label: 'Critical / Newborn Care',
+        key: 'criticalCare',
         aliases: ['icu', 'sncu', 'nbsu', 'intensive', 'ventilator', 'stabilization', 'dialysis'],
     },
     obstetricCare: {
-        label: 'Emergency Obstetric Care',
+        key: 'obstetricCare',
         aliases: ['cemonc', 'bemonc', 'obstetric', 'delivery', 'deliveries', 'maternity', 'labour'],
     },
     laboratory: {
-        label: 'Laboratory / Diagnostics',
+        key: 'laboratory',
         aliases: ['lab', 'laboratory', 'diagnostic', 'diagnostics', 'screening', 'analyzer', 'pathology'],
     },
     antenatal: {
-        label: 'Antenatal Care',
+        key: 'antenatal',
         aliases: ['anc', 'antenatal', 'maternal', 'postnatal'],
     },
     immunization: {
-        label: 'Immunization',
+        key: 'immunization',
         aliases: ['immunization', 'immunisation', 'vaccination', 'vaccine'],
     },
 } as const satisfies Record<string, EssentialCapability>;
@@ -358,12 +363,12 @@ function facilityHasCapability(facility: Facility, capability: EssentialCapabili
     return capability.aliases.some(alias => listed.some(service => service.includes(alias)));
 }
 
-export interface ScorecardComponent {
-    label: string;
-    /** 0-100 for this dimension. */
+/** One side of a scorecard: what the centre has, what its level should have, and the score that gives. */
+export interface ScorecardPart {
+    have: number;
+    need: number;
+    /** 0-100. */
     score: number;
-    /** Human-readable actual-vs-expected, e.g. "2 / 2 MOs". */
-    detail: string;
 }
 
 export interface FacilityScorecard {
@@ -373,9 +378,16 @@ export interface FacilityScorecard {
     /** Weighted 0-100 composite. */
     score: number;
     grade: 'A' | 'B' | 'C' | 'D';
-    components: ScorecardComponent[];
-    /** Shortfalls worth a DHO's attention, most severe first. */
-    gaps: string[];
+    doctors: ScorecardPart;
+    nurses: ScorecardPart;
+    /** Free beds of all beds; a centre with none by its level scores full marks. */
+    beds: ScorecardPart;
+    ambulances: ScorecardPart;
+    services: ScorecardPart;
+    /** Services its level should offer and it does not list. */
+    missingServices: ServiceKey[];
+    /** The centre's own system was in contact when it last reported. */
+    inContact: boolean;
 }
 
 const clampPercent = (value: number): number => Math.max(0, Math.min(100, Math.round(value)));
@@ -424,63 +436,19 @@ export function scoreFacility(facility: Facility): FacilityScorecard {
     const grade: FacilityScorecard['grade'] =
         score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 55 ? 'C' : 'D';
 
-    const components: ScorecardComponent[] = [
-        {
-            label: 'Staffing vs IPHS',
-            score: staffingScore,
-            detail: `${facility.staff.doctors}/${norm.doctors} MO · ${facility.staff.nurses}/${norm.nurses} nursing`,
-        },
-        {
-            label: 'Bed Headroom',
-            score: bedScore,
-            detail: totalBeds === 0 ? 'No inpatient beds (per tier)' : `${freeBeds} free of ${totalBeds}`,
-        },
-        {
-            label: 'Essential Services',
-            score: serviceScore,
-            detail: `${servicesPresent.length}/${norm.essentialServices.length} mandated services`,
-        },
-        {
-            label: 'Emergency Transport',
-            score: ambulanceScore,
-            detail: `${facility.ambulanceAvailable}/${norm.ambulances} ambulance${norm.ambulances === 1 ? '' : 's'}`,
-        },
-        {
-            label: 'Mesh Connectivity',
-            score: connectivityScore,
-            detail: facility.isOnline ? 'Node reporting' : 'Node offline — records queued locally',
-        },
-    ];
-
-    const gaps: string[] = [];
-    if (facility.staff.doctors < norm.doctors) {
-        gaps.push(`Short ${norm.doctors - facility.staff.doctors} medical officer(s) against IPHS norm`);
-    }
-    if (facility.staff.nurses < norm.nurses) {
-        gaps.push(`Short ${norm.nurses - facility.staff.nurses} nursing staff against IPHS norm`);
-    }
-    if (totalBeds > 0 && freeBeds / totalBeds < 0.1) {
-        gaps.push(`Bed occupancy critical — only ${freeBeds} bed(s) free of ${totalBeds}`);
-    }
-    const missingServices = norm.essentialServices.filter(s => !servicesPresent.includes(s));
-    if (missingServices.length > 0) {
-        gaps.push(`Missing mandated service(s): ${missingServices.map(s => s.label).join(', ')}`);
-    }
-    if (facility.ambulanceAvailable < norm.ambulances) {
-        gaps.push(`Below ambulance norm (${facility.ambulanceAvailable} of ${norm.ambulances})`);
-    }
-    if (!facility.isOnline) {
-        gaps.push('Mesh node offline — cross-facility records not syncing');
-    }
-
     return {
         facilityId: facility.id,
         facilityName: facility.name,
         type: facility.type,
         score,
         grade,
-        components,
-        gaps,
+        doctors: { have: facility.staff.doctors, need: norm.doctors, score: doctorScore },
+        nurses: { have: facility.staff.nurses, need: norm.nurses, score: nurseScore },
+        beds: { have: freeBeds, need: totalBeds, score: bedScore },
+        ambulances: { have: facility.ambulanceAvailable, need: norm.ambulances, score: ambulanceScore },
+        services: { have: servicesPresent.length, need: norm.essentialServices.length, score: serviceScore },
+        missingServices: norm.essentialServices.filter(s => !servicesPresent.includes(s)).map(s => s.key),
+        inContact: facility.isOnline,
     };
 }
 

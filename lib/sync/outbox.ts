@@ -39,6 +39,7 @@ import {
 import type { Patient, ReferralRecord, SyncQueueItem } from '@/types/patient';
 import type { MedicineStockItem, QueueEntry } from '@/types/facility';
 import type { Appointment } from '@/types/appointment';
+import { sayNow } from '@/lib/hooks/useSay';
 import { initVault, onVaultChange, vaultState } from '@/lib/security/vault';
 import {
     hasCloudIdentity,
@@ -162,10 +163,10 @@ export async function queueReferral(referral: ReferralRecord): Promise<void> {
 
 /** The facility records the outbox carries, by their queue kind. */
 const FACILITY_KINDS = {
-    QUEUE: { kind: 'queue', key: 'queue', label: 'OPD queue token' },
-    MEDICINE: { kind: 'stock', key: 'stock', label: 'Stock count' },
-    APPOINTMENT: { kind: 'appointments', key: 'appointment', label: 'Appointment' },
-} as const satisfies Partial<Record<NonNullable<SyncQueueItem['entityType']>, { kind: FacilityRecordKind; key: string; label: string }>>;
+    QUEUE: { kind: 'queue', key: 'queue' },
+    MEDICINE: { kind: 'stock', key: 'stock' },
+    APPOINTMENT: { kind: 'appointments', key: 'appointment' },
+} as const satisfies Partial<Record<NonNullable<SyncQueueItem['entityType']>, { kind: FacilityRecordKind; key: string }>>;
 
 type FacilityEntity = keyof typeof FACILITY_KINDS;
 const isFacilityEntity = (t: SyncQueueItem['entityType']): t is FacilityEntity => Boolean(t && t in FACILITY_KINDS);
@@ -425,14 +426,22 @@ export async function flushOutbox(): Promise<number> {
  */
 function reportRejection(item: SyncQueueItem, detail: string): void {
     const what = item.entityType === 'REFERRAL'
-        ? 'Referral'
-        : isFacilityEntity(item.entityType)
-            ? FACILITY_KINDS[item.entityType].label
-            : 'Patient record';
+        ? sayNow('A referral', 'एक रेफरल', 'एक संदर्भ')
+        : item.entityType === 'QUEUE'
+            ? sayNow('An OPD token', 'एक ओपीडी टोकन', 'एक ओपीडी टोकन')
+            : item.entityType === 'MEDICINE'
+                ? sayNow('A stock count', 'स्टॉक की एक गिनती', 'साठ्याची एक नोंद')
+                : item.entityType === 'APPOINTMENT'
+                    ? sayNow('An appointment', 'एक अपॉइंटमेंट', 'एक भेट')
+                    : sayNow('A patient record', 'एक मरीज़ रिकॉर्ड', 'एक रुग्ण नोंद');
     void import('react-hot-toast')
         .then(({ default: toast }) => {
             toast.error(
-                `${what} could not be uploaded to the district cloud — it is saved on this device only. Inform the receiving facility directly.`,
+                sayNow(
+                    `${what} was not accepted by the district service and is saved on this device only. Inform the other facility by phone.`,
+                    `${what} जिला सेवा ने स्वीकार नहीं किया; वह केवल इस डिवाइस पर है। दूसरे केंद्र को फ़ोन से सूचित करें।`,
+                    `${what} जिल्हा सेवेने स्वीकारली नाही; ती फक्त या उपकरणावर आहे. दुसऱ्या संस्थेला फोनवरून कळवा.`
+                ),
                 { duration: 8000 }
             );
         })

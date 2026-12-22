@@ -16,6 +16,7 @@
 import { relayBaseUrl } from '@/lib/socket';
 import { blockedAsMixedContent } from '@/lib/cloudEndpoint';
 import { PIN_PATTERN, verifyPin } from './pin';
+import { pinWords, relayRefusal } from './pinWords';
 import type { StaffUser } from './users';
 import { PRODUCTION } from '@/lib/config/mode';
 
@@ -89,7 +90,7 @@ export async function relaySignIn(userId: string, pin: string, timeoutMs = 6000)
         const body = (await response.json().catch(() => ({}))) as { token?: string; expiresAt?: number; error?: string };
         if (response.ok && body.token && body.expiresAt) return { kind: 'token', token: body.token, expiresAt: body.expiresAt };
         if (response.status === 503 || response.status >= 500 || response.status === 404) return { kind: 'unreachable' };
-        return { kind: 'refused', message: body.error ?? `Sign-in refused (HTTP ${response.status})` };
+        return { kind: 'refused', message: relayRefusal(response.status, body.error) };
     } catch {
         return { kind: 'unreachable' };
     } finally {
@@ -98,8 +99,8 @@ export async function relaySignIn(userId: string, pin: string, timeoutMs = 6000)
 }
 
 export async function signInStaff(user: StaffUser, pin: string): Promise<SignInResult> {
-    if (!PIN_PATTERN.test(pin)) return { ok: false, message: 'Enter your 4–6 digit PIN' };
-    if (!user.active) return { ok: false, message: 'This account is deactivated' };
+    if (!PIN_PATTERN.test(pin)) return { ok: false, message: pinWords.shape() };
+    if (!user.active) return { ok: false, message: pinWords.inactive() };
 
     const answer = await relaySignIn(user.id, pin);
     if (answer.kind === 'token') {
@@ -112,26 +113,24 @@ export async function signInStaff(user: StaffUser, pin: string): Promise<SignInR
 
 /** No relay: check the PIN against this device's copy of the user, with its own lockout. */
 async function checkOnThisDevice(user: StaffUser, pin: string): Promise<SignInResult> {
-    if (!user.active) return { ok: false, message: 'This account is deactivated' };
+    if (!user.active) return { ok: false, message: pinWords.inactive() };
     if (!user.pinHash) {
         return {
             ok: false,
             code: 'cannot-check',
             message: user.pinHashWithheld
-                ? 'This device cannot check your PIN offline — you are not posted at its facility. Sign in while connected to the network.'
-                : 'No PIN has been set for this account — ask the Super Admin to set one',
+                ? pinWords.postedElsewhere()
+                : pinWords.noPin(),
         };
     }
     if (localFailures(user.id).count >= LOCAL_MAX_FAILURES) {
-        return { ok: false, message: 'Too many wrong PINs on this device — try again in a few minutes' };
+        return { ok: false, message: pinWords.tooMany() };
     }
     if (!(await verifyPin(pin, user.pinHash))) {
         const count = recordLocalFailure(user.id);
         return {
             ok: false,
-            message: count >= LOCAL_MAX_FAILURES
-                ? 'Too many wrong PINs on this device — try again in a few minutes'
-                : `Wrong PIN — ${LOCAL_MAX_FAILURES - count} attempt(s) left`,
+            message: count >= LOCAL_MAX_FAILURES ? pinWords.tooMany() : pinWords.wrong(LOCAL_MAX_FAILURES - count),
         };
     }
     clearLocalFailures(user.id);
@@ -149,8 +148,8 @@ async function checkOnThisDevice(user: StaffUser, pin: string): Promise<SignInRe
  * records after a reload — never an idle lock: components/auth/SessionLock.tsx.)
  */
 export async function unlockWithPin(userId: string, pin: string, deviceCopy: StaffUser | undefined): Promise<SignInResult> {
-    if (!PIN_PATTERN.test(pin)) return { ok: false, message: 'Enter your 4–6 digit PIN' };
-    if (deviceCopy && !deviceCopy.active) return { ok: false, message: 'This account is deactivated' };
+    if (!PIN_PATTERN.test(pin)) return { ok: false, message: pinWords.shape() };
+    if (deviceCopy && !deviceCopy.active) return { ok: false, message: pinWords.inactive() };
 
     const answer = await relaySignIn(userId, pin);
     if (answer.kind === 'token') {
@@ -162,7 +161,7 @@ export async function unlockWithPin(userId: string, pin: string, deviceCopy: Sta
         return {
             ok: false,
             code: 'cannot-check',
-            message: 'The network cannot be reached and this device cannot check your PIN offline. Sign out, then sign in again when connected.',
+            message: pinWords.unknownHere(),
         };
     }
     return checkOnThisDevice(deviceCopy, pin);
@@ -189,7 +188,7 @@ async function relayStaffIdSignIn(staffId: string, pin: string, timeoutMs = 6000
         const body = (await response.json().catch(() => ({}))) as { token?: string; expiresAt?: number; user?: StaffUser; error?: string };
         if (response.ok && body.token && body.expiresAt && body.user) return { kind: 'token', token: body.token, expiresAt: body.expiresAt, user: body.user };
         if (response.status === 503 || response.status >= 500 || response.status === 404) return { kind: 'unreachable' };
-        return { kind: 'refused', message: body.error ?? `Sign-in refused (HTTP ${response.status})` };
+        return { kind: 'refused', message: relayRefusal(response.status, body.error) };
     } catch {
         return { kind: 'unreachable' };
     } finally {
@@ -209,13 +208,13 @@ export type StaffIdSignInResult =
  */
 export async function signInWithStaffId(staffId: string, pin: string, directory: readonly StaffUser[]): Promise<StaffIdSignInResult> {
     const id = staffId.trim().toUpperCase();
-    if (!id) return { ok: false, message: 'Enter your Staff ID' };
-    if (!PIN_PATTERN.test(pin)) return { ok: false, message: 'Enter your 4–6 digit PIN' };
+    if (!id) return { ok: false, message: pinWords.noStaffId() };
+    if (!PIN_PATTERN.test(pin)) return { ok: false, message: pinWords.shape() };
     const answer = await relayStaffIdSignIn(id, pin);
     if (answer.kind === 'token') return { ok: true, user: answer.user, mode: 'NETWORK', token: answer.token, expiresAt: answer.expiresAt };
     if (answer.kind === 'refused') return { ok: false, message: answer.message };
     const known = directory.find(u => u.staffId.trim().toUpperCase() === id);
-    if (!known) return { ok: false, message: 'The network cannot be reached and this device has not seen that Staff ID — sign in once while connected.' };
+    if (!known) return { ok: false, message: pinWords.newStaffId() };
     const local = await checkOnThisDevice(known, pin);
     return local.ok ? { ok: true, user: known, mode: 'OFFLINE' } : local;
 }

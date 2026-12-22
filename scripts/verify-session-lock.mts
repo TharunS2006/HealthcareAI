@@ -162,7 +162,7 @@ const before = calls.length;
 r = await unlockWithPin('u-anm-kothi', '2468', { ...deviceCopy!, active: false });
 check('a deactivated account is refused before any network call', !r.ok && calls.length === before, JSON.stringify(r));
 r = await unlockWithPin('u-anm-kothi', '12', deviceCopy);
-check('a malformed PIN is refused at once', !r.ok && /4–6 digit/.test(r.message));
+check('a malformed PIN is refused at once', !r.ok && /4 to 6 digits/.test(r.message));
 
 // ── 5. queue ────────────────────────────────────────────────────────────────
 print('\n5. QUEUE');

@@ -142,7 +142,7 @@ class PatientRecord(SQLModel, table=True):
     # When this service last ACCEPTED a copy, refreshed on every applied
     # update. Server clock, unlike updated_at, so it is the one field that
     # orders records from different devices against each other — which is
-    # what the Data Inspector sorts on.
+    # what the Data verification page sorts on.
     received_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 

@@ -234,7 +234,7 @@ check('stock, facilities and the directory stay readable (public pages, no patie
 const { wraps } = await vaultDbRows();
 check('the key itself is stored nowhere — only a copy locked with the PIN', wraps.length === 1 && wraps[0].userId === MO.userId && !('key' in wraps[0]));
 const snapshot = (await DB.inspectStores(50)).find(s => s.name === 'patients')!;
-check('the Data Inspector shows the records decrypted, and says they are sealed', snapshot.sealed > 0 && snapshot.rows.some(r => (r as { name?: string }).name === after.name));
+check('the Data verification page shows the records decrypted, and says they are sealed', snapshot.sealed > 0 && snapshot.rows.some(r => (r as { name?: string }).name === after.name));
 
 print('\n3. RELOAD');
 await reload();
@@ -258,11 +258,11 @@ const nurseFirst = await V.openVaultForUser(NURSE, '1357', null);
 check('a new user at the facility, offline, cannot open it alone', nurseFirst.state === 'locked' && 'reason' in nurseFirst && nurseFirst.reason === 'not-enrolled');
 check('…and the lock screen is told why', V.vaultNeedsHelp(NURSE.userId) === 'not-enrolled');
 const wrongColleague = await V.openVaultWithColleague(MO.userId, '0000');
-check("a colleague's wrong PIN does not open it, and counts down", !wrongColleague.ok && /4 attempt/.test(wrongColleague.ok ? '' : wrongColleague.message));
+check("a colleague's wrong PIN does not open it, and counts down", !wrongColleague.ok && /4 tries/.test(wrongColleague.ok ? '' : wrongColleague.message));
 await reload();
 await V.openVaultForUser(NURSE, '1357', null);
 const afterReload = await V.openVaultWithColleague(MO.userId, '0000');
-check('…and a reload does not give the tries back', !afterReload.ok && /3 attempt/.test(afterReload.ok ? '' : afterReload.message), afterReload.ok ? '' : afterReload.message);
+check('…and a reload does not give the tries back', !afterReload.ok && /3 tries/.test(afterReload.ok ? '' : afterReload.message), afterReload.ok ? '' : afterReload.message);
 check('a colleague who has not used this device cannot', !(await V.openVaultWithColleague('u-anm-kothi', PIN)).ok);
 check("a colleague's right PIN opens it", (await V.openVaultWithColleague(MO.userId, PIN)).ok && V.vaultState() === 'unlocked');
 await new Promise(res => setTimeout(res, 50));

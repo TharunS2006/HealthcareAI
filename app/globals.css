@@ -2,65 +2,58 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ══════════════════════════════════════════════════════════════════
-   NalamMesh — National Rural Public Healthcare Infrastructure (DPI)
-   Government of Maharashtra • Department of Public Health
-   Guidelines for Indian Government Websites (GIGW 3.0) Design Tokens
-   ══════════════════════════════════════════════════════════════════ */
+/* ─────────────────────────────────────────────────────────────────────────
+   Colours
+
+   Navy for the portal, the three colours of the flag for the line at the top
+   of the page, and the three triage colours. tailwind.config.ts gives each of
+   these a class name. The values are RGB triplets so a class can add its own
+   opacity.
+   ───────────────────────────────────────────────────────────────────────── */
 
 :root {
-  /* Official Government of India & Maharashtra Color Palette */
-  --gov-navy-dark: #11223F;    /* Top & bottom government header/footer */
-  --gov-navy: #1F3A6E;         /* Primary brand: National Health Navy */
-  --gov-navy-light: #2D4F8E;   /* Interactive hover navy */
-  --gov-saffron: #FF9933;      /* National Saffron */
-  --gov-saffron-dark: #B45309; /* High-contrast accessible saffron */
-  --gov-green: #138808;        /* National Forest Green */
-  --gov-green-dark: #0D6E06;   /* Accessible dark green */
-  --gov-white: #FFFFFF;
+  --c-ground: 244 246 250;      /* the page, behind the boxes */
+  --c-page: 255 255 255;        /* a box, a field, a dialog */
+  --c-wash: 236 241 248;        /* side box headings, table heads */
+  --c-ink: 27 36 48;
+  --c-ink-2: 69 82 102;
+  --c-ink-3: 88 101 121;
+  --c-line: 209 217 228;
+  --c-line-strong: 122 137 158; /* edges of inputs: 3:1 or better on page and wash */
 
-  /* Executive Compatibility Aliases */
-  --emerald-deep: #1F3A6E;
-  --emerald-dark: #11223F;
-  --emerald-light: #2D4F8E;
-  --teal-accent: #138808;
-  --teal-hover: #0D6E06;
-  --teal-soft: #F0FDF4;
+  --c-brand: 31 58 110;         /* navy: headings, links, buttons, heading bars */
+  --c-brand-dark: 22 41 78;
+  --c-brand-tint: 231 237 246;
+  --c-brand-line: 176 190 211;  /* the edge of a box */
+  --c-on-brand: 255 255 255;
 
-  /* Status Colors — Strict WCAG AA / AAA Accessibility Standards */
-  --status-red: #C53030;
-  --status-red-bg: #FEF2F2;
-  --status-yellow: #B45309;
-  --status-yellow-bg: #FFFBEB;
-  --status-green: #15803D;
-  --status-green-bg: #F0FDF4;
+  --c-bar: 31 58 110;           /* the menu bar */
+  --c-bar-dark: 17 34 63;       /* the strip above the header, the footer, behind the status bar */
+  --c-on-bar: 255 255 255;
+  --c-saffron: 255 153 51;      /* with flag-green, only for the tricolour and what is current */
+  --c-flag-green: 19 136 8;
 
-  --gov-red: #C53030;
-  --gov-red-bg: #FEF2F2;
-  --gov-amber: #B45309;
-  --gov-amber-bg: #FFFBEB;
-  --gov-blue: #1D4ED8;
-  --gov-blue-bg: #EFF6FF;
-  --gov-success: #15803D;
-  --gov-success-bg: #F0FDF4;
+  --c-red: 184 28 28;
+  --c-red-dark: 145 20 20;
+  --c-red-tint: 253 239 238;
+  --c-on-red: 255 255 255;
+  --c-yellow: 245 184 28;
+  --c-yellow-tint: 255 248 225;
+  --c-on-yellow: 27 36 48;
+  --c-green: 25 115 60;
+  --c-green-tint: 232 244 236;
+  --c-on-green: 255 255 255;
 
-  /* Surfaces & Neutral Backgrounds */
-  --bg-page: #F4F6FA;
-  --bg-surface: #FFFFFF;
-  --bg-surface-hover: #F8FAFC;
-  --border-subtle: #CBD5E1;
-  --border-active: #94A3B8;
+  --focus: rgb(var(--c-brand));
 
-  /* Typography Colors */
-  --text-primary: #0F172A;
-  --text-secondary: #475569;
-  --text-muted: #475569;
-  --text-on-dark: #FFFFFF;
-  --text-on-dark-muted: rgba(255, 255, 255, 0.85);
-
-  /* Fonts */
-  --font-sans: 'Noto Sans', 'Noto Sans Devanagari', Arial, Helvetica, sans-serif;
-  --font-mono: 'JetBrains Mono', 'Courier New', monospace;
+  /* Heights other things measure themselves against: what stays at the top
+     when the page scrolls. On a phone that is the name and the menu button;
+     from 1024px it is the menu bar. */
+  --header-h: 4rem;
+  --tabbar-h: 0px;
+  /* Where a message slides in: under the whole header, so that it never lies
+     over the bell or the sign-out button. */
+  --toast-top: calc(var(--header-h) + 3rem + var(--sat));
 
   /* Safe areas: what the status bar, a notch or Dynamic Island, the home
      indicator and Android's navigation bar cover. The Android and iOS apps
@@ -73,54 +66,116 @@
   --sal: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
 }
 
-/* High Contrast Mode (GIGW 3.0 Mandatory) */
+@media (min-width: 64rem) {
+  :root {
+    --header-h: 2.875rem;
+    --toast-top: calc(11.5rem + var(--sat));
+  }
+  /* A staff screen's header is lower (components/shell/Header.tsx). */
+  html[data-signed-in] { --toast-top: calc(10.5rem + var(--sat)); }
+}
+
+/* High contrast (GIGW 3.0): white on black, yellow for anything you can press. */
 [data-contrast="high"] {
-  --bg-page: #000000 !important;
-  --bg-surface: #000000 !important;
-  --bg-surface-hover: #1A1A1A !important;
-  --border-subtle: #FDE047 !important;
-  --border-active: #FDE047 !important;
-  --text-primary: #FFFF00 !important;
-  --text-secondary: #FFFFFF !important;
-  --text-muted: #E2E8F0 !important;
-  --gov-navy: #000066 !important;
-  --gov-navy-dark: #000000 !important;
+  --c-ground: 0 0 0;
+  --c-page: 0 0 0;
+  --c-wash: 0 0 0;
+  --c-ink: 255 255 255;
+  --c-ink-2: 255 255 255;
+  --c-ink-3: 226 226 226;
+  --c-line: 150 150 150;
+  --c-line-strong: 255 255 255;
+
+  --c-brand: 255 233 74;
+  --c-brand-dark: 255 244 156;
+  --c-brand-tint: 48 44 0;
+  --c-brand-line: 255 233 74;
+  --c-on-brand: 0 0 0;
+
+  --c-bar: 0 0 0;
+  --c-bar-dark: 0 0 0;
+
+  --c-red: 255 158 150;
+  --c-red-dark: 255 190 184;
+  --c-red-tint: 62 0 0;
+  --c-on-red: 0 0 0;
+  --c-yellow-tint: 48 44 0;
+  --c-green: 134 226 153;
+  --c-green-tint: 0 42 12;
+  --c-on-green: 0 0 0;
+}
+[data-contrast="high"] :is(.site-header, .menu-bar, .site-footer) { border-bottom: 1px solid #fff; }
+
+/* The A+ button: everything is sized in rem, so the whole app grows. */
+.text-lg-scale { font-size: 112.5%; }
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Base
+   ───────────────────────────────────────────────────────────────────────── */
+
+@layer base {
+  html { scroll-padding-top: calc(var(--header-h) + var(--sat) + 1rem); }
+
+  body {
+    color: rgb(var(--c-ink));
+    background-color: rgb(var(--c-ground));
+    font-size: 1rem;
+    line-height: 1.5rem;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    /* Start below the status bar, and clear a notch or a side navigation bar in landscape. */
+    padding-top: var(--sat);
+    padding-left: var(--sal);
+    padding-right: var(--sar);
+  }
+
+  h1, h2, h3, h4 { font-weight: 700; text-wrap: balance; }
+  p { text-wrap: pretty; }
+  h1 { font-size: 1.5rem; line-height: 2rem; color: rgb(var(--c-brand)); }
+  @media (min-width: 64rem) { h1 { font-size: 1.75rem; line-height: 2.25rem; } }
+  h2 { font-size: 1.125rem; line-height: 1.625rem; }
+  h3 { font-size: 1rem; line-height: 1.5rem; }
+
+  *, ::before, ::after { border-color: rgb(var(--c-line)); }
+
+  :focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .on-bar { --focus: #fff; }
+
+  input::placeholder, textarea::placeholder { color: rgb(var(--c-ink-3)); opacity: 1; }
+
+  input[type="checkbox"], input[type="radio"] { accent-color: rgb(var(--c-brand)); }
 }
 
-/* Font Scale Toggle */
-.text-lg-scale {
-  font-size: 112.5% !important;
+/* Moves in from above when it gets the keyboard's focus. */
+.skip-to-content {
+  position: absolute;
+  top: -100px;
+  left: 1rem;
+  z-index: 99999;
+  padding: 0.625rem 1rem;
+  background: rgb(var(--c-page));
+  color: rgb(var(--c-brand));
+  border: 2px solid rgb(var(--c-brand));
+  border-radius: 2px;
+  font-weight: 600;
 }
+.skip-to-content:focus { top: calc(var(--sat) + 0.5rem); }
 
-/* ═══════════════════════════════════════
-   Base HTML & Reset
-   ═══════════════════════════════════════ */
-
-body {
-  color: var(--text-primary);
-  background-color: var(--bg-page);
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  line-height: 1.55;
-  /* Start below the status bar, and clear a notch or a side navigation bar in landscape. */
-  padding-top: var(--sat);
-  padding-left: var(--sal);
-  padding-right: var(--sar);
-}
-
-/* ═══════════════════════════════════════
+/* ─────────────────────────────────────────────────────────────────────────
    System bars (Android and iOS apps)
-   ═══════════════════════════════════════ */
+   ───────────────────────────────────────────────────────────────────────── */
 
-/* The status bar's strip, in the navy of the header's top strip, so its light
-   icons stay readable however far the page has scrolled (app/layout.tsx).
-   Zero high in a browser. */
+/* The status bar's strip, in the navy of the strip above the header, so its
+   light icons stay readable however far the page has scrolled
+   (app/layout.tsx). Zero high in a browser. */
 .system-bar-backdrop {
   position: fixed;
-  z-index: 10001; /* above the session lock (10000), which is navy too */
+  z-index: 10001; /* above the session lock (10000) */
   pointer-events: none;
-  background: #11223F;
+  background: rgb(var(--c-bar-dark));
 }
 .system-bar-backdrop--top { top: 0; left: 0; right: 0; height: var(--sat); }
 .system-bar-backdrop--bottom,
@@ -128,62 +183,351 @@ body {
 .system-bar-backdrop--right { display: none; }
 
 /* Android's navigation bar (three buttons, or the gesture handle) gets the
-   same navy strip and light icons wherever it is; on iPhone and iPad the page
+   same strip and light icons wherever it is; on iPhone and iPad the page
    runs under the home indicator, which picks its own colour. */
 html[data-platform="android"] .system-bar-backdrop--bottom { display: block; bottom: 0; left: 0; right: 0; height: var(--sab); }
 html[data-platform="android"] .system-bar-backdrop--left { display: block; top: 0; bottom: 0; left: 0; width: var(--sal); }
 html[data-platform="android"] .system-bar-backdrop--right { display: block; top: 0; bottom: 0; right: 0; width: var(--sar); }
 
-/* The phone menu bar (components/shared/MobileMenu.tsx) sticks just below
-   the status bar once the portal header has scrolled away, so the menu stays
-   in reach on a long page. A sticky bar sticks to its nearest scroll
-   container, and most pages put it inside <main class="overflow-y-auto">,
-   which never scrolls (the page does): on phones, where the bar shows, that
-   main is not made a scroll container, so the bar sticks to the screen. */
-.mobile-menu-bar { top: var(--sat); }
-@media (max-width: 767.98px) {
-  main.overflow-y-auto { overflow: visible; }
+/* ─────────────────────────────────────────────────────────────────────────
+   Parts used on many screens
+   ───────────────────────────────────────────────────────────────────────── */
+
+@layer components {
+  /* One column for everything: the strip, the header, the menu bar, the page
+     and the footer all start and end on the same two lines. */
+  .wrap { width: 100%; max-width: 84rem; margin-inline: auto; padding-inline: 1rem; }
+  @media (min-width: 64rem) { .wrap { padding-inline: 1.5rem; } }
+
+  /* A page's <main>. With the side menu beside it, the menu's own column has
+     already made the margins (components/shell/AppFrame.tsx). */
+  .page { width: 100%; max-width: 84rem; margin-inline: auto; padding: 1.25rem 1rem 3rem; }
+  @media (min-width: 64rem) {
+    .page { padding: 1.75rem 1.5rem 4rem; }
+    .with-menu .page { padding: 0; }
+  }
+
+  /* Boxes ─ the unit an Indian government site is built from. A part of a page
+     is a heading with a ruled box under it (box-plain); the page's main
+     business has its heading in a navy bar. What stands beside it has no box,
+     only its heading over a rule (box-side). */
+  .box { border: 1px solid rgb(var(--c-brand-line)); background: rgb(var(--c-page)); }
+  .box-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.125rem 1.25rem;
+    min-height: 2.5rem;
+    padding: 0.4375rem 1rem;
+    background: rgb(var(--c-brand));
+    color: rgb(var(--c-on-brand));
+  }
+  .box-head h1 { color: inherit; }
+  .box-head :where(h2, h3) { font-size: 1rem; line-height: 1.5rem; font-weight: 600; }
+  .box-side { border-width: 0; background: none; }
+  .box-side > .box-head { min-height: 0; padding: 0 0 0.25rem; background: none; border-bottom: 2px solid rgb(var(--c-brand)); color: rgb(var(--c-brand)); }
+  .box-side > .box-head :where(h2, h3) { font-weight: 700; }
+  .box-plain { border-width: 0; background: none; }
+  .box-plain > .box-head { min-height: 0; padding: 0 0 0.4375rem; background: none; color: rgb(var(--c-brand)); }
+  .box-plain > .box-head h2 { font-size: 1.125rem; line-height: 1.625rem; font-weight: 700; }
+  .box-plain > .box-head h3 { font-weight: 700; }
+  .box-plain > .box-body { border: 1px solid rgb(var(--c-brand-line)); background: rgb(var(--c-page)); }
+  .box-urgent { border-color: rgb(var(--c-red)); }
+  .box-urgent > .box-head { background: rgb(var(--c-red)); color: rgb(var(--c-on-red)); }
+  .box-pale > .box-head { background: rgb(var(--c-brand-tint)); border-bottom: 1px solid rgb(var(--c-brand-line)); color: rgb(var(--c-brand)); }
+  .box-body { padding: 1rem; }
+
+  /* The same bar on whatever opens over the page: the phone's menu, a dialog,
+     the notifications, the assistant. */
+  .pop-head {
+    --focus: rgb(var(--c-on-brand));
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: 3rem;
+    padding: 0.25rem 0.375rem 0.25rem 1rem;
+    background: rgb(var(--c-brand));
+    color: rgb(var(--c-on-brand));
+  }
+  .pop-head h2 { font-size: 1.0625rem; line-height: 1.5rem; font-weight: 600; }
+  .pop-head .btn-text { color: inherit; }
+  .pop-close { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; border-radius: 2px; }
+  .pop-close:hover { background: rgb(var(--c-brand-dark)); }
+
+  /* A list whose items are ruled off from one another. */
+  .rows > * { padding: 0.5625rem 1rem; }
+  .rows > :not(:last-child) { border-bottom: 1px solid rgb(var(--c-line)); }
+
+  /* The portal's pages, each after a double arrow. The whole row is the link. */
+  .quick-links > li { padding: 0; }
+  .quick-links a { display: flex; gap: 0.625rem; padding: 0.5rem 1rem; color: rgb(var(--c-brand)); font-weight: 500; }
+  .quick-links a::before { content: "»"; content: "»" / ""; font-weight: 700; }
+  .quick-links a:hover { background: rgb(var(--c-brand-tint)); text-decoration: underline; text-underline-offset: 0.2em; }
+
+  /* Names and what is recorded against them, ruled like a form that has been
+     filled in. --facts sets the width of the names. */
+  .facts { font-size: 0.9375rem; line-height: 1.4375rem; }
+  .facts > div { display: grid; grid-template-columns: var(--facts, 8.5rem) minmax(0, 1fr); }
+  .facts > div:not(:last-child) { border-bottom: 1px solid rgb(var(--c-line)); }
+  .facts dt { padding: 0.5rem 0.75rem 0.5rem 1rem; background: rgb(var(--c-wash)); border-right: 1px solid rgb(var(--c-line)); color: rgb(var(--c-ink-2)); }
+  .facts dd { padding: 0.5rem 1rem 0.5rem 0.75rem; overflow-wrap: break-word; }
+
+  /* A table, a list or a set of readings fills its box from edge to edge. Two
+     of them in a row share one line between them. */
+  .box-body > :is(.table, .table-scroll, .rows, .facts, .readings, .flush) { width: calc(100% + 2rem); max-width: none; margin-inline: -1rem; }
+  .box-body > :is(.table, .table-scroll, .rows, .facts, .readings, .flush):first-child { margin-top: -1rem; }
+  /* Twice, so that a space-y on the box's body does not win. */
+  .box-body.box-body > :is(.table, .table-scroll, .rows, .facts, .readings, .flush):last-child { margin-bottom: -1rem; }
+  .box-body > :is(.table, .readings), .box-body > .table-scroll > .table { border-width: 0; }
+  .box-body > .table:last-child > tbody:last-child > tr:last-child > *,
+  .box-body > .table-scroll:last-child > .table > tbody:last-child > tr:last-child > * { border-bottom-width: 0; }
+  .box-body > :is(.table, .table-scroll, .rows, .facts, .readings):not(:first-child) { border-top: 1px solid rgb(var(--c-line)); }
+  .box-body > :is(.rows, .facts, .readings):not(:last-child) { border-bottom: 1px solid rgb(var(--c-line)); }
+  .box-body > :is(.rows, .facts, .readings) + :is(.table, .table-scroll, .rows, .facts, .readings) { border-top-width: 0; }
+
+  .box-side > .box-body { padding: 0.625rem 0 0; }
+  .box-side > .box-body > :is(.table, .table-scroll, .rows, .facts, .flush) { width: 100%; margin-inline: 0; }
+  .box-side > .box-body > :is(.table, .table-scroll, .rows, .facts, .flush):first-child { margin-top: -0.625rem; }
+  .box-side.box-side > .box-body > :last-child { margin-bottom: 0; }
+  .box-side > .box-body > .rows > * { padding-inline: 0; }
+  .box-side .quick-links a { padding-inline: 0; }
+
+  /* Vital signs in even columns, as many as the box they stand in has room
+     for. The last one takes whatever is left of its row. */
+  .readings { container-type: inline-size; overflow: hidden; border: 1px solid rgb(var(--c-line)); }
+  .readings > dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 -1px -1px 0; }
+  .readings > dl > div { padding: 0.5rem 0.75rem 0.5rem 1rem; border: solid rgb(var(--c-line)); border-width: 0 1px 1px 0; }
+  .readings > dl > :last-child:nth-child(odd) { grid-column: span 2; }
+  @container (min-width: 26rem) {
+    .readings > dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .readings > dl > :last-child:nth-child(n) { grid-column: auto; }
+    .readings > dl > :last-child:nth-child(3n + 1) { grid-column: span 3; }
+    .readings > dl > :last-child:nth-child(3n + 2) { grid-column: span 2; }
+  }
+  @container (min-width: 36rem) {
+    .readings > dl { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .readings > dl > :last-child:nth-child(n) { grid-column: auto; }
+    .readings > dl > :last-child:nth-child(4n + 1) { grid-column: span 4; }
+    .readings > dl > :last-child:nth-child(4n + 2) { grid-column: span 3; }
+    .readings > dl > :last-child:nth-child(4n + 3) { grid-column: span 2; }
+    .readings > dl[data-count="6"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .readings > dl[data-count="6"] > :last-child:nth-child(n) { grid-column: auto; }
+  }
+  @container (min-width: 44rem) {
+    .readings > dl[data-count="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .readings > dl[data-count="6"] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .readings > dl[data-count="5"] > :last-child:nth-child(n) { grid-column: auto; }
+  }
+
+  /* The bar over a list that says what it shows: a search, a choice of centre. */
+  .filters { border: 1px solid rgb(var(--c-brand-line)); background: rgb(var(--c-wash)); padding: 0.75rem 1rem 1rem; }
+
+  .filters.joined { border-top-width: 0; }
+  @media (min-width: 40rem) {
+    .filters.one-line { display: flex; align-items: center; gap: 0.75rem; padding-block: 0.75rem; }
+    .filters.one-line > .label { margin: 0; }
+    .filters.one-line > .input { max-width: 24rem; }
+  }
+
+  /* A paper form's sections: a pale bar with the section's number and name.
+     The first bar sits against the form's own heading. */
+  .form-parts { counter-reset: part; }
+  .form-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 1.25rem;
+    padding: 0.4375rem 1rem;
+    background: rgb(var(--c-wash));
+    border-block: 1px solid rgb(var(--c-brand-line));
+    color: rgb(var(--c-brand));
+  }
+  .form-parts > .form-part:first-child > .form-bar { border-top-width: 0; }
+  .form-parts .form-bar :where(h2, h3)::before { counter-increment: part; content: counter(part) ". "; }
+  .form-bar :where(h2, h3) { font-size: 0.9375rem; line-height: 1.5rem; }
+
+  /* Buttons ─ one filled button per screen or form; the rest are outlined. */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.5rem;
+    padding: 0.375rem 1rem;
+    border: 1px solid rgb(var(--c-brand));
+    border-radius: 2px;
+    background: rgb(var(--c-page));
+    color: rgb(var(--c-brand));
+    font-size: 0.9375rem;
+    line-height: 1.375rem;
+    font-weight: 600;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .btn:hover:not(:disabled) { background: rgb(var(--c-brand-tint)); border-color: rgb(var(--c-brand)); }
+  .btn:disabled { color: rgb(var(--c-ink-3)); background: rgb(var(--c-wash)); border-color: rgb(var(--c-line)); cursor: not-allowed; }
+
+  .btn-primary { background: rgb(var(--c-brand)); border-color: rgb(var(--c-brand)); color: rgb(var(--c-on-brand)); }
+  .btn-primary:hover:not(:disabled) { background: rgb(var(--c-brand-dark)); border-color: rgb(var(--c-brand-dark)); }
+
+  .btn-danger { background: rgb(var(--c-red)); border-color: rgb(var(--c-red)); color: rgb(var(--c-on-red)); }
+  .btn-danger:hover:not(:disabled) { background: rgb(var(--c-red-dark)); border-color: rgb(var(--c-red-dark)); }
+
+  .btn-sm { min-height: 2rem; padding: 0.125rem 0.75rem; font-size: 0.875rem; }
+  .btn-lg { min-height: 3rem; padding: 0.625rem 1.5rem; font-size: 1rem; }
+
+  /* A button that reads as a link: cancel, clear, show more. */
+  .btn-text {
+    display: inline-flex;
+    white-space: nowrap;
+    align-items: center;
+    gap: 0.375rem;
+    color: rgb(var(--c-brand));
+    font-weight: 500;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+    cursor: pointer;
+  }
+  .btn-text:hover { text-decoration-thickness: 2px; }
+
+  /* What opens in place, with the app's own arrow for the browser's triangle. */
+  summary { list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before {
+    content: "";
+    display: inline-block;
+    width: 0.4375rem;
+    height: 0.4375rem;
+    margin: 0 0.6875rem 0.125rem 0.125rem;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(-45deg);
+  }
+  details[open] > summary::before { margin-bottom: 0.1875rem; transform: rotate(45deg); }
+
+  .link {
+    color: rgb(var(--c-brand));
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+  }
+  .link:hover { text-decoration-thickness: 2px; }
+  .box-head :is(.link, .btn-text) { color: inherit; }
+
+  /* Forms */
+  .label { display: block; margin-bottom: 0.25rem; font-size: 0.875rem; line-height: 1.25rem; font-weight: 600; }
+  .hint { font-size: 0.875rem; line-height: 1.3125rem; color: rgb(var(--c-ink-2)); }
+
+  .input {
+    display: block;
+    width: 100%;
+    min-height: 2.5rem;
+    padding: 0.375rem 0.75rem;
+    border: 1px solid rgb(var(--c-line-strong));
+    border-radius: 2px;
+    background: rgb(var(--c-page));
+    color: rgb(var(--c-ink));
+    font-size: 1rem;
+    line-height: 1.5rem;
+  }
+  .input:focus { outline: 2px solid rgb(var(--c-brand)); outline-offset: 0; border-color: rgb(var(--c-brand)); }
+  .input:disabled { background: rgb(var(--c-wash)); color: rgb(var(--c-ink-2)); }
+  .input[aria-invalid="true"] { border-color: rgb(var(--c-red)); }
+
+  select.input {
+    appearance: none;
+    padding-right: 2.25rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23474F59' stroke-width='1.8'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+  }
+  [data-contrast="high"] select.input {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23fff' stroke-width='1.8'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E");
+  }
+  .strip-select option { background: rgb(var(--c-page)); color: rgb(var(--c-ink)); }
+  .input-sm { min-height: 2rem; padding: 0.125rem 0.5rem; font-size: 0.875rem; line-height: 1.375rem; }
+  select.input-sm { padding-right: 1.75rem; background-position: right 0.5rem center; }
+
+  /* Tables ─ ruled like a register: a pale head in navy, and lines between the
+     columns as well as the rows. */
+  .table {
+    width: 100%;
+    border-collapse: collapse;
+    border: 1px solid rgb(var(--c-brand-line));
+    background: rgb(var(--c-page));
+    font-size: 0.875rem;
+    line-height: 1.3125rem;
+  }
+  /* :where keeps these as weak as one class, so that table-stack below, or a
+     utility on a cell, can override them. */
+  .table :where(th, td) { padding: 0.5625rem 0.75rem; text-align: left; vertical-align: top; }
+  .table :where(th:first-child, td:first-child) { padding-left: 1rem; }
+  .table :where(th:last-child, td:last-child) { padding-right: 1rem; }
+  .table :where(th:not(:first-child), td:not(:first-child)) { border-left: 1px solid rgb(var(--c-line)); }
+  .table :where(thead th) {
+    padding-top: 0.4375rem;
+    padding-bottom: 0.4375rem;
+    background: rgb(var(--c-wash));
+    border-bottom: 1px solid rgb(var(--c-brand-line));
+    color: rgb(var(--c-brand));
+    font-weight: 600;
+    vertical-align: bottom;
+  }
+  .table :where(tbody th) { font-weight: 600; }
+  .table :where(tbody td, tbody th) { border-bottom: 1px solid rgb(var(--c-line)); }
+  .table th[scope="rowgroup"] { padding-block: 0.3125rem; background: rgb(var(--c-ground)); color: rgb(var(--c-brand)); }
+  .table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .table :where(tfoot th, tfoot td) { border-top: 1px solid rgb(var(--c-brand-line)); background: rgb(var(--c-wash)); font-weight: 600; }
+
+  /* The narrowest phones: tighter columns, so that a register still fits. */
+  @media (max-width: 23.99rem) {
+    .table :where(th, td) { padding-inline: 0.5rem; }
+    .table :where(th:first-child, td:first-child) { padding-left: 0.75rem; }
+    .table :where(th:last-child, td:last-child) { padding-right: 0.75rem; }
+  }
+
+  /* On a phone, a table marked table-stack gives each row its own block. */
+  @media (max-width: 39.99rem) {
+    .table-stack, .table-stack > tbody { display: block; }
+    .table-stack > thead { display: none; }
+    .table-stack > tbody > tr { display: block; padding: 0.75rem 1rem; border-bottom: 1px solid rgb(var(--c-line)); }
+    .table-stack > tbody:last-child > tr:last-child { border-bottom-width: 0; }
+    .table-stack :where(tbody > tr > td, tbody > tr > th) { display: block; width: auto; padding: 0; border-width: 0; text-align: left; }
+    .table-stack th[scope="rowgroup"] { margin: -0.75rem -1rem; padding: 0.375rem 1rem; }
+  }
+
+  /* A scrolling frame for tables too wide for a phone. Positioned, so that
+     words kept for screen readers scroll with it and do not widen the page. */
+  .table-scroll { position: relative; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  /* Tags ─ triage colours are solid; everything else is an outline. */
+  .tag {
+    display: inline-block;
+    padding: 0 0.4375rem;
+    border: 1px solid rgb(var(--c-line-strong));
+    border-radius: 2px;
+    color: rgb(var(--c-ink-2));
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  /* On a navy or a red bar, a label is outlined in the bar's own text colour. */
+  :where(.box-head) .tag { border-color: currentColor; color: inherit; }
+  .tag-red { background: rgb(var(--c-red)); border-color: rgb(var(--c-red)); color: rgb(var(--c-on-red)); }
+  .tag-yellow { background: rgb(var(--c-yellow)); border-color: rgb(var(--c-yellow)); color: rgb(var(--c-on-yellow)); }
+  .tag-green { background: rgb(var(--c-green)); border-color: rgb(var(--c-green)); color: rgb(var(--c-on-green)); }
+  .box-urgent > .box-head .tag-red { border-color: currentColor; }
 }
-
-/* ═══════════════════════════════════════
-   National Tricolor Stripe (3px GIGW Bar)
-   ═══════════════════════════════════════ */
-
-.tricolor-stripe {
-  display: none;
-}
-
-/* Skip to Content for Screen Readers */
-.skip-to-content {
-  position: absolute;
-  top: -100px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: #11223F;
-  color: #FFFFFF;
-  padding: 0.5rem 1.25rem;
-  border: 2px solid #FF9933;
-  border-radius: 0 0 4px 4px;
-  font-weight: 700;
-  font-size: 0.8125rem;
-  z-index: 99999;
-}
-
-.skip-to-content:focus {
-  top: var(--sat);
-}
-
-/* Accessibility Focus Ring */
-*:focus-visible {
-  outline: 2.5px solid #1F3A6E !important;
-  outline-offset: 2px !important;
-}
-
-/* ═══════════════════════════════════════
-   Authentic Government UI Components
-   ═══════════════════════════════════════ */
 
 @layer utilities {
+  .tnum { font-variant-numeric: tabular-nums; }
 
   /* A full-screen overlay's padding, at least the safe area on each side:
      a dialog never opens under the status bar, a notch or the home indicator. */
@@ -192,174 +536,21 @@ html[data-platform="android"] .system-bar-backdrop--right { display: block; top:
   .p-safe-6 { padding: max(1.5rem, var(--sat)) max(1.5rem, var(--sar)) max(1.5rem, var(--sab)) max(1.5rem, var(--sal)); }
   .p-safe-8 { padding: max(2rem, var(--sat)) max(2rem, var(--sar)) max(2rem, var(--sab)) max(2rem, var(--sal)); }
 
-  /* Small header controls get a finger-sized target on touch screens
-     (WCAG 2.2 target size); a mouse keeps the compact strip. */
+  /* Small controls get a finger-sized target on touch screens (WCAG 2.2
+     target size); a mouse keeps the compact size. */
   @media (pointer: coarse) {
-    .touch-target {
-      min-height: 32px;
-      min-width: 32px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
+    .touch-target { min-height: 2.75rem; min-width: 2.75rem; }
+    .btn, .input { min-height: 2.75rem; }
+    .btn-sm, .input-sm { min-height: 2.25rem; }
   }
+}
 
-  /* Institutional Government Card (Clean, dense, structured) */
-  .surface-card,
-  .gov-card {
-    background: #FFFFFF;
-    border: 1px solid #CBD5E1;
-    border-radius: 6px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-    transition: border-color 0.15s ease;
-  }
+/* The phone's tab bar gets out of the way of the keyboard. */
+@media (max-width: 47.99rem) {
+  html[data-signed-in] { --tabbar-h: 3.5rem; }
+  body:has(input:focus, textarea:focus, select:focus) .tab-bar { display: none; }
+}
 
-  .surface-card:hover,
-  .gov-card:hover {
-    border-color: #94A3B8;
-  }
-
-  /* Government Card Header */
-  .gov-card-header {
-    background: #F8FAFC;
-    border-bottom: 1px solid #CBD5E1;
-    padding: 0.625rem 1rem;
-    font-size: 0.8125rem;
-    font-weight: 700;
-    color: #1F3A6E;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-
-  /* Status Badges with Clear Contrast */
-  .badge-red {
-    background: #FEF2F2;
-    color: #991B1B;
-    border: 1px solid #F87171;
-    font-weight: 700;
-    font-size: 0.6875rem;
-    padding: 0.125rem 0.5rem;
-    border-radius: 4px;
-  }
-
-  .badge-yellow,
-  .badge-amber {
-    background: #FFFBEB;
-    color: #92400E;
-    border: 1px solid #FCD34D;
-    font-weight: 700;
-    font-size: 0.6875rem;
-    padding: 0.125rem 0.5rem;
-    border-radius: 4px;
-  }
-
-  .badge-green {
-    background: #F0FDF4;
-    color: #166534;
-    border: 1px solid #86EFAC;
-    font-weight: 700;
-    font-size: 0.6875rem;
-    padding: 0.125rem 0.5rem;
-    border-radius: 4px;
-  }
-
-  .badge-blue {
-    background: #EFF6FF;
-    color: #1E40AF;
-    border: 1px solid #93C5FD;
-    font-weight: 700;
-    font-size: 0.6875rem;
-    padding: 0.125rem 0.5rem;
-    border-radius: 4px;
-  }
-
-  /* Government Action Buttons (Crisp 4px radius, authoritative) */
-  .gov-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.375rem;
-    font-weight: 700;
-    font-size: 0.8125rem;
-    padding: 0.5rem 1rem;
-    border-radius: 4px;
-    cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
-    border: 1px solid transparent;
-    text-decoration: none;
-    line-height: 1.25rem;
-  }
-
-  .gov-btn-primary {
-    background: #1F3A6E;
-    color: #FFFFFF;
-    border-color: #16294E;
-  }
-
-  .gov-btn-primary:hover:not(:disabled) {
-    background: #16294E;
-  }
-
-  .gov-btn-secondary {
-    background: #FFFFFF;
-    color: #1F3A6E;
-    border-color: #1F3A6E;
-  }
-
-  .gov-btn-secondary:hover:not(:disabled) {
-    background: #F1F5F9;
-  }
-
-  .gov-btn-danger {
-    background: #C53030;
-    color: #FFFFFF;
-    border-color: #991B1B;
-  }
-
-  .gov-btn-danger:hover:not(:disabled) {
-    background: #991B1B;
-  }
-
-  .gov-btn-ghost {
-    background: transparent;
-    color: #475569;
-    border-color: #CBD5E1;
-  }
-
-  .gov-btn-ghost:hover:not(:disabled) {
-    background: #F8FAFC;
-    color: #0F172A;
-  }
-
-  /* Government Data Table */
-  .gov-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.75rem;
-  }
-
-  .gov-table th {
-    background: #F1F5F9;
-    color: #1E293B;
-    font-weight: 700;
-    text-align: left;
-    padding: 0.5rem 0.75rem;
-    border: 1px solid #CBD5E1;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-
-  .gov-table td {
-    padding: 0.5rem 0.75rem;
-    border: 1px solid #E2E8F0;
-    color: #334155;
-  }
-
-  .gov-table tr:nth-child(even) {
-    background-color: #F8FAFC;
-  }
-
-  .gov-table tr:hover {
-    background-color: #F1F5F9;
-  }
+@media print {
+  .site-header, .menu-bar, .side-nav, .tab-bar, .site-footer, .no-print { display: none !important; }
 }

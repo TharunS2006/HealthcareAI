@@ -1,10 +1,7 @@
 /**
- * 403 — Not permitted.
- *
- * Where the route guard sends anyone who opens a page their role may not use.
- * It names what was asked for, the right it needs, who holds that right and
- * who the visitor is signed in as — so "wrong posting", "wrong role" and "not
- * signed in" read as three different problems, because they are.
+ * Where the route guard sends someone who opens a page their role may not use.
+ * It says which page, who may open it and who they are signed in as, so "wrong
+ * role" and "not signed in" do not look like the same problem.
  */
 
 'use client';
@@ -12,90 +9,62 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import GovPanel from '@/components/gov/GovPanel';
+import { Facts, Page, PageHead, Section } from '@/components/ui/Page';
+import { ROLE_HOME, STAFF_ROLES, can, requiredPermissionForRoute } from '@/lib/auth/permissions';
+import { roleName } from '@/lib/auth/roleNames';
+import { useSay } from '@/lib/hooks/useSay';
+import { screenName } from '@/lib/nav';
+import { centreLabel } from '@/lib/utils/facilityName';
 import { useAuthStore } from '@/stores/authStore';
-import {
-    ROLE_HOME,
-    ROLE_LABELS,
-    STAFF_ROLES,
-    can,
-    requiredPermissionForRoute,
-} from '@/lib/auth/permissions';
+import { useLanguageStore } from '@/stores/languageStore';
 
 function NotPermitted() {
-    const params = useSearchParams();
-    const from = params?.get('from') ?? '';
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const from = useSearchParams()?.get('from') ?? '';
     const session = useAuthStore(s => s.session);
     const needed = from ? requiredPermissionForRoute(from) : null;
     const holders = needed ? STAFF_ROLES.filter(r => can(r, needed)) : [];
     const signIn = `/staff/login${from ? `?next=${encodeURIComponent(from)}` : ''}`;
 
+    const facts: [string, string][] = [
+        ...(from ? [[say('Page', 'पृष्ठ', 'पान'), screenName(from, language) ?? from] as [string, string]] : []),
+        ...(holders.length > 0 ? [[say('Permitted roles', 'अनुमत भूमिकाएँ', 'परवानगी असलेल्या भूमिका'), holders.map(r => roleName(r, language)).join(', ')] as [string, string]] : []),
+        [
+            say('Signed in as', 'साइन इन', 'साइन इन'),
+            session ? `${session.name}, ${roleName(session.role, language)}, ${centreLabel(session.facilityId, session.facilityName ?? '', language)}` : say('Not signed in', 'साइन इन नहीं हैं', 'साइन इन केलेले नाही'),
+        ],
+    ];
+
     return (
-        <div className="max-w-2xl mx-auto px-4 py-10">
-            <GovPanel title="403 — Not permitted" meta="Access control">
-                <div className="space-y-4 text-sm text-slate-700">
-                    <p className="text-base font-bold text-[#1F3A6E]">
-                        {session ? 'Your role cannot open this page.' : 'Sign in with a staff account to open this page.'}
-                    </p>
-
-                    <table className="gov-table w-full text-xs">
-                        <tbody>
-                            {from && (
-                                <tr>
-                                    <th className="text-left w-44">Page requested</th>
-                                    <td className="font-mono">{from}</td>
-                                </tr>
-                            )}
-                            {needed && (
-                                <tr>
-                                    <th className="text-left">Right required</th>
-                                    <td className="font-mono">{needed}</td>
-                                </tr>
-                            )}
-                            {holders.length > 0 && (
-                                <tr>
-                                    <th className="text-left">Held by</th>
-                                    <td>{holders.map(r => ROLE_LABELS[r]).join(', ')}</td>
-                                </tr>
-                            )}
-                            <tr>
-                                <th className="text-left">You are signed in as</th>
-                                <td>
-                                    {session
-                                        ? `${session.name} — ${ROLE_LABELS[session.role]}, ${session.facilityName}`
-                                        : 'Not signed in'}
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-
-                    <div className="flex flex-wrap gap-2 pt-1">
-                        {session ? (
-                            <Link href={ROLE_HOME[session.role]} className="gov-btn gov-btn-primary text-xs">
-                                Go to my workspace
-                            </Link>
-                        ) : null}
-                        <Link href={signIn} className={`gov-btn ${session ? 'gov-btn-secondary' : 'gov-btn-primary'} text-xs`}>
-                            {session ? 'Sign in as a different user' : 'Staff sign in'}
-                        </Link>
-                        <Link href="/" className="gov-btn gov-btn-ghost text-xs">
-                            Citizen portal home
-                        </Link>
-                    </div>
-
-                    <p className="text-[11px] text-slate-600 border-t border-slate-200 pt-3">
-                        Access is decided by role and posting as configured in the permissions file. If your
-                        posting is wrong, ask the Super Admin to correct it in User Management.
-                    </p>
+        <Page>
+            <PageHead
+                title={session
+                    ? say('Access not permitted', 'प्रवेश की अनुमति नहीं', 'प्रवेशाची परवानगी नाही')
+                    : say('Staff login required', 'कर्मचारी लॉगिन आवश्यक', 'कर्मचारी लॉगिन आवश्यक')}
+            />
+            <Section className="max-w-[48rem]" title={say('Access details', 'प्रवेश विवरण', 'प्रवेश तपशील')}>
+                <Facts className="[--facts:7.5rem] sm:[--facts:11rem]" items={facts} />
+                <div className="mt-4 flex flex-wrap gap-2">
+                    {session && <Link href={ROLE_HOME[session.role]} className="btn btn-primary">{say('My work', 'मेरा काम', 'माझे काम')}</Link>}
+                    <Link href={signIn} className={`btn ${session ? '' : 'btn-primary'}`}>
+                        {session ? say('Sign in as another user', 'दूसरे उपयोगकर्ता के रूप में साइन इन', 'दुसऱ्या वापरकर्त्याने साइन इन') : say('Staff login', 'कर्मचारी लॉगिन', 'कर्मचारी लॉगिन')}
+                    </Link>
+                    <Link href="/" className="btn">{say('Home', 'मुख्य पृष्ठ', 'मुख्य पान')}</Link>
                 </div>
-            </GovPanel>
-        </div>
+                {session && (
+                    <p className="mt-4 text-sm text-ink-2">
+                        {say('For a correction in role or posting, contact the Super Admin.', 'भूमिका या तैनाती में सुधार के लिए सुपर एडमिन से संपर्क करें।', 'भूमिका किंवा नेमणुकीतील दुरुस्तीसाठी सुपर ॲडमिनशी संपर्क करा.')}
+                    </p>
+                )}
+            </Section>
+        </Page>
     );
 }
 
 export default function ForbiddenPage() {
     return (
-        <Suspense fallback={<div className="py-24 text-center text-xs text-slate-600">Loading…</div>}>
+        <Suspense fallback={<Page><p className="text-ink-2">Loading</p></Page>}>
             <NotPermitted />
         </Suspense>
     );

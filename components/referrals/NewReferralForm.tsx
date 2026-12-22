@@ -1,29 +1,38 @@
 /**
- * Raise a referral — patient, vitals, reason, urgency, and where to send it.
+ * Raise a referral: the patient, their vital signs, why, how urgent, and where
+ * to send them.
  *
- * The destination list is live: every candidate facility's capacity for
- * *this* patient, recomputed as the reason and vitals are typed, so an ANM does
- * not send a mother in pre-eclampsia to a CHC whose blood storage is down.
- * Facilities meeting every need are listed first, nearest first.
+ * The list of centres is live. Each one is checked against what this patient
+ * needs, and checked again as the reason and vital signs are typed, so a nurse
+ * does not send a mother with pre-eclampsia to a centre whose blood storage is
+ * down. Centres with everything needed come first, nearest first.
  */
 
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-import { useReferralStore } from '@/stores/referralStore';
-import { usePatientStore } from '@/stores/patientStore';
-import { useFacilityStore } from '@/stores/facilityStore';
-import type { StaffSession } from '@/stores/authStore';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
-import { requirementsFor } from '@/lib/capacity/requirements';
-import { defaultReferralTarget, referralTargets } from '@/lib/capacity/availability';
-import { useAvailability } from '@/lib/capacity/useAvailability';
 import FacilityAvailabilityList from '@/components/capacity/FacilityAvailabilityList';
-import type { Patient, ReferralRecord, TriagePriority, Vitals } from '@/types/patient';
+import VitalInput from '@/components/opd/VitalInput';
 import DataConsentFields from '@/components/shared/DataConsentFields';
+import { Segmented } from '@/components/ui/Choice';
+import Field, { FieldGroup } from '@/components/ui/Field';
+import { Notice } from '@/components/ui/Page';
+import { priorityWord } from '@/components/ui/Tag';
+import { defaultReferralTarget, referralTargets } from '@/lib/capacity/availability';
+import { requirementsFor } from '@/lib/capacity/requirements';
+import { useAvailability } from '@/lib/capacity/useAvailability';
 import { buildConsent, consentProblems, EMPTY_CONSENT, type ConsentDraft } from '@/lib/consent/dataConsent';
-
+import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { useSay } from '@/lib/hooks/useSay';
+import { TRANSPORT_MODES, transportWord } from '@/lib/referrals/words';
+import { remarks } from '@/lib/utils/sentences';
+import type { StaffSession } from '@/stores/authStore';
+import { useFacilityStore } from '@/stores/facilityStore';
+import { useLanguageStore } from '@/stores/languageStore';
+import { usePatientStore } from '@/stores/patientStore';
+import { useReferralStore } from '@/stores/referralStore';
+import type { Patient, ReferralRecord, TriagePriority, Vitals } from '@/types/patient';
 
 export interface ReferralFormPrefill {
     patientId?: string;
@@ -51,9 +60,6 @@ interface Props {
     submitSignal?: number;
 }
 
-const field = 'w-full px-2.5 py-1.5 text-[12px] bg-white border border-slate-300 rounded focus:ring-2 focus:ring-[#1F3A6E] focus:outline-none';
-const label = 'block text-[11px] font-bold text-slate-600 mb-0.5';
-
 /** A number within range, or undefined for a blank field; NaN signals invalid input. */
 function reading(raw: string, min: number, max: number): number | undefined {
     if (!raw.trim()) return undefined;
@@ -61,7 +67,18 @@ function reading(raw: string, min: number, max: number): number | undefined {
     return Number.isFinite(n) && n >= min && n <= max ? n : NaN;
 }
 
+const NAMES: Record<string, { en: string; hi: string; mr: string }> = {
+    spo2: { en: 'SpO2', hi: 'SpO2', mr: 'SpO2' },
+    pulse: { en: 'pulse', hi: 'नाड़ी', mr: 'नाडी' },
+    systolic: { en: 'systolic blood pressure', hi: 'सिस्टोलिक रक्तचाप', mr: 'सिस्टोलिक रक्तदाब' },
+    diastolic: { en: 'diastolic blood pressure', hi: 'डायस्टोलिक रक्तचाप', mr: 'डायस्टोलिक रक्तदाब' },
+    temperature: { en: 'temperature', hi: 'तापमान', mr: 'तापमान' },
+    rr: { en: 'respiratory rate', hi: 'श्वसन दर', mr: 'श्वसन दर' },
+};
+
 export default function NewReferralForm({ session, onCreated, onCancel, prefill, submitSignal }: Props) {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
     const create = useReferralStore(s => s.create);
     const patients = usePatientStore(s => s.patients);
     const loadPatients = usePatientStore(s => s.loadPatients);
@@ -85,9 +102,9 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
     const [patientId, setPatientId] = useState(prefill?.patientId ?? '');
     const [name, setName] = useState(prefill?.newPatient?.name ?? '');
     const [age, setAge] = useState(prefill?.newPatient?.age ?? '');
-    const [gender, setGender] = useState<'M' | 'F' | 'O'>(prefill?.newPatient?.gender ?? 'F');
+    const [gender, setGender] = useState<'M' | 'F' | 'O' | null>(prefill?.newPatient?.gender ?? null);
     const [village, setVillage] = useState(prefill?.newPatient?.village ?? '');
-    const [consentDraft, setConsentDraft] = useState<ConsentDraft>({ ...EMPTY_CONSENT, language: 'en', ...prefill?.consent });
+    const [consentDraft, setConsentDraft] = useState<ConsentDraft>({ ...EMPTY_CONSENT, language, ...prefill?.consent });
     const [spo2, setSpo2] = useState(prefill?.spo2 ?? '');
     const [pulse, setPulse] = useState(prefill?.pulse ?? '');
     const [systolic, setSystolic] = useState(prefill?.systolic ?? '');
@@ -108,7 +125,7 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
     }, [mode, myPatients, patientId]);
 
     const selected = mode === 'existing' ? myPatients.find(p => p.id === patientId) : undefined;
-    // A blank age is unknown, not zero — Number('') is 0, which would read as a newborn.
+    // A blank age is unknown, not zero: Number('') is 0, which would read as a newborn.
     const ageNum = mode === 'new' ? (age.trim() ? Number(age) : undefined) : selected?.age;
 
     const vitalsDraft: Vitals = {
@@ -140,10 +157,10 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
 
     const submit = async () => {
         setError(null);
-        if (!origin) return setError('Your session has no facility to refer from');
+        if (!origin) return setError(say('No facility is assigned to this account.', 'इस खाते को कोई केंद्र नहीं दिया गया है।', 'या खात्यास कोणतीही संस्था नेमून दिलेली नाही.'));
         const target = facilities.find(f => f.id === targetId);
-        if (!target) return setError('Choose where to refer the patient');
-        if (reason.trim().length < 3) return setError('Enter the clinical reason for referral');
+        if (!target) return setError(say('Select the facility to refer to.', 'रेफर करने के लिए केंद्र चुनें।', 'संदर्भित करायची संस्था निवडा.'));
+        if (reason.trim().length < 3) return setError(say('Enter the reason for referral.', 'रेफर का कारण भरें।', 'संदर्भाचे कारण भरा.'));
 
         const readings = {
             spo2: reading(spo2, 50, 100),
@@ -153,10 +170,10 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
             temperature: reading(temperature, 90, 110),
             rr: reading(respiratoryRate, 5, 80),
         };
-        if (readings.spo2 === undefined || readings.pulse === undefined) return setError('SpO2 and pulse are required');
+        if (readings.spo2 === undefined || readings.pulse === undefined) return setError(say('SpO2 and pulse are required.', 'SpO2 और नाड़ी आवश्यक हैं।', 'SpO2 आणि नाडी आवश्यक आहे.'));
         const bad = Object.entries(readings).find(([, v]) => Number.isNaN(v));
-        if (bad) return setError(`Check the ${bad[0]} reading — it is outside the plausible range`);
-        if ((systolic && !diastolic) || (!systolic && diastolic)) return setError('Enter both systolic and diastolic, or neither');
+        if (bad) return setError(say(`Check the ${NAMES[bad[0]].en}: that number is not possible.`, `${NAMES[bad[0]].hi} जाँचें: यह संख्या संभव नहीं।`, `${NAMES[bad[0]].mr} तपासा: हा आकडा शक्य नाही.`));
+        if ((systolic && !diastolic) || (!systolic && diastolic)) return setError(say('Enter both blood pressure readings, or neither.', 'रक्तचाप की दोनों संख्याएँ भरें, या कोई नहीं।', 'रक्तदाबाचे दोन्ही आकडे भरा, किंवा एकही नको.'));
 
         const vitals: Vitals = {
             spo2: readings.spo2,
@@ -174,10 +191,11 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
         try {
             if (mode === 'new') {
                 const n = Number(age);
-                if (name.trim().length < 2) throw new Error('Enter the patient\'s name');
-                if (!Number.isFinite(n) || n < 0 || n > 120) throw new Error('Enter an age between 0 and 120');
-                const consentGaps = consentProblems(consentDraft, n);
-                if (consentGaps.length > 0) throw new Error(consentGaps.join('; '));
+                if (name.trim().length < 2) throw new Error(say('Enter the patient’s name.', 'मरीज़ का नाम भरें।', 'रुग्णाचे नाव भरा.'));
+                if (!Number.isFinite(n) || n < 0 || n > 120) throw new Error(say('Enter an age from 0 to 120.', '0 से 120 तक की आयु भरें।', '0 ते 120 मधील वय भरा.'));
+                if (!gender) throw new Error(say('Select the patient’s sex.', 'मरीज़ का लिंग चुनें।', 'रुग्णाचे लिंग निवडा.'));
+                const consentGaps = consentProblems(consentDraft, n, true, language);
+                if (consentGaps.length > 0) throw new Error(remarks(consentGaps, language));
                 patient = {
                     id: `p-${session.facilityId}-${Date.now().toString(36)}`,
                     name: name.trim(),
@@ -199,14 +217,14 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
                 };
                 await addPatient(patient);
             } else {
-                if (!selected) throw new Error('Choose the patient');
+                if (!selected) throw new Error(say('Select the patient.', 'मरीज़ चुनें।', 'रुग्ण निवडा.'));
                 // The vitals taken for the referral are the patient's latest vitals.
                 patient = { ...selected, vitals, triageStatus: colour, triagePriority: priority, timestamp: new Date().toISOString() };
                 await updatePatient(patient);
             }
         } catch (e) {
             setBusy(false);
-            const message = e instanceof Error && !/IndexedDB|Database/i.test(e.message) ? e.message : 'Could not save the patient on this device';
+            const message = e instanceof Error && !/IndexedDB|Database/i.test(e.message) ? e.message : say('The patient could not be saved on this device.', 'मरीज़ इस डिवाइस पर सहेजा नहीं जा सका।', 'रुग्णाची नोंद या उपकरणावर जतन झाली नाही.');
             setError(message);
             return;
         }
@@ -229,7 +247,7 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
             toast.error(result.message);
             return;
         }
-        toast.success(`Referral ${result.value.id} created for ${patient.name}`);
+        toast.success(say(`Referral made for ${patient.name}`, `${patient.name} का रेफरल बना`, `${patient.name} यांचा संदर्भ तयार झाला`));
         onCreated(result.value);
     };
 
@@ -239,132 +257,128 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
         if (submitSignal) void submitRef.current();
     }, [submitSignal]);
 
+    const optional = say('optional', 'वैकल्पिक', 'ऐच्छिक');
+
     return (
         <form
-            className="border border-[#B9C5D6] bg-white"
+            noValidate
+            className="form-parts flush"
             onSubmit={e => {
                 e.preventDefault();
                 void submit();
             }}
         >
-            <div className="bg-[#1F3A6E] text-white px-3 py-2 flex items-center justify-between">
-                <h2 className="text-[13px] font-bold">New referral from {origin?.name ?? session.facilityName}</h2>
-                {onCancel && (
-                    <button type="button" onClick={onCancel} className="text-white/90 hover:text-white text-lg leading-none" aria-label="Cancel">×</button>
-                )}
-            </div>
-
-            <div className="p-3 space-y-3">
-                <fieldset className="space-y-2">
-                    <legend className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Patient</legend>
-                    <div className="flex gap-3 text-[12px]">
-                        <label className="flex items-center gap-1.5"><input type="radio" checked={mode === 'existing'} onChange={() => setMode('existing')} /> Registered here</label>
-                        <label className="flex items-center gap-1.5"><input type="radio" checked={mode === 'new'} onChange={() => setMode('new')} /> Register new patient</label>
-                    </div>
-                    {mode === 'existing' ? (
-                        myPatients.length === 0 ? (
-                            <p className="text-[11px] text-slate-600">No patients registered at this facility yet — register a new one.</p>
-                        ) : (
-                            <select value={patientId} onChange={e => setPatientId(e.target.value)} className={field} aria-label="Patient">
-                                {myPatients.map(p => (
-                                    <option key={p.id} value={p.id}>{p.name} — {p.age} y / {p.gender} · {p.village}</option>
-                                ))}
-                            </select>
-                        )
+            <FieldGroup title={say('Patient', 'मरीज़', 'रुग्ण')}>
+                <Segmented
+                    label={say('Registration', 'पंजीकरण', 'नोंदणी')}
+                    className="mb-4 max-w-md"
+                    value={mode}
+                    onChange={setMode}
+                    options={[
+                        { value: 'existing', label: say('Registered patient', 'पंजीकृत मरीज़', 'नोंदणीकृत रुग्ण') },
+                        { value: 'new', label: say('New patient', 'नया मरीज़', 'नवीन रुग्ण') },
+                    ]}
+                />
+                {mode === 'existing' ? (
+                    myPatients.length === 0 ? (
+                        <p className="text-ink-2">{say('No registered patients at this facility.', 'इस केंद्र पर कोई पंजीकृत मरीज़ नहीं।', 'या संस्थेत नोंदणीकृत रुग्ण नाहीत.')}</p>
                     ) : (
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                            <label className="col-span-2"><span className={label}>Name</span><input value={name} onChange={e => setName(e.target.value)} className={field} /></label>
-                            <label><span className={label}>Age (years)</span><input type="number" min={0} max={120} value={age} onChange={e => setAge(e.target.value)} className={field} /></label>
-                            <label>
-                                <span className={label}>Sex</span>
-                                <select value={gender} onChange={e => setGender(e.target.value as 'M' | 'F' | 'O')} className={field}>
-                                    <option value="F">Female</option>
-                                    <option value="M">Male</option>
-                                    <option value="O">Other</option>
-                                </select>
-                            </label>
-                            <label className="col-span-2 sm:col-span-4"><span className={label}>Village</span><input value={village} onChange={e => setVillage(e.target.value)} className={field} /></label>
-                            <div className="col-span-2 sm:col-span-4">
-                                <DataConsentFields idPrefix="nr" value={consentDraft} onChange={setConsentDraft} lang="en" />
-                            </div>
+                        <Field label={say('Name', 'नाम', 'नाव')} htmlFor="nr-patient">
+                            <select id="nr-patient" value={patientId} onChange={e => setPatientId(e.target.value)} className="input">
+                                {myPatients.map(p => <option key={p.id} value={p.id}>{p.name}, {p.age}, {p.village}</option>)}
+                            </select>
+                        </Field>
+                    )
+                ) : (
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-6 [.stacked_&]:grid-cols-6">
+                        <Field className="sm:col-span-6 [.stacked_&]:col-span-6" label={say('Full name', 'पूरा नाम', 'पूर्ण नाव')} htmlFor="nr-name">
+                            <input id="nr-name" autoComplete="off" value={name} onChange={e => setName(e.target.value)} className="input" />
+                        </Field>
+                        <Field className="sm:col-span-2 [.stacked_&]:col-span-2" label={say('Age (years)', 'आयु (वर्ष)', 'वय (वर्षे)')} htmlFor="nr-age">
+                            <input id="nr-age" type="number" inputMode="numeric" min={0} max={120} value={age} onChange={e => setAge(e.target.value)} className="input tnum" />
+                        </Field>
+                        <div className="sm:col-span-4 [.stacked_&]:col-span-4">
+                            <p id="nr-sex" className="label">{say('Sex', 'लिंग', 'लिंग')}</p>
+                            <Segmented
+                                labelledBy="nr-sex"
+                                value={gender}
+                                onChange={setGender}
+                                options={[
+                                    { value: 'F', label: say('Female', 'महिला', 'स्त्री') },
+                                    { value: 'M', label: say('Male', 'पुरुष', 'पुरुष') },
+                                    { value: 'O', label: say('Other', 'अन्य', 'इतर') },
+                                ]}
+                            />
                         </div>
+                        <Field className="sm:col-span-6 [.stacked_&]:col-span-6" label={say('Village', 'गाँव', 'गाव')} htmlFor="nr-village">
+                            <input id="nr-village" autoComplete="off" value={village} onChange={e => setVillage(e.target.value)} className="input" />
+                        </Field>
+                    </div>
+                )}
+            </FieldGroup>
+
+            {mode === 'new' && <DataConsentFields idPrefix="nr" value={consentDraft} onChange={setConsentDraft} lang={language} />}
+
+            <FieldGroup title={say('Vital signs', 'जाँच के आँकड़े', 'तपासणीचे आकडे')}>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3 [.stacked_&]:grid-cols-2">
+                    <VitalInput label="SpO2" unit="%" value={spo2} onChange={setSpo2} min={50} max={100} />
+                    <VitalInput label={say('Pulse', 'नाड़ी', 'नाडी')} unit={say('per min', 'प्रति मिनट', 'प्रति मि.')} value={pulse} onChange={setPulse} min={20} max={250} />
+                    <VitalInput label={say('Respiratory rate', 'श्वसन दर', 'श्वसन दर')} unit={say('per min', 'प्रति मिनट', 'प्रति मि.')} optional={optional} value={respiratoryRate} onChange={setRespiratoryRate} min={5} max={80} />
+                    <VitalInput label={say('BP, systolic', 'बीपी, सिस्टोलिक', 'बीपी, सिस्टोलिक')} unit="mmHg" optional={optional} value={systolic} onChange={setSystolic} min={50} max={260} />
+                    <VitalInput label={say('BP, diastolic', 'बीपी, डायस्टोलिक', 'बीपी, डायस्टोलिक')} unit="mmHg" optional={optional} value={diastolic} onChange={setDiastolic} min={30} max={160} />
+                    <VitalInput label={say('Temperature', 'तापमान', 'तापमान')} unit="°F" step="0.1" optional={optional} value={temperature} onChange={setTemperature} min={90} max={110} />
+                </div>
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                    <label className="flex min-h-[2.75rem] cursor-pointer items-center gap-2.5">
+                        <input type="checkbox" checked={pregnant} onChange={e => setPregnant(e.target.checked)} className="h-5 w-5" />
+                        {say('Pregnant', 'गर्भवती', 'गरोदर')}
+                    </label>
+                    {pregnant && (
+                        <label className="flex items-center gap-2">
+                            {say('Weeks', 'सप्ताह', 'आठवडे')}
+                            <input type="number" inputMode="numeric" min={4} max={44} value={weeks} onChange={e => setWeeks(e.target.value)} className="input tnum w-20" />
+                        </label>
                     )}
-                </fieldset>
+                </div>
+            </FieldGroup>
 
-                <fieldset className="space-y-2">
-                    <legend className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Vitals now</legend>
-                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                        <label><span className={label}>SpO2 % *</span><input inputMode="numeric" value={spo2} onChange={e => setSpo2(e.target.value)} className={field} /></label>
-                        <label><span className={label}>Pulse *</span><input inputMode="numeric" value={pulse} onChange={e => setPulse(e.target.value)} className={field} /></label>
-                        <label><span className={label}>BP sys</span><input inputMode="numeric" value={systolic} onChange={e => setSystolic(e.target.value)} className={field} /></label>
-                        <label><span className={label}>BP dia</span><input inputMode="numeric" value={diastolic} onChange={e => setDiastolic(e.target.value)} className={field} /></label>
-                        <label><span className={label}>Temp °F</span><input inputMode="decimal" value={temperature} onChange={e => setTemperature(e.target.value)} className={field} /></label>
-                        <label><span className={label}>Resp/min</span><input inputMode="numeric" value={respiratoryRate} onChange={e => setRespiratoryRate(e.target.value)} className={field} /></label>
-                    </div>
-                    <div className="flex items-center gap-3 text-[12px]">
-                        <label className="flex items-center gap-1.5"><input type="checkbox" checked={pregnant} onChange={e => setPregnant(e.target.checked)} /> Pregnant</label>
-                        {pregnant && (
-                            <label className="flex items-center gap-1.5">weeks <input inputMode="numeric" value={weeks} onChange={e => setWeeks(e.target.value)} className={`${field} w-16`} /></label>
-                        )}
-                    </div>
-                </fieldset>
+            <FieldGroup title={say('Reason for referral', 'रेफर का कारण', 'संदर्भाचे कारण')}>
+                <Field label={say('Findings and care required', 'निष्कर्ष और आवश्यक इलाज', 'निष्कर्ष व आवश्यक उपचार')} htmlFor="nr-reason">
+                    <textarea id="nr-reason" rows={3} value={reason} onChange={e => setReason(e.target.value)} className="input" />
+                </Field>
+                <p id="nr-urgency" className="label mt-4">{say('Priority', 'प्राथमिकता', 'प्राधान्य')}</p>
+                <Segmented
+                    labelledBy="nr-urgency"
+                    className="max-w-md"
+                    value={priority}
+                    onChange={setPriority}
+                    options={(['EMERGENCY', 'URGENT', 'ROUTINE'] as const).map(value => ({ value: value as TriagePriority, label: priorityWord(value, say) }))}
+                />
+            </FieldGroup>
 
-                <label className="block">
-                    <span className={label}>Reason for referral *</span>
-                    <textarea rows={3} value={reason} onChange={e => setReason(e.target.value)} className={field} placeholder="Findings, working diagnosis, what the patient needs" />
-                </label>
-
-                <fieldset>
-                    <legend className={label}>Urgency *</legend>
-                    <div className="grid grid-cols-3 gap-2">
-                        {(['ROUTINE', 'URGENT', 'EMERGENCY'] as const).map(p => (
-                            <label
-                                key={p}
-                                className={`flex items-center justify-center gap-1.5 border rounded px-2 py-2 text-[12px] font-bold cursor-pointer ${
-                                    priority === p
-                                        ? p === 'EMERGENCY' ? 'bg-red-600 text-white border-red-700' : p === 'URGENT' ? 'bg-amber-100 text-amber-900 border-amber-500' : 'bg-green-100 text-green-900 border-green-500'
-                                        : 'bg-white text-slate-700 border-slate-300'
-                                }`}
-                            >
-                                <input type="radio" className="sr-only" checked={priority === p} onChange={() => setPriority(p)} />
-                                {p === 'ROUTINE' ? 'Routine' : p === 'URGENT' ? 'Urgent' : 'Emergency'}
-                            </label>
-                        ))}
-                    </div>
-                </fieldset>
-
-                <label className="block">
-                    <span className={label}>Transport</span>
-                    <select value={transport} onChange={e => setTransport(e.target.value as ReferralRecord['transportMode'])} className={field}>
-                        <option value="AMBULANCE_108">108 Emergency ambulance</option>
-                        <option value="AMBULANCE_102">102 Janani Shishu (maternal / infant)</option>
-                        <option value="SELF">Self / family arranged</option>
-                        <option value="PUBLIC_TRANSPORT">State transport bus</option>
+            <FieldGroup title={say('Refer to', 'कहाँ रेफर करें', 'कोठे संदर्भित')} note={say('Availability as per the patient’s requirement', 'मरीज़ की ज़रूरत के अनुसार उपलब्धता', 'रुग्णाच्या गरजेनुसार उपलब्धता')}>
+                <FacilityAvailabilityList
+                    options={options}
+                    availabilityOf={availabilityOf}
+                    selectedId={targetId}
+                    onSelect={setTargetId}
+                    emptyText={say('No higher facility available.', 'उच्च स्तर का कोई केंद्र उपलब्ध नहीं।', 'वरिष्ठ संस्था उपलब्ध नाही.')}
+                />
+                <Field className="mt-4 max-w-xs" label={say('Transport', 'वाहन', 'वाहतूक')} htmlFor="nr-transport">
+                    <select id="nr-transport" value={transport} onChange={e => setTransport(e.target.value as ReferralRecord['transportMode'])} className="input">
+                        {TRANSPORT_MODES.map(mode => <option key={mode} value={mode}>{transportWord(mode, language)}{mode === 'AMBULANCE_102' && say(' (mothers and babies)', ' (माँ और बच्चे)', ' (माता व बालके)')}</option>)}
                     </select>
-                </label>
+                </Field>
+            </FieldGroup>
 
-                <div>
-                    <span className={label}>Refer to — live availability for this patient *</span>
-                    <FacilityAvailabilityList
-                        options={options}
-                        availabilityOf={availabilityOf}
-                        selectedId={targetId}
-                        onSelect={setTargetId}
-                        emptyText="No higher facility is configured."
-                    />
+            <div className="border-t border-brand-line px-4 py-4">
+                {error && <Notice tone="danger" role="alert" className="mb-4">{error}</Notice>}
+                <div className="flex flex-wrap gap-2">
+                    <button type="submit" disabled={busy} className="btn btn-primary btn-lg">{busy ? say('Saving', 'सहेज रहे हैं', 'जतन करत आहे') : say('Send referral', 'रेफरल भेजें', 'संदर्भ पाठवा')}</button>
+                    {onCancel && <button type="button" onClick={onCancel} className="btn btn-lg">{say('Cancel', 'रद्द करें', 'रद्द करा')}</button>}
                 </div>
-
-                {error && <p className="text-[12px] text-red-800 bg-red-50 border border-red-300 px-2 py-1" role="alert">{error}</p>}
-
-                <div className="flex gap-2">
-                    <button type="submit" disabled={busy} className="gov-btn gov-btn-primary text-[12px] font-bold disabled:opacity-50">
-                        {busy ? 'Saving…' : 'Create & send referral'}
-                    </button>
-                    {onCancel && <button type="button" onClick={onCancel} className="gov-btn gov-btn-secondary text-[12px]">Cancel</button>}
-                </div>
-                <p className="text-[11px] text-slate-600">
-                    Saved on this device first. It shows as <strong>Sent</strong> only once the referral network, or a user at the
-                    receiving facility, has confirmed it.
+                <p className="mt-2 max-w-text text-sm text-ink-2">
+                    {say('Saved on this device and sent when online.', 'इस डिवाइस पर सहेजा जाता है और ऑनलाइन होने पर भेजा जाता है।', 'या उपकरणावर जतन होतो व ऑनलाइन झाल्यावर पाठवला जातो.')}
                 </p>
             </div>
         </form>

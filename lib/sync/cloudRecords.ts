@@ -302,7 +302,7 @@ export type StoreResult =
 /**
  * Everything the district record store is currently holding.
  *
- * Backs the Data Inspector screen. Like fetchIncoming it is cloud-only with no
+ * Backs the Data verification screen. Like fetchIncoming it is cloud-only with no
  * local fallback, and a failure returns a reason rather than an empty store —
  * "the cloud has no records" and "I could not reach the cloud" are opposite
  * claims about the same screen, and only one of them is ever true.

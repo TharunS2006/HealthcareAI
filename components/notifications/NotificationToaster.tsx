@@ -12,10 +12,14 @@
 
 import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
+import Icon from '@/components/ui/Icon';
+import { PriorityTag } from '@/components/ui/Tag';
+import { useLanguageStore } from '@/stores/languageStore';
 import { useReferralStore } from '@/stores/referralStore';
 import type { StaffSession } from '@/stores/authStore';
 import type { NotificationRecord } from '@/types/referral';
-import { NOTIFICATION_LABELS, notificationTone } from '@/lib/notifications/labels';
+import { useSay } from '@/lib/hooks/useSay';
+import { notificationText, notificationTitle } from '@/lib/notifications/words';
 import { isAudibleAlert, playEmergencyAlert } from '@/lib/notifications/sound';
 
 interface Props {
@@ -25,7 +29,10 @@ interface Props {
 }
 
 export default function NotificationToaster({ session, mode = 'global', onOpenReferral }: Props) {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
     const notifications = useReferralStore(s => s.notifications);
+    const referrals = useReferralStore(s => s.referrals);
     const loaded = useReferralStore(s => s.loaded);
     const held = useReferralStore(s => s.heldAlerts);
     const seen = useRef<Set<string> | null>(null);
@@ -73,16 +80,19 @@ export default function NotificationToaster({ session, mode = 'global', onOpenRe
         }
         for (const n of fresh.slice(0, 3)) {
             const urgent = n.priority === 'EMERGENCY';
-            const show = urgent ? toast.error : toast.success;
-            show(`${NOTIFICATION_LABELS[n.type]}: ${n.message}`, { duration: urgent ? 9000 : 5000, id: n.id });
+            toast(<span><span className="block font-semibold">{notificationTitle(n.type, language)}</span>{notificationText(n, referrals.find(r => r.id === n.referral_id), language)}</span>, {
+                duration: urgent ? 9000 : 5000,
+                id: n.id,
+                icon: <Icon name="bell" className={`h-6 w-6 self-start ${urgent ? 'text-red' : 'text-brand'}`} />,
+            });
         }
-        if (fresh.length > 3) toast(`${fresh.length - 3} more notifications — see the bell`);
-    }, [notifications, loaded, session, mode]);
+        if (fresh.length > 3) toast(say(`Other new notifications: ${fresh.length - 3}`, `अन्य नई सूचनाएँ: ${fresh.length - 3}`, `इतर नवीन सूचना: ${fresh.length - 3}`));
+    }, [notifications, referrals, loaded, session, mode, language, say]);
 
     if (mode !== 'inline' || inline.length === 0) return null;
 
     return (
-        <div className="absolute top-2 right-2 z-30 w-[min(20rem,calc(100%-1rem))] space-y-1.5" aria-live="polite">
+        <div className="absolute inset-x-3 bottom-3 z-30 space-y-2 sm:left-auto sm:w-[25rem] sm:max-w-[calc(100%-1.5rem)]" aria-live="polite">
             {inline.map(n => (
                 <button
                     key={n.id}
@@ -91,13 +101,13 @@ export default function NotificationToaster({ session, mode = 'global', onOpenRe
                         setInline(prev => prev.filter(x => x.id !== n.id));
                         onOpenReferral?.(n.referral_id);
                     }}
-                    className={`w-full text-left border shadow-lg px-3 py-2 bg-white ${n.priority === 'EMERGENCY' ? 'border-red-400' : 'border-[#B9C5D6]'}`}
+                    className={`w-full rounded border bg-page px-3 py-2 text-left text-sm shadow-pop ${n.priority === 'EMERGENCY' ? 'border-red' : 'border-line-strong'}`}
                 >
-                    <span className={`text-[10px] font-bold px-1.5 py-0.5 border rounded ${notificationTone(n.type)}`}>
-                        {NOTIFICATION_LABELS[n.type]}
-                        {n.priority === 'EMERGENCY' ? ' · EMERGENCY' : ''}
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-semibold">
+                        {notificationTitle(n.type, language)}
+                        {n.priority === 'EMERGENCY' && <PriorityTag priority="EMERGENCY" />}
                     </span>
-                    <p className="text-[12px] text-slate-800 mt-1 leading-snug">{n.message}</p>
+                    <span className="block text-ink-2">{notificationText(n, referrals.find(r => r.id === n.referral_id), language)}</span>
                 </button>
             ))}
         </div>

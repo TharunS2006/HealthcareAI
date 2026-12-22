@@ -20,10 +20,12 @@ import { onOutboxChange, outboxSummary, type OutboxSummary } from '@/lib/sync/ou
 import { onVaultChange } from '@/lib/security/vault';
 import { unsentWarning } from '@/lib/sync/unsentWarning';
 import { onUnreadableChange, unreadableRecordCount } from '@/lib/db';
+import { useSay } from '@/lib/hooks/useSay';
 
 const CHECK_EVERY_MS = 60_000;
 
 export default function UnsentWarning() {
+    const say = useSay();
     const signedIn = useAuthStore(s => Boolean(s.session && !s.session.locked));
     const [summary, setSummary] = useState<OutboxSummary | null>(null);
     const [now, setNow] = useState(() => Date.now());
@@ -59,23 +61,47 @@ export default function UnsentWarning() {
     const damaged = signedIn ? unreadable : 0;
     if (!warning && damaged === 0) return null;
 
-    const records = warning ? `${warning.records} record${warning.records === 1 ? '' : 's'}` : '';
     return (
-        <div role="status" className="border-b border-amber-400 bg-amber-50 px-4 py-2 text-[0.8125rem] text-amber-950">
-            {warning && (
-                <p className="mx-auto max-w-6xl">
-                    <span className="font-bold">{records} made on this device {warning.records === 1 ? 'has' : 'have'} not reached the district service for {warning.hours} hours.</span>{' '}
-                    Until {warning.records === 1 ? 'it does, it exists' : 'they do, they exist'} only here: if this device is lost or broken,{' '}
-                    {warning.records === 1 ? 'it is' : 'they are'} lost with it. Connect to mobile data or Wi-Fi to upload.
-                    {warning.refused > 0 && ` ${warning.refused} of them ${warning.refused === 1 ? 'was' : 'were'} refused by the district service and will not go by waiting — tell your Medical Officer.`}
-                </p>
-            )}
-            {damaged > 0 && (
-                <p className="mx-auto max-w-6xl">
-                    <span className="font-bold">{damaged} stored record{damaged === 1 ? '' : 's'} on this device could not be opened</span>{' '}
-                    (damaged, or sealed with a key this device no longer holds). {damaged === 1 ? 'It is' : 'They are'} kept as {damaged === 1 ? 'it is' : 'they are'}, and left out of every list. Tell your Medical Officer; do not clear this device&rsquo;s data.
-                </p>
-            )}
+        <div role="status" className="border-b border-yellow bg-yellow-tint text-sm">
+            <div className="wrap space-y-1 py-2">
+                {warning && (
+                    <p>
+                        <strong className="font-semibold">
+                            {say(
+                                `Records not sent to the district service for ${warning.hours} hours: ${warning.records}.`,
+                                `${warning.hours} घंटे से जिला सेवा को न भेजे गए रिकॉर्ड: ${warning.records}।`,
+                                `${warning.hours} तासांपासून जिल्हा सेवेला न पाठवलेल्या नोंदी: ${warning.records}.`
+                            )}
+                        </strong>{' '}
+                        {say(
+                            'The only copy is on this device. Connect to mobile data or Wi-Fi to send them.',
+                            'इनकी एकमात्र प्रति इसी डिवाइस पर है। भेजने के लिए मोबाइल डेटा या वाई-फ़ाई से जुड़ें।',
+                            'त्यांची एकमेव प्रत याच उपकरणावर आहे. पाठवण्यासाठी मोबाइल डेटा किंवा वाय-फायला जोडा.'
+                        )}
+                        {warning.refused > 0 && ` ${say(
+                            `Not accepted by the district service: ${warning.refused}. Inform the Medical Officer.`,
+                            `जिला सेवा द्वारा अस्वीकृत: ${warning.refused}। चिकित्सा अधिकारी को सूचित करें।`,
+                            `जिल्हा सेवेने नाकारलेल्या: ${warning.refused}. वैद्यकीय अधिकाऱ्यांना कळवा.`
+                        )}`}
+                    </p>
+                )}
+                {damaged > 0 && (
+                    <p>
+                        <strong className="font-semibold">
+                            {say(
+                                `Records on this device that cannot be opened: ${damaged}.`,
+                                `इस डिवाइस के न खुलने वाले रिकॉर्ड: ${damaged}।`,
+                                `या उपकरणावरील न उघडणाऱ्या नोंदी: ${damaged}.`
+                            )}
+                        </strong>{' '}
+                        {say(
+                            'They are not deleted, and are left out of the lists. Inform the Medical Officer. Do not clear the data on this device.',
+                            'ये हटाए नहीं गए हैं, पर सूचियों में नहीं दिखते। चिकित्सा अधिकारी को सूचित करें। इस डिवाइस का डेटा न मिटाएँ।',
+                            'त्या हटवलेल्या नाहीत, पण याद्यांमध्ये दिसत नाहीत. वैद्यकीय अधिकाऱ्यांना कळवा. या उपकरणाचा डेटा पुसू नका.'
+                        )}
+                    </p>
+                )}
+            </div>
         </div>
     );
 }

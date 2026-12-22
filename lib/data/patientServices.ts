@@ -1,19 +1,12 @@
 /**
- * Patient-facing service awareness & entitlement data — NalamMesh.
+ * When clinics run and what is free, for the public pages and the assistant.
  *
- * the problem statement names "limited awareness of available services" and "affordability" as root
- * causes of poor rural access. This module supplies, per facility tier, the two things a
- * patient or ASHA worker actually needs and the app did not previously surface anywhere:
- *
- *   1. WHEN services run — recurring clinic/camp days (ANC, immunisation, NCD screening,
- *      specialist visit), with the NEXT date COMPUTED from today rather than written as a
- *      fixed calendar string. (A hardcoded date silently goes stale — the exact defect the
- *      follow-up recall screen had; see the nalammesh-quality-bar memory.)
- *   2. WHAT is free — plain-language entitlement facts (NHM/IPHS free-of-cost care, Ayushman
- *      Bharat PMJAY cover). This is DISPLAY-ONLY awareness content: it performs no scheme
- *      verification and calls no payment or eligibility API, by design.
- *
- * All data here is static seed content, so the screen works fully offline. */
+ * Clinic days belong to a level of care, not to one centre: they are the usual
+ * days under NHM/IPHS norms, and one table avoids inventing seven calendars.
+ * The dates shown are worked out from today, never written down here, because
+ * a written date goes stale. Everything here is fixed reference data, so the
+ * pages work with no network.
+ */
 
 import { FacilityType, MedicineStockItem } from '@/types/facility';
 
@@ -33,53 +26,63 @@ export interface ServiceScheduleEntry {
     label: Localized;
 }
 
-/**
- * Recurring clinic/camp schedule expected at each tier under NHM/IPHS norms.
- * Deliberately tier-keyed rather than per-facility: these are the standard service days
- * a patient can rely on at that tier, and keeping one table avoids inventing distinct
- * fake calendars for seven facilities. A facility's real operating hours still come from
- * its own `operatingHours` field; this table is the "which day is which clinic" layer. */
+/** The usual clinic days at each level. A centre's opening hours are in its own record. */
 export const TIER_SERVICE_SCHEDULE: Record<FacilityType, ServiceScheduleEntry[]> = {
     SC: [
         { key: 'sc-anc', weekday: 3, time: '9:00 AM – 12:00 PM',
-          label: { en: 'Antenatal (ANC) check-up day', hi: 'प्रसवपूर्व (ANC) जांच दिवस', mr: 'गरोदरपण (ANC) तपासणी दिवस' } },
+          label: { en: 'Antenatal clinic (ANC)', hi: 'प्रसवपूर्व जाँच (ANC)', mr: 'प्रसूतिपूर्व तपासणी (ANC)' } },
         { key: 'sc-imm', weekday: 5, time: '9:00 AM – 1:00 PM',
-          label: { en: 'Village immunisation day (VHND)', hi: 'ग्राम टीकाकरण दिवस (VHND)', mr: 'ग्राम लसीकरण दिवस (VHND)' } },
+          label: { en: 'Village Health and Nutrition Day', hi: 'ग्राम स्वास्थ्य एवं पोषण दिवस', mr: 'ग्राम आरोग्य व पोषण दिवस' } },
     ],
     PHC: [
         { key: 'phc-anc', weekday: 2, time: '9:00 AM – 1:00 PM',
-          label: { en: 'Antenatal (ANC) clinic', hi: 'प्रसवपूर्व (ANC) क्लिनिक', mr: 'गरोदरपण (ANC) चिकित्सालय' } },
+          label: { en: 'Antenatal clinic (ANC)', hi: 'प्रसवपूर्व जाँच (ANC)', mr: 'प्रसूतिपूर्व तपासणी (ANC)' } },
         { key: 'phc-imm', weekday: 4, time: '9:00 AM – 1:00 PM',
-          label: { en: 'Immunisation day', hi: 'टीकाकरण दिवस', mr: 'लसीकरण दिवस' } },
+          label: { en: 'Vaccination', hi: 'टीकाकरण', mr: 'लसीकरण' } },
         { key: 'phc-ncd', weekday: 1, time: '10:00 AM – 2:00 PM',
-          label: { en: 'NCD screening (BP / sugar)', hi: 'एनसीडी जांच (बीपी / शुगर)', mr: 'असंसर्गजन्य आजार तपासणी (बीपी / साखर)' } },
+          label: { en: 'NCD clinic (BP, diabetes)', hi: 'NCD क्लिनिक (बीपी, मधुमेह)', mr: 'NCD क्लिनिक (बीपी, मधुमेह)' } },
     ],
     CHC: [
         { key: 'chc-anc', weekday: 2, time: '9:00 AM – 2:00 PM',
-          label: { en: 'High-risk ANC & obstetric clinic', hi: 'उच्च जोखिम ANC व प्रसूति क्लिनिक', mr: 'उच्च जोखीम ANC व प्रसूती चिकित्सालय' } },
+          label: { en: 'High-risk pregnancy clinic', hi: 'उच्च जोखिम गर्भावस्था क्लिनिक', mr: 'अतिजोखीम गरोदरपण तपासणी' } },
         { key: 'chc-spec', weekday: 5, time: '10:00 AM – 3:00 PM',
-          label: { en: 'Visiting specialist clinic', hi: 'विज़िटिंग विशेषज्ञ क्लिनिक', mr: 'भेट देणारे तज्ज्ञ चिकित्सालय' } },
+          label: { en: 'Specialist clinic', hi: 'विशेषज्ञ क्लिनिक', mr: 'तज्ज्ञ तपासणी' } },
         { key: 'chc-imm', weekday: 4, time: '9:00 AM – 1:00 PM',
-          label: { en: 'Immunisation day', hi: 'टीकाकरण दिवस', mr: 'लसीकरण दिवस' } },
+          label: { en: 'Vaccination', hi: 'टीकाकरण', mr: 'लसीकरण' } },
     ],
     SDH: [
         { key: 'sdh-spec', weekday: 1, time: '9:00 AM – 4:00 PM',
-          label: { en: 'Specialist OPD (OB-GYN, Paediatrics)', hi: 'विशेषज्ञ ओपीडी (स्त्री रोग, बाल रोग)', mr: 'तज्ज्ञ ओपीडी (स्त्रीरोग, बालरोग)' } },
+          label: { en: 'Gynaecology and paediatrics', hi: 'स्त्री रोग व बाल रोग', mr: 'स्त्रीरोग व बालरोग' } },
         { key: 'sdh-surg', weekday: 4, time: '9:00 AM – 1:00 PM',
-          label: { en: 'Planned surgery day', hi: 'नियोजित सर्जरी दिवस', mr: 'नियोजित शस्त्रक्रिया दिवस' } },
+          label: { en: 'Planned surgery', hi: 'नियोजित सर्जरी', mr: 'नियोजित शस्त्रक्रिया' } },
     ],
     DH: [
         { key: 'dh-spec', weekday: 1, time: '9:00 AM – 4:00 PM',
-          label: { en: 'Multi-specialty OPD (daily)', hi: 'मल्टी-स्पेशलिटी ओपीडी (प्रतिदिन)', mr: 'बहु-विशेषज्ञ ओपीडी (दररोज)' } },
+          label: { en: 'All specialities (all working days)', hi: 'सभी विशेषज्ञ (सभी कार्य दिवस)', mr: 'सर्व तज्ज्ञ (सर्व कामकाजाचे दिवस)' } },
         { key: 'dh-dial', weekday: 3, time: '8:00 AM – 2:00 PM',
-          label: { en: 'Dialysis & NCD clinic', hi: 'डायलिसिस व एनसीडी क्लिनिक', mr: 'डायलिसिस व एनसीडी चिकित्सालय' } },
+          label: { en: 'Dialysis and NCD clinic', hi: 'डायलिसिस व NCD क्लिनिक', mr: 'डायलिसिस व NCD क्लिनिक' } },
     ],
 };
 
-/**
- * The next calendar date on or after `from` that falls on `weekday`.
- * If `from` is already that weekday, `from` itself is returned (today's clinic still counts).
- * Returned date is normalised to local midnight so downstream formatting is stable. */
+/** "9:00 AM – 1:00 PM" as people say it: "9 am to 1 pm", "सकाळी 9 ते दुपारी 1". */
+export function clinicHours(time: string, language: keyof Localized): string {
+    const [from, to] = time.split('–').map(part => part.trim());
+    const spoken = (part: string) => {
+        const [, hour, minutes, half] = /^(\d+):(\d+) (AM|PM)$/.exec(part) ?? [];
+        if (!hour) return part;
+        const clock = minutes === '00' ? hour : `${hour}:${minutes}`;
+        if (language === 'en') return `${clock} ${half.toLowerCase()}`;
+        const morning = half === 'AM';
+        const evening = half === 'PM' && Number(hour) >= 4 && Number(hour) < 12;
+        const partOfDay = language === 'hi'
+            ? (morning ? 'सुबह' : evening ? 'शाम' : 'दोपहर')
+            : (morning ? 'सकाळी' : evening ? 'संध्याकाळी' : 'दुपारी');
+        return `${partOfDay} ${clock}`;
+    };
+    if (!to) return time;
+    return language === 'en' ? `${spoken(from)} to ${spoken(to)}` : language === 'hi' ? `${spoken(from)} से ${spoken(to)} बजे` : `${spoken(from)} ते ${spoken(to)}`;
+}
+
 /**
  * The next calendar date on which a given weekday falls, counting from today.
  *
@@ -94,51 +97,60 @@ export function nextOccurrence(weekday: number, from: Date = new Date()): Date {
     return d;
 }
 
+/** One thing a patient does not pay for: what it is, and the terms in a sentence. */
+export interface Entitlement extends Localized {
+    what: Localized;
+}
+
 export interface EntitlementFacts {
     /** Care at a public facility of this tier is free of user charge under NHM/IPHS. */
     freeAtPublicFacility: boolean;
-    /** Plain-language lines shown to the patient. */
-    lines: Localized[];
+    lines: Entitlement[];
 }
 
 /**
- * Entitlement facts by tier. Public-facility OPD, drugs on the essential list, ANC, and
- * immunisation are free of charge under the National Health Mission at every tier; PMJAY
- * cover for admission/secondary care becomes relevant from CHC upward. These are factual
- * awareness statements, not a coverage determination for any individual. */
-/**
- * What a patient is entitled to at a given facility tier.
+ * What a patient is entitled to at a given facility tier. General facts, not a
+ * decision about any one person's cover.
  *
- * Tier-gated on purpose: PMJAY empanelment and specialist services exist at CHC and
- * above, so promising them at a sub-centre would send someone to the wrong place.
+ * OPD, essential medicines, antenatal care and immunisation are free at every
+ * tier under the National Health Mission. PMJAY cover is for hospital
+ * treatment, so it is listed from CHC up: promising it at a sub-centre would
+ * send someone to the wrong place.
  */
 export function getEntitlements(tier: FacilityType): EntitlementFacts {
-    const freeCore: Localized[] = [
-        { en: 'OPD consultation is free of charge at this public facility (NHM).',
-          hi: 'इस सरकारी केंद्र पर ओपीडी परामर्श निःशुल्क है (एनएचएम)।',
-          mr: 'या शासकीय केंद्रावर ओपीडी सल्ला मोफत आहे (एनएचएम).' },
-        { en: 'Essential medicines on the IPHS list are dispensed free.',
-          hi: 'आईपीएचएस सूची की आवश्यक दवाएं निःशुल्क दी जाती हैं।',
-          mr: 'आयपीएचएस यादीतील अत्यावश्यक औषधे मोफत दिली जातात.' },
-        { en: 'Antenatal (ANC) care and child immunisation are free.',
-          hi: 'प्रसवपूर्व (ANC) देखभाल और बच्चों का टीकाकरण निःशुल्क है।',
-          mr: 'गरोदरपण (ANC) काळजी व बालकांचे लसीकरण मोफत आहे.' },
+    const lines: Entitlement[] = [
+        {
+            what: { en: 'OPD consultation', hi: 'ओपीडी परामर्श', mr: 'ओपीडी सल्ला' },
+            en: 'Free at all government health facilities.',
+            hi: 'सभी सरकारी स्वास्थ्य केंद्रों पर नि:शुल्क।',
+            mr: 'सर्व शासकीय आरोग्य संस्थांमध्ये मोफत.',
+        },
+        {
+            what: { en: 'Essential medicines', hi: 'आवश्यक दवाएँ', mr: 'अत्यावश्यक औषधे' },
+            en: 'Free, as per the IPHS essential medicines list.',
+            hi: 'IPHS आवश्यक दवा सूची के अनुसार नि:शुल्क।',
+            mr: 'IPHS अत्यावश्यक औषध यादीनुसार मोफत.',
+        },
+        {
+            what: { en: 'Maternal and child health', hi: 'मातृ एवं शिशु स्वास्थ्य', mr: 'माता व बाल आरोग्य' },
+            en: 'Antenatal check-ups (ANC) and child vaccination are free.',
+            hi: 'प्रसवपूर्व जाँच (ANC) और बच्चों का टीकाकरण नि:शुल्क।',
+            mr: 'प्रसूतिपूर्व तपासणी (ANC) व बालकांचे लसीकरण मोफत.',
+        },
+        {
+            what: { en: 'Ambulance', hi: 'एम्बुलेंस', mr: 'रुग्णवाहिका' },
+            en: '108 and 102 are free, including transfer to a higher facility on referral.',
+            hi: '108 व 102 नि:शुल्क, रेफर होने पर बड़े अस्पताल तक भी।',
+            mr: '108 व 102 मोफत, संदर्भित केल्यास मोठ्या रुग्णालयापर्यंतही.',
+        },
     ];
-    const pmjay: Localized = {
-        en: 'Admission & secondary care covered up to ₹5 lakh/year under Ayushman Bharat (PMJAY) — carry your PMJAY / ABHA card.',
-        hi: 'आयुष्मान भारत (PMJAY) के तहत भर्ती व द्वितीयक देखभाल ₹5 लाख/वर्ष तक कवर — अपना PMJAY / ABHA कार्ड साथ रखें।',
-        mr: 'आयुष्मान भारत (PMJAY) अंतर्गत रुग्णालयीन व दुय्यम सेवा ₹5 लाख/वर्षापर्यंत कव्हर — आपले PMJAY / ABHA कार्ड सोबत ठेवा.',
-    };
-    const referralNote: Localized = {
-        en: 'If referred to a higher centre, transport by 108/102 ambulance is free.',
-        hi: 'उच्च केंद्र रेफर होने पर 108/102 एम्बुलेंस से परिवहन निःशुल्क है।',
-        mr: 'वरच्या केंद्रात संदर्भित केल्यास 108/102 रुग्णवाहिकेने वाहतूक मोफत आहे.',
-    };
-
-    const lines = [...freeCore, referralNote];
-    // PMJAY admission cover is meaningful where inpatient/secondary care exists.
     if (tier === 'CHC' || tier === 'SDH' || tier === 'DH') {
-        lines.splice(3, 0, pmjay);
+        lines.splice(3, 0, {
+            what: { en: 'Hospital treatment', hi: 'अस्पताल में उपचार', mr: 'रुग्णालयातील उपचार' },
+            en: 'Up to ₹5 lakh per family per year under Ayushman Bharat (PMJAY), on production of the PMJAY or ABHA card.',
+            hi: 'आयुष्मान भारत (PMJAY) के अंतर्गत प्रति परिवार प्रति वर्ष ₹5 लाख तक, PMJAY या ABHA कार्ड दिखाने पर।',
+            mr: 'आयुष्मान भारत (PMJAY) अंतर्गत प्रति कुटुंब प्रति वर्ष ₹5 लाखांपर्यंत, PMJAY किंवा ABHA कार्ड दाखवल्यावर.',
+        });
     }
     return { freeAtPublicFacility: true, lines };
 }
@@ -147,7 +159,8 @@ export interface FreeMedicineSummary {
     total: number;
     inStock: number;
     /** A few representative in-stock free essential medicine names. */
-    sample: string[];
+    /** What is in stock, by name. */
+    names: string[];
 }
 
 /**
@@ -166,6 +179,6 @@ export function freeEssentialMedicinesAt(
     return {
         total: atFacility.length,
         inStock: inStock.length,
-        sample: inStock.slice(0, 4).map(m => m.name),
+        names: inStock.map(m => m.name),
     };
 }

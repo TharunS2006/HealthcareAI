@@ -265,7 +265,7 @@ for (const [priority] of EXPECTED) {
     check(`a ${priority} referral uploads`, res.ok, JSON.stringify(res));
 }
 
-// ── 6. The Data Inspector sees what was actually uploaded ────────────────────
+// ── 6. The Data verification page sees what was actually uploaded ───────────
 // This is the screen a judge is shown to check the offline-to-cloud claim, so
 // the thing under test is not "the endpoint responds" but "the record I just
 // sent from this device is in there, whole".

@@ -69,7 +69,7 @@ export function renderAnswer(text: string): ReactNode {
         const heading = /^#{1,6}\s+(.*)$/.exec(line);
         if (heading) {
             return (
-                <p key={key} className="mt-1.5 font-semibold text-gov-navy-dark">
+                <p key={key} className="mt-1.5 font-semibold">
                     {withBold(heading[1], key)}
                 </p>
             );
@@ -80,7 +80,7 @@ export function renderAnswer(text: string): ReactNode {
         if (bullet) {
             return (
                 <p key={key} className="flex gap-1.5 pl-1">
-                    <span aria-hidden="true" className="text-slate-500">
+                    <span aria-hidden="true" className="text-ink-2">
                         •
                     </span>
                     <span>{withBold(bullet[1], key)}</span>
@@ -94,7 +94,7 @@ export function renderAnswer(text: string): ReactNode {
         if (numbered) {
             return (
                 <p key={key} className="flex gap-1.5 pl-1">
-                    <span className="font-semibold tabular-nums text-slate-600">{numbered[1]}.</span>
+                    <span className="font-semibold tabular-nums">{numbered[1]}.</span>
                     <span>{withBold(numbered[2], key)}</span>
                 </p>
             );

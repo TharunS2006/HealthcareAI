@@ -24,7 +24,7 @@
 export type ConsentBasis = 'CONSENT' | 'GUARDIAN_CONSENT' | 'MEDICAL_EMERGENCY';
 export type NoticeLanguage = 'en' | 'hi' | 'mr';
 
-export const NOTICE_VERSION = '2026-10-draft-1';
+export const NOTICE_VERSION = '2026-12-draft-2';
 /** Under the Act a child is anyone under 18; their consent is a parent's or lawful guardian's. */
 export const ADULT_AGE = 18;
 
@@ -58,29 +58,29 @@ type Problem = 'CHOOSE' | 'NEED_CONSENT' | 'MINOR' | 'GUARDIAN_NAME' | 'GUARDIAN
 
 const PROBLEM_TEXT: Record<Problem, Record<NoticeLanguage, string>> = {
     CHOOSE: {
-        en: 'Data notice — choose how the patient’s data may be recorded',
-        hi: 'डेटा सूचना — चुनें कि रोगी का डेटा किस आधार पर दर्ज होगा',
-        mr: 'डेटा सूचना — रुग्णाची माहिती कोणत्या आधारावर नोंदवायची ते निवडा',
+        en: 'Consent: choose who agreed to the record being kept',
+        hi: 'सहमति: चुनें कि रिकॉर्ड रखने की सहमति किसने दी',
+        mr: 'संमती: नोंद ठेवण्यास कोणी संमती दिली ते निवडा',
     },
     NEED_CONSENT: {
-        en: 'Data notice — read the notice and record the patient’s or guardian’s consent',
-        hi: 'डेटा सूचना — सूचना पढ़कर रोगी या अभिभावक की सहमति दर्ज करें',
-        mr: 'डेटा सूचना — सूचना वाचून रुग्णाची किंवा पालकांची संमती नोंदवा',
+        en: 'Consent: read the notice out, and record whether the patient or a guardian agrees',
+        hi: 'सहमति: सूचना पढ़कर सुनाएँ, और रोगी या अभिभावक की सहमति दर्ज करें',
+        mr: 'संमती: सूचना वाचून दाखवा, आणि रुग्णाची किंवा पालकांची संमती नोंदवा',
     },
     MINOR: {
-        en: `Data notice — the patient is under ${ADULT_AGE}; a parent or guardian must consent`,
-        hi: `डेटा सूचना — रोगी ${ADULT_AGE} वर्ष से कम है; माता-पिता या अभिभावक की सहमति आवश्यक है`,
-        mr: `डेटा सूचना — रुग्ण ${ADULT_AGE} वर्षांखालील आहे; पालक किंवा संरक्षकांची संमती आवश्यक आहे`,
+        en: `Consent: the patient is under ${ADULT_AGE}, so a parent or guardian must agree`,
+        hi: `सहमति: रोगी ${ADULT_AGE} वर्ष से कम है, इसलिए माता-पिता या अभिभावक की सहमति चाहिए`,
+        mr: `संमती: रुग्ण ${ADULT_AGE} वर्षांखालील आहे, म्हणून पालक किंवा संरक्षकांची संमती हवी`,
     },
     GUARDIAN_NAME: {
-        en: 'Data notice — the parent’s or guardian’s name',
-        hi: 'डेटा सूचना — माता-पिता या अभिभावक का नाम',
-        mr: 'डेटा सूचना — पालक किंवा संरक्षकाचे नाव',
+        en: 'Consent: the parent’s or guardian’s name',
+        hi: 'सहमति: माता-पिता या अभिभावक का नाम',
+        mr: 'संमती: पालक किंवा संरक्षकाचे नाव',
     },
     GUARDIAN_RELATION: {
-        en: 'Data notice — their relationship to the patient',
-        hi: 'डेटा सूचना — रोगी से उनका संबंध',
-        mr: 'डेटा सूचना — रुग्णाशी त्यांचे नाते',
+        en: 'Consent: how they are related to the patient',
+        hi: 'सहमति: रोगी से उनका संबंध',
+        mr: 'संमती: रुग्णाशी त्यांचे नाते',
     },
 };
 
@@ -143,7 +143,7 @@ export const LANGUAGE_NAME: Record<NoticeLanguage, string> = { en: 'English', hi
  */
 export const NOTICE: Record<NoticeLanguage, { title: string; points: string[] }> = {
     en: {
-        title: 'Your health record — notice',
+        title: 'About your health record',
         points: [
             'This health centre records your name, age, sex and village, your phone and ABHA numbers if you give them, and your health readings and treatment.',
             'They are used only for your care: to treat you here, to send your record ahead if you are referred to another hospital, and for health reports that do not name you.',
@@ -153,17 +153,17 @@ export const NOTICE: Record<NoticeLanguage, { title: string; points: string[] }>
         ],
     },
     hi: {
-        title: 'आपका स्वास्थ्य रिकॉर्ड — सूचना',
+        title: 'आपके स्वास्थ्य रिकॉर्ड के बारे में',
         points: [
             'यह स्वास्थ्य केंद्र आपका नाम, उम्र, लिंग और गाँव, यदि आप दें तो आपका फ़ोन नंबर और आभा (ABHA) नंबर, तथा आपकी स्वास्थ्य जाँच और इलाज की जानकारी दर्ज करता है।',
             'इसका उपयोग केवल आपके इलाज के लिए होता है: यहाँ इलाज करने, किसी दूसरे अस्पताल भेजे जाने पर आपका रिकॉर्ड पहले से भेजने, और ऐसी स्वास्थ्य रिपोर्टों के लिए जिनमें आपका नाम नहीं होता।',
-            'आपका रिकॉर्ड केवल आपका इलाज करने वाले स्वास्थ्य कर्मचारी और ज़िला स्वास्थ्य अधिकारी देख सकते हैं। ज़िला सिस्टम पर इसे किसने खोला, यह दर्ज होता है।',
+            'आपका रिकॉर्ड केवल आपका इलाज करने वाले स्वास्थ्य कर्मचारी और जिला स्वास्थ्य अधिकारी देख सकते हैं। जिला सिस्टम पर इसे किसने खोला, यह दर्ज होता है।',
             'इसी केंद्र पर आप अपना रिकॉर्ड देखने या सुधारने, अपनी सहमति वापस लेने, या शिकायत करने के लिए कह सकते हैं। आप भारतीय डेटा संरक्षण बोर्ड (Data Protection Board of India) से भी शिकायत कर सकते हैं।',
             'मना करने पर भी आपका इलाज होगा। तब आपकी जाँच की जानकारी कागज़ पर लिखी जाएगी।',
         ],
     },
     mr: {
-        title: 'तुमची आरोग्य नोंद — सूचना',
+        title: 'तुमच्या आरोग्य नोंदीबद्दल',
         points: [
             'हे आरोग्य केंद्र तुमचे नाव, वय, लिंग आणि गाव, तुम्ही दिल्यास तुमचा फोन नंबर आणि आभा (ABHA) क्रमांक, तसेच तुमच्या आरोग्य तपासण्या आणि उपचारांची माहिती नोंदवते.',
             'ही माहिती फक्त तुमच्या उपचारांसाठी वापरली जाते: येथे उपचार करण्यासाठी, दुसऱ्या रुग्णालयात पाठवल्यास तुमची नोंद आधीच पाठवण्यासाठी, आणि तुमचे नाव नसलेल्या आरोग्य अहवालांसाठी.',

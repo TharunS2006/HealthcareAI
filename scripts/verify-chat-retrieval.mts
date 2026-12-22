@@ -48,6 +48,9 @@ const ask = (q: string, role = 'MO', language: Language = 'en') =>
  */
 type Case = { q: string; expect: RegExp; why: string };
 
+/** What the worker is given: the words, and the screen the answer links to. */
+const given = (a: { text: string; link?: { href: string } }) => (a.link ? `${a.text} [${a.link.href}]` : a.text);
+
 const CASES: Case[] = [
     // ── referral routing: the intent that was completely dead ───────────────
     {
@@ -79,12 +82,12 @@ const CASES: Case[] = [
     // ── danger signs ────────────────────────────────────────────────────────
     {
         q: 'What SpO2 counts as a danger sign?',
-        expect: /SpO2 < 90%/,
+        expect: /SpO2 below 90%/,
         why: 'thresholds by vital name',
     },
     {
         q: 'What is the danger sign for pulse?',
-        expect: /HR > 130/,
+        expect: /Pulse above 130/,
         why: '"pulse" rather than "heart rate"',
     },
 
@@ -113,12 +116,12 @@ const CASES: Case[] = [
     },
     {
         q: 'When is the ANC clinic?',
-        expect: /Antenatal/i,
+        expect: /Antenatal clinic \(ANC\)/,
         why: 'a clinic day asked without the word "day"',
     },
     {
         q: 'When is the next immunisation day?',
-        expect: /Immunisation/i,
+        expect: /Vaccination/,
         why: 'the phrasing on the wall poster',
     },
 
@@ -147,7 +150,7 @@ for (const c of CASES) {
     const a = ask(c.q);
     if (!a) {
         fail(`"${c.q}"`, `returned null — ${c.why}`);
-    } else if (!c.expect.test(a.text)) {
+    } else if (!c.expect.test(given(a))) {
         fail(`"${c.q}"`, `wrong intent answered (${c.why}): ${JSON.stringify(a.text.slice(0, 120))}`);
     } else {
         pass(`"${c.q}"`);
@@ -192,7 +195,7 @@ for (const { a, b } of PAIRS) {
     for (const c of [a, b]) {
         const got = ask(c.q);
         if (!got) fail(`"${c.q}"`, `returned null — ${c.why}`);
-        else if (!c.expect.test(got.text)) {
+        else if (!c.expect.test(given(got))) {
             fail(`"${c.q}"`, `${c.why}; got ${JSON.stringify(got.text.slice(0, 120))}`);
         } else pass(`"${c.q}" → ${c.why.split(' —')[0]}`);
     }
@@ -204,15 +207,16 @@ for (const { a, b } of PAIRS) {
 // wastes the one question they asked. The looser matcher must not bypass this.
 
 console.log('\nNavigation stays scoped to the role that has the screen:');
-const asha = ask('Where is the pre-arrival board?', 'ASHA');
-if (asha === null) {
-    pass('an ASHA is not sent to the receiving-facility board');
-} else {
-    fail('an ASHA is not sent to the receiving-facility board', `got ${JSON.stringify(asha.text)}`);
-}
-for (const role of ['ANM', 'MO', 'DHO']) {
+// The permission matrix decides who has it (lib/auth/permissions.ts), and the
+// menu and the assistant both read that.
+for (const role of ['ASHA', 'ANM']) {
     const got = ask('Where is the pre-arrival board?', role);
-    if (got && /\/incoming/.test(got.text)) pass(`${role} is given the board`);
+    if (got === null) pass(`an ${role} is not sent to the receiving-facility board`);
+    else fail(`an ${role} is not sent to the receiving-facility board`, `got ${JSON.stringify(got.text)}`);
+}
+for (const role of ['MO', 'HOSPITAL_ADMIN', 'DHO']) {
+    const got = ask('Where is the pre-arrival board?', role);
+    if (got && /\/incoming/.test(given(got))) pass(`${role} is given the board`);
     else fail(`${role} is given the board`, `got ${got ? JSON.stringify(got.text) : 'null'}`);
 }
 
@@ -226,7 +230,7 @@ for (const role of ['ANM', 'MO', 'DHO']) {
 console.log('\nA greeting gets an orientation, not a dead end:');
 for (const hello of ['hi', 'Hello', 'hii', 'hey there', 'Namaste', 'good morning', 'नमस्ते', 'help']) {
     const got = ask(hello);
-    if (got && /Try:|पूछकर देखें|विचारून पहा/.test(got.text)) pass(`"${hello}" is answered with examples`);
+    if (got && /Examples:|उदाहरण/.test(got.text)) pass(`"${hello}" is answered with examples`);
     else fail(`"${hello}" is answered with examples`, `got ${got ? JSON.stringify(got.text.slice(0, 90)) : 'null'}`);
 }
 
@@ -239,6 +243,38 @@ for (const q of ['hi, where do I refer a RED case?', 'hello which facility has a
     const got = ask(q);
     if (got && !/Try:/.test(got.text)) pass(`"${q}" reaches the real intent`);
     else fail(`"${q}" reaches the real intent`, `got ${got ? JSON.stringify(got.text.slice(0, 90)) : 'null'}`);
+}
+
+// ── the questions the assistant itself suggests ─────────────────────────────
+// The box and the greeting offer these word for word. Someone trying the app
+// copies the first one they see, so each has to be answered in its own language
+// and without a network.
+
+console.log('\nEvery question the assistant suggests is answered, in its own language:');
+const SUGGESTED: { language: 'en' | 'hi' | 'mr'; q: string; expect: RegExp }[] = [
+    { language: 'en', q: 'Where can I get an X-ray?', expect: /X-ray: available at[^]*Sangamner/ },
+    { language: 'hi', q: 'एक्स-रे कहाँ होता है?', expect: /एक्स-रे: यहाँ उपलब्ध/ },
+    { language: 'mr', q: 'एक्स-रे कुठे होतो?', expect: /एक्स-रे: येथे उपलब्ध/ },
+    { language: 'en', q: 'Where do I refer a red case?', expect: /Red case: refer immediately/ },
+    { language: 'hi', q: 'RED केस कहाँ रेफर करें?', expect: /लाल केस: [^]*तुरंत रेफर करें/ },
+    { language: 'mr', q: 'RED रुग्ण कुठे पाठवावा?', expect: /लाल रुग्ण: [^]*तत्काळ संदर्भित करा/ },
+    { language: 'en', q: 'Which facility has a blood bank?', expect: /Blood bank: available at/ },
+    { language: 'hi', q: 'ब्लड बैंक किस केंद्र में है?', expect: /ब्लड बैंक: यहाँ उपलब्ध/ },
+    { language: 'mr', q: 'रक्तपेढी कोणत्या केंद्रात आहे?', expect: /रक्तपेढी: येथे उपलब्ध/ },
+    { language: 'en', q: 'When is the next ANC clinic?', expect: /Antenatal clinic \(ANC\)/ },
+    { language: 'hi', q: 'अगला ANC क्लिनिक कब है?', expect: /क्लिनिक के सामान्य दिन/ },
+    { language: 'mr', q: 'पुढील ANC क्लिनिक कधी आहे?', expect: /क्लिनिकचे नेहमीचे दिवस/ },
+    { language: 'en', q: 'When is the next vaccination day?', expect: /Vaccination/ },
+    { language: 'hi', q: 'अगला टीकाकरण दिवस कब है?', expect: /टीकाकरण/ },
+    { language: 'mr', q: 'पुढील लसीकरण दिवस कधी आहे?', expect: /लसीकरण/ },
+    { language: 'en', q: 'Is treatment free under Ayushman Bharat?', expect: /PMJAY/ },
+    { language: 'hi', q: 'क्या आयुष्मान भारत में इलाज मुफ़्त है?', expect: /PMJAY/ },
+    { language: 'mr', q: 'आयुष्मान भारतमध्ये उपचार मोफत आहेत का?', expect: /PMJAY/ },
+];
+for (const { language, q, expect } of SUGGESTED) {
+    const got = retrieveOffline(q, { role: null, language });
+    if (got && expect.test(got.text)) pass(`"${q}"`);
+    else fail(`"${q}"`, `got ${got ? JSON.stringify(got.text.slice(0, 120)) : 'null'}`);
 }
 
 // "help me" is not treated as small talk: it may not be. The caller's fallback

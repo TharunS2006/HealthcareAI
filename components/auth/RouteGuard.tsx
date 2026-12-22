@@ -36,6 +36,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useAuthStore } from '@/stores/authStore';
 import { canAccessRoute, requiredPermissionForRoute } from '@/lib/auth/permissions';
 import { useVaultState } from '@/lib/security/useVaultState';
+import { useSay } from '@/lib/hooks/useSay';
 
 /** True once the session has been read from storage, so "no session" can be trusted. */
 export function useSessionRestored(): boolean {
@@ -60,6 +61,7 @@ export function useSessionRestored(): boolean {
 export default function RouteGuard({ children }: { children: React.ReactNode }) {
     const pathname = usePathname() ?? '/';
     const router = useRouter();
+    const say = useSay();
     const role = useAuthStore(s => s.session?.role ?? null);
     const restored = useSessionRestored();
     const vault = useVaultState();
@@ -84,17 +86,13 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
         // Never render the guarded page while undecided or refused: flashing a
         // district bed board for one frame shows exactly what was not allowed.
         return (
-            <div className="flex items-center justify-center py-24 px-4" role="status" aria-live="polite">
-                <p className="text-xs font-semibold text-slate-600">
-                    {!restored
-                        ? 'Checking your session…'
-                        : !permitted
-                            ? 'Not permitted — redirecting…'
-                            : vault === 'locked'
-                                ? "This device's records are locked — enter your PIN to open them."
-                                : "Opening this device's records…"}
-                </p>
-            </div>
+            <p className="wrap py-10 text-ink-2" role="status" aria-live="polite">
+                {restored && !permitted
+                    ? say('Access not permitted.', 'पहुँच की अनुमति नहीं।', 'प्रवेशास परवानगी नाही.')
+                    : restored && vault === 'locked'
+                        ? say('Enter PIN to open the records on this device.', 'इस डिवाइस के रिकॉर्ड खोलने के लिए पिन डालें।', 'या उपकरणावरील नोंदी उघडण्यासाठी पिन टाका.')
+                        : say('Loading.', 'लोड हो रहा है।', 'लोड होत आहे.')}
+            </p>
         );
     }
 

@@ -1,35 +1,21 @@
 /**
- * /record?id=<patientId> — Longitudinal Health Record (LHR)
+ * /record?id=<patient id>: one patient's record.
  *
- * Why a query parameter instead of /dashboard/<id>:
- * next.config.js uses `output: 'export'`, so dynamic segments can only be served for
- * ids enumerated in generateStaticParams() at build time. Patients registered at
- * runtime (the actual demo flow) have no prerendered page and would 404 on refresh
- * or deep-link. A single static /record page with ?id= works for every patient.
+ * The id is a query and not part of the path because the site is exported as
+ * files (next.config.js, `output: 'export'`): a page per patient would exist
+ * only for the ids known at build time, and a patient registered since would
+ * get a 404 on a refresh or from a link.
  */
 
+import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import PatientDetailClient from '@/components/dashboard/PatientDetailClient';
 
-export const metadata = {
-    title: 'Longitudinal Health Record | NalamMesh',
-    description: 'Patient longitudinal health record, vitals, referral journey and ABDM/FHIR R4 bundle.',
-};
-
-function RecordFallback() {
-    return (
-        <div className="min-h-[60vh] flex items-center justify-center">
-            <div className="text-center space-y-4">
-                <div className="w-16 h-16 border-4 border-teal-accent border-t-transparent rounded-full animate-spin mx-auto" />
-                <p className="text-txt-secondary text-sm">Loading patient record…</p>
-            </div>
-        </div>
-    );
-}
+export const metadata: Metadata = { title: 'Patient record' };
 
 export default function RecordPage() {
     return (
-        <Suspense fallback={<RecordFallback />}>
+        <Suspense>
             <PatientDetailClient />
         </Suspense>
     );

@@ -195,6 +195,8 @@ export interface CheckItem {
     why: string;
     available: string;
     state: CheckState;
+    /** On the bed line: the ward the referral asked for. */
+    ward?: WardType;
 }
 
 export interface CapacityCheck {
@@ -213,14 +215,14 @@ export function capacityCheck(req: ResourceRequirements, availability: FacilityA
 
     if (req.bed) {
         if (!availability.reported) {
-            items.push({ key: 'bed', kind: 'BED', required: `${WARD_LABELS[req.bed.ward]} bed`, why: req.bed.reason, available: 'Not reported', state: 'UNKNOWN' });
+            items.push({ key: 'bed', kind: 'BED', required: `${WARD_LABELS[req.bed.ward]} bed`, why: req.bed.reason, available: 'Not reported', state: 'UNKNOWN', ward: req.bed.ward });
         } else {
             const resolved = resolveWard(req.bed.ward, availability);
             const w = availability.wards[resolved.ward];
             bedWard = resolved.ward;
             bedAvailable = Boolean(w && w.available > 0);
             const label = resolved.fellBack
-                ? `${WARD_LABELS[req.bed.ward]} bed (no ${WARD_LABELS[req.bed.ward]} ward — General beds)`
+                ? `${WARD_LABELS[req.bed.ward]} bed (no ${WARD_LABELS[req.bed.ward]} ward, so a General bed)`
                 : `${WARD_LABELS[req.bed.ward]} bed`;
             items.push({
                 key: 'bed',
@@ -228,9 +230,10 @@ export function capacityCheck(req: ResourceRequirements, availability: FacilityA
                 required: label,
                 why: req.bed.reason,
                 available: w
-                    ? `${w.available} free of ${w.total}` + (w.maintenance ? ` · ${w.maintenance} under maintenance` : '') + (w.reserved ? ` · ${w.reserved} reserved` : '')
+                    ? `${w.available} free of ${w.total}` + (w.maintenance ? `, ${w.maintenance} under maintenance` : '') + (w.reserved ? `, ${w.reserved} reserved` : '')
                     : 'No such ward',
                 state: bedAvailable ? 'OK' : 'SHORT',
+                ward: req.bed.ward,
             });
         }
     }
@@ -247,7 +250,7 @@ export function capacityCheck(req: ResourceRequirements, availability: FacilityA
         } else {
             state = 'SHORT';
             text = a.status === 'OUT_OF_ORDER' ? 'Out of order' : 'Under maintenance';
-            if (a.expectedRepairDate) text += ` · repair by ${a.expectedRepairDate}`;
+            if (a.expectedRepairDate) text += `, repair by ${a.expectedRepairDate}`;
         }
         items.push({ key: `eq-${e.kind}`, kind: 'EQUIPMENT', required: EQUIPMENT_LABELS[e.kind], why: e.reason, available: text, state });
     }

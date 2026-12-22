@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
-import PolicyPage from '@/components/gov/PolicyPage';
+import PolicyPage from '@/components/public/PolicyPage';
+import { POLICIES } from '@/lib/data/policies';
 
 export const metadata: Metadata = {
-    title: 'Right to Information (RTI 2005) | NalamMesh',
-    description: 'Right to Information (RTI 2005) — Department of Public Health, Government of Maharashtra.',
+    title: 'Right to Information | NalamMesh',
+    description: 'Application for information under the Right to Information Act, 2005.',
 };
 
 export default function Page() {
-    return <PolicyPage slug="rti" />;
+    return <PolicyPage doc={POLICIES.rti} />;
 }

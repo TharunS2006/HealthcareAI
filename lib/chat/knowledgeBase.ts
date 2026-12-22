@@ -15,7 +15,10 @@
  */
 
 import { FACILITY_NETWORK } from '@/lib/data/facilities';
-import { getEntitlements, TIER_SERVICE_SCHEDULE, nextOccurrence } from '@/lib/data/patientServices';
+import { getEntitlements, TIER_SERVICE_SCHEDULE, nextOccurrence, type Entitlement } from '@/lib/data/patientServices';
+import { fullName } from '@/lib/data/levels';
+import { isStaffRole } from '@/lib/auth/permissions';
+import { navFor } from '@/lib/nav';
 import type { FacilityType } from '@/types/facility';
 import type { Language } from '@/stores/languageStore';
 
@@ -35,14 +38,6 @@ export const CLINICAL_THRESHOLDS = {
 
 export const REFERRAL_PATHWAY: FacilityType[] = ['SC', 'PHC', 'CHC', 'SDH', 'DH'];
 
-const TIER_NAME: Record<FacilityType, Localized> = {
-    SC: { en: 'Sub-Centre / Ayushman Arogya Mandir', hi: 'उप-केंद्र', mr: 'उपकेंद्र' },
-    PHC: { en: 'Primary Health Centre', hi: 'प्राथमिक स्वास्थ्य केंद्र', mr: 'प्राथमिक आरोग्य केंद्र' },
-    CHC: { en: 'Community Health Centre', hi: 'सामुदायिक स्वास्थ्य केंद्र', mr: 'सामुदायिक आरोग्य केंद्र' },
-    SDH: { en: 'Sub-District Hospital', hi: 'उप-जिला अस्पताल', mr: 'उपजिल्हा रुग्णालय' },
-    DH: { en: 'District Hospital', hi: 'जिला अस्पताल', mr: 'जिल्हा रुग्णालय' },
-};
-
 interface Localized {
     en: string;
     hi: string;
@@ -52,8 +47,9 @@ interface Localized {
 export interface FacilitySummary {
     id: string;
     name: string;
+    /** "Primary Health Centre, Dhandarphal", in each language. */
+    title: Localized;
     tier: FacilityType;
-    tierName: Localized;
     services: string[];
     equipment: string[];
     operatingHours: string;
@@ -68,8 +64,8 @@ export function listFacilities(): FacilitySummary[] {
     return FACILITY_NETWORK.map((f) => ({
         id: f.id,
         name: f.name,
+        title: { en: fullName(f, 'en'), hi: fullName(f, 'hi'), mr: fullName(f, 'mr') },
         tier: f.type,
-        tierName: TIER_NAME[f.type],
         services: f.services,
         equipment: f.equipment,
         operatingHours: f.operatingHours,
@@ -90,48 +86,41 @@ export function findFacilitiesByService(query: string): FacilitySummary[] {
     );
 }
 
-/** Where a RED / YELLOW / GREEN case should be referred, and why — mirrors getRecommendedFacility(). */
-export function referralGuidance(priority: 'RED' | 'YELLOW' | 'GREEN'): {
-    tier: FacilityType;
-    tierName: Localized;
-    action: Localized;
-} {
+/** Where a red, yellow or green case goes, in a sentence. Mirrors getRecommendedFacility(). */
+export function referralGuidance(priority: 'RED' | 'YELLOW' | 'GREEN'): { tier: FacilityType; action: Localized } {
     if (priority === 'RED') {
         return {
             tier: 'DH',
-            tierName: TIER_NAME.DH,
             action: {
-                en: 'Immediate emergency referral (108 ambulance) to the nearest facility with 24×7 emergency care — District Hospital or, if closer, the Sub-District Hospital FRU.',
-                hi: 'तुरंत आपातकालीन रेफरल (108 एम्बुलेंस) निकटतम 24x7 आपातकालीन सुविधा वाले केंद्र — जिला अस्पताल या नज़दीक होने पर उप-जिला अस्पताल (FRU) को।',
-                mr: 'तातडीने आपत्कालीन संदर्भ (108 रुग्णवाहिका) — जवळच्या 24x7 आपत्कालीन सुविधा असलेल्या केंद्राला, जिल्हा रुग्णालय किंवा जवळ असल्यास उपजिल्हा रुग्णालय (FRU).',
+                en: 'Red case: refer immediately to the nearest hospital with 24-hour emergency services (Sub-District Hospital or District Hospital). Call 108.',
+                hi: 'लाल केस: 24 घंटे आपातकालीन सेवा वाले निकटतम अस्पताल (उप-जिला या जिला अस्पताल) को तुरंत रेफर करें। 108 पर कॉल करें।',
+                mr: 'लाल रुग्ण: 24 तास आपत्कालीन सेवा असलेल्या सर्वात जवळच्या रुग्णालयाकडे (उपजिल्हा किंवा जिल्हा रुग्णालय) तत्काळ संदर्भित करा. 108 वर कॉल करा.',
             },
         };
     }
     if (priority === 'YELLOW') {
         return {
             tier: 'CHC',
-            tierName: TIER_NAME.CHC,
             action: {
-                en: 'Expedited referral to a CHC or higher for medical officer consultation and diagnostics within 48 hours.',
-                hi: 'चिकित्सा अधिकारी परामर्श व जांच के लिए 48 घंटे के भीतर CHC या उच्च केंद्र को शीघ्र रेफर करें।',
-                mr: 'वैद्यकीय अधिकारी सल्ला व तपासणीसाठी 48 तासांत CHC किंवा उच्च केंद्राला त्वरित संदर्भित करा.',
+                en: 'Yellow case: refer to a CHC or a higher facility within 48 hours, for consultation with a Medical Officer and tests.',
+                hi: 'पीला केस: चिकित्सा अधिकारी के परामर्श और जाँच के लिए 48 घंटे के भीतर CHC या उससे बड़े केंद्र को रेफर करें।',
+                mr: 'पिवळा रुग्ण: वैद्यकीय अधिकाऱ्यांचा सल्ला व तपासण्यांसाठी 48 तासांच्या आत CHC किंवा त्यापेक्षा मोठ्या संस्थेकडे संदर्भित करा.',
             },
         };
     }
     return {
         tier: 'PHC',
-        tierName: TIER_NAME.PHC,
         action: {
-            en: 'Routine OPD consultation at the PHC is sufficient — no urgent referral needed.',
-            hi: 'PHC पर नियमित ओपीडी परामर्श पर्याप्त है — तुरंत रेफरल की आवश्यकता नहीं।',
-            mr: 'PHC येथे नियमित ओपीडी सल्ला पुरेसा आहे — तातडीच्या संदर्भाची गरज नाही.',
+            en: 'Green case: routine OPD at the PHC. Urgent referral not required.',
+            hi: 'हरा केस: PHC की सामान्य ओपीडी। तुरंत रेफर करना आवश्यक नहीं।',
+            mr: 'हिरवा रुग्ण: PHC ची नेहमीची ओपीडी. तातडीने संदर्भित करणे आवश्यक नाही.',
         },
     };
 }
 
 export interface EntitlementSummary {
     tier: FacilityType;
-    lines: Localized[];
+    lines: Entitlement[];
 }
 
 export function entitlementsAt(tier: FacilityType): EntitlementSummary {
@@ -140,49 +129,55 @@ export function entitlementsAt(tier: FacilityType): EntitlementSummary {
 
 export interface ScheduleSummary {
     tier: FacilityType;
-    entries: { label: Localized; time: string; nextDate: string }[];
+    entries: { label: Localized; time: string; next: Date }[];
 }
 
-/** Upcoming recurring clinic/camp days at a tier, with real computed next-occurrence dates. */
+/** The clinic days at a level of care, each with the date it next falls on. */
 export function scheduleAt(tier: FacilityType): ScheduleSummary {
     const entries = TIER_SERVICE_SCHEDULE[tier].map((entry) => ({
         label: entry.label,
         time: entry.time,
-        nextDate: nextOccurrence(entry.weekday).toDateString(),
+        next: nextOccurrence(entry.weekday),
     }));
     return { tier, entries };
 }
 
+/** What people call a screen besides its name in the menu. */
+const ALSO_CALLED: Record<string, string> = {
+    '/my-dashboard': 'today',
+    '/opd': 'register registering patient triage vitals',
+    '/queue': 'token tokens waiting',
+    '/appointments': 'booking bookings',
+    '/followup': 'recall followup',
+    '/teleconsult': 'specialist esanjeevani',
+    '/incoming': 'arriving ambulance',
+    '/facility-resources': 'ventilators oxygen staff',
+    '/medicine': 'medicines dispense dispensing',
+    '/diagnostics': 'test tests result results sample diagnostics',
+    '/dashboard': 'district dashboard',
+    '/facilities': 'directory facility',
+    '/services-info': 'scheme schemes',
+};
+
 export interface RouteEntry {
     path: string;
     label: Localized;
-    roles: string[] | 'ALL';
+    /** Lower-case English words that may stand for this screen in a question. */
+    words: string[];
 }
 
-/** App navigation map — where a worker goes to do a given task. */
-export const APP_ROUTES: RouteEntry[] = [
-    { path: '/opd', label: { en: 'OPD registration & digital triage', hi: 'ओपीडी पंजीकरण व डिजिटल ट्राइएज', mr: 'ओपीडी नोंदणी व डिजिटल ट्राइएज' }, roles: ['ASHA', 'ANM', 'MO'] },
-    { path: '/triage', label: { en: 'Triage assessment (vitals entry)', hi: 'ट्राइएज मूल्यांकन (वाइटल्स एंट्री)', mr: 'ट्राइएज मूल्यांकन (व्हायटल्स नोंद)' }, roles: ['ASHA', 'ANM', 'MO'] },
-    { path: '/record', label: { en: 'Patient health record', hi: 'रोगी स्वास्थ्य अभिलेख', mr: 'रुग्ण आरोग्य नोंद' }, roles: 'ALL' },
-    { path: '/referrals', label: { en: 'Referral tracker (108/102)', hi: 'रेफरल ट्रैकर (108/102)', mr: 'संदर्भ ट्रॅकर (108/102)' }, roles: 'ALL' },
-    { path: '/incoming', label: { en: 'Pre-arrival board — patients en route here', hi: 'आगमन-पूर्व बोर्ड — रास्ते में मरीज', mr: 'आगमनपूर्व फलक — मार्गावरील रुग्ण' }, roles: ['MO', 'ANM', 'SPECIALIST', 'DHO'] },
-    { path: '/diagnostics', label: { en: 'Lab & diagnostics — log a result', hi: 'लैब व जांच — परिणाम दर्ज करें', mr: 'लॅब व निदान — निकाल नोंदवा' }, roles: ['LAB_TECH', 'MO', 'SPECIALIST'] },
-    { path: '/medicine', label: { en: 'Essential medicine stock / dispensing', hi: 'आवश्यक दवा स्टॉक / वितरण', mr: 'अत्यावश्यक औषध साठा / वितरण' }, roles: ['PHARMACIST', 'MO'] },
-    { path: '/queue', label: { en: 'Queue & token management', hi: 'कतार व टोकन प्रबंधन', mr: 'रांग व टोकन व्यवस्थापन' }, roles: ['ASHA', 'ANM', 'MO'] },
-    { path: '/teleconsult', label: { en: 'Specialist teleconsult record (the call itself is on eSanjeevani)', hi: 'विशेषज्ञ टेलीकंसल्ट रिकॉर्ड (कॉल ई-संजीवनी पर)', mr: 'तज्ज्ञ टेलिकन्सल्ट नोंद (कॉल ई-संजीवनीवर)' }, roles: ['MO', 'ANM'] },
-    { path: '/facilities', label: { en: 'Facility directory (services, beds, equipment)', hi: 'सुविधा निर्देशिका', mr: 'सुविधा निर्देशिका' }, roles: 'ALL' },
-    { path: '/followup', label: { en: 'High-risk follow-up recall (ANC / child / NCD)', hi: 'उच्च जोखिम फॉलो-अप रिकॉल', mr: 'उच्च जोखीम फॉलो-अप रिकॉल' }, roles: ['ASHA', 'ANM'] },
-    { path: '/emergency', label: { en: 'Emergency SOS (108/102)', hi: 'आपातकालीन SOS (108/102)', mr: 'आपत्कालीन SOS (108/102)' }, roles: 'ALL' },
-    { path: '/dashboard', label: { en: 'District health command dashboard', hi: 'जिला स्वास्थ्य कमांड डैशबोर्ड', mr: 'जिल्हा आरोग्य कमांड डॅशबोर्ड' }, roles: ['DHO', 'SPECIALIST'] },
-    { path: '/audit', label: { en: 'Audit trail', hi: 'ऑडिट ट्रेल', mr: 'ऑडिट ट्रेल' }, roles: ['MO', 'SPECIALIST', 'DHO'] },
-    { path: '/staff', label: { en: 'Staff / login', hi: 'स्टाफ / लॉगिन', mr: 'कर्मचारी / लॉगिन' }, roles: 'ALL' },
-];
-
+/** The screens a role can open: the same list, under the same names, as the menu. */
 export function routesForRole(role: string | null): RouteEntry[] {
-    return APP_ROUTES.filter((r) => r.roles === 'ALL' || (role && r.roles.includes(role)));
+    return navFor(isStaffRole(role) ? role : null)
+        .flatMap(group => group.items)
+        .map(({ href, label }) => ({
+            path: href,
+            label,
+            words: `${label.en} ${ALSO_CALLED[href] ?? ''}`.toLowerCase().split(/[^a-z0-9]+/).filter(word => word.length > 3),
+        }));
 }
 
-/** Picks the localized string for the app's active language, English fallback. */
+/** The text in the reader's language, or in English where there is none. */
 export function localize(text: Localized, language: Language): string {
     return text[language] ?? text.en;
 }

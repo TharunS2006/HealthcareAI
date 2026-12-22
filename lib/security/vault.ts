@@ -77,12 +77,14 @@ import { relayBaseUrl } from '@/lib/relayUrl';
 import { blockedAsMixedContent } from '@/lib/cloudEndpoint';
 import { deviceId } from '@/lib/device/deviceId';
 import { PRODUCTION } from '@/lib/config/mode';
+import { pinWords } from '@/lib/auth/pinWords';
+import { sayNow } from '@/lib/hooks/useSay';
 
 export type VaultState = 'pending' | 'unsupported' | 'none' | 'locked' | 'unlocked';
 
 /** Thrown by any read or write of an encrypted store while the vault is locked. */
 export class VaultLockedError extends Error {
-    constructor(message = "This device's records are locked — enter your PIN to open them") {
+    constructor(message = sayNow('The records on this device are locked. Enter your PIN to open them.', 'इस डिवाइस के रिकॉर्ड बंद हैं। खोलने के लिए अपना पिन डालें।', 'या उपकरणावरील नोंदी बंद आहेत. उघडण्यासाठी तुमचा पिन टाका.')) {
         super(message);
         this.name = 'VaultLockedError';
     }
@@ -695,7 +697,22 @@ export function holdsDemonstrationRecords(): boolean {
     return !evaluationCopies && meta !== null && (meta.build === 'evaluation' || enrolled.has(EVALUATION_COPY));
 }
 
-const DEMONSTRATION_MESSAGE = 'This device holds an evaluation build\u2019s demonstration records, which a production build does not open \u2014 start it over to use it';
+const demonstrationMessage = () => sayNow(
+    'This device holds an evaluation build’s demonstration records, which this build does not open. Start it over to use it.',
+    'इस डिवाइस में मूल्यांकन संस्करण के प्रदर्शन रिकॉर्ड हैं, जिन्हें यह संस्करण नहीं खोलता। इस्तेमाल के लिए इसे नए सिरे से शुरू करें।',
+    'या उपकरणात मूल्यमापन आवृत्तीच्या प्रात्यक्षिक नोंदी आहेत, ज्या ही आवृत्ती उघडत नाही. वापरण्यासाठी ते नव्याने सुरू करा.'
+);
+const notOpenedHere = () => sayNow(
+    'That colleague has not opened the records on this device.',
+    'उस सहकर्मी ने इस डिवाइस पर रिकॉर्ड नहीं खोले हैं।',
+    'त्या सहकाऱ्याने या उपकरणावर नोंदी उघडलेल्या नाहीत.'
+);
+const relayUnreachable = () => sayNow('The relay did not answer. Try again shortly.', 'रिले से जवाब नहीं मिला। थोड़ी देर में फिर कोशिश करें।', 'रिलेकडून उत्तर मिळाले नाही. थोड्या वेळाने पुन्हा प्रयत्न करा.');
+const setUpElsewhere = () => sayNow(
+    'These records are being set up again in another tab. Try again in a moment.',
+    'ये रिकॉर्ड दूसरे टैब में फिर से तैयार हो रहे हैं। थोड़ी देर में कोशिश करें।',
+    'या नोंदी दुसऱ्या टॅबमध्ये पुन्हा तयार होत आहेत. थोड्या वेळाने प्रयत्न करा.'
+);
 
 /**
  * May this device keep a copy of the key for `user`? Only where it may keep
@@ -911,23 +928,23 @@ export function vaultNeedsHelp(userId: string): VaultHelpReason | null {
 export async function openVaultWithColleague(colleagueUserId: string, pin: string): Promise<{ ok: true } | { ok: false; message: string }> {
     await initVault();
     if (dataKey) return { ok: true };
-    if (holdsDemonstrationRecords()) return { ok: false, message: DEMONSTRATION_MESSAGE };
+    if (holdsDemonstrationRecords()) return { ok: false, message: demonstrationMessage() };
     const limit = colleagueLimit();
-    if (Date.now() < limit.lockedUntil) return { ok: false, message: 'Too many wrong PINs — try again in a few minutes' };
-    if (colleagueUserId === EVALUATION_COPY) return { ok: false, message: 'That colleague has not opened the records on this device' };
+    if (Date.now() < limit.lockedUntil) return { ok: false, message: pinWords.tooMany() };
+    if (colleagueUserId === EVALUATION_COPY) return { ok: false, message: notOpenedHere() };
     const wrap = await getWrap(colleagueUserId);
-    if (!wrap) return { ok: false, message: 'That colleague has not opened the records on this device' };
+    if (!wrap) return { ok: false, message: notOpenedHere() };
     const key = await unwrap(wrap, pin);
     if (!key || !(await isVaultKey(key))) {
         const failures = limit.failures + 1;
         if (failures >= COLLEAGUE_MAX_FAILURES) {
             setColleagueLimit({ failures: 0, lockedUntil: Date.now() + COLLEAGUE_WAIT_MS });
-            return { ok: false, message: 'Too many wrong PINs — try again in a few minutes' };
+            return { ok: false, message: pinWords.tooMany() };
         }
         setColleagueLimit({ failures, lockedUntil: 0 });
-        return { ok: false, message: `Wrong PIN — ${COLLEAGUE_MAX_FAILURES - failures} attempt(s) left` };
+        return { ok: false, message: pinWords.wrong(COLLEAGUE_MAX_FAILURES - failures) };
     }
-    if (!(await adoptKey(key))) return { ok: false, message: 'This device’s records are being set up again in another tab — try again in a moment' };
+    if (!(await adoptKey(key))) return { ok: false, message: setUpElsewhere() };
     void escrowIfDue();
     return { ok: true };
 }
@@ -1112,13 +1129,13 @@ export function escrowIfDue(): Promise<void> {
 export async function recoverWithRelay(token: string): Promise<RecoverResult> {
     await initVault();
     if (dataKey) return { ok: true };
-    if (holdsDemonstrationRecords()) return { ok: false, reason: 'refused', message: DEMONSTRATION_MESSAGE };
-    if (!meta?.escrow) return { ok: false, reason: 'no-escrow', message: 'This device has no recovery copy of its key at the relay' };
+    if (holdsDemonstrationRecords()) return { ok: false, reason: 'refused', message: demonstrationMessage() };
+    if (!meta?.escrow) return { ok: false, reason: 'no-escrow', message: sayNow('The relay has no recovery key for this device.', 'रिले के पास इस डिवाइस की रिकवरी कुंजी नहीं है।', 'रिलेकडे या उपकरणाची रिकव्हरी किल्ली नाही.') };
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        return { ok: false, reason: 'offline', message: 'No network — connect to recover this device\u2019s records' };
+        return { ok: false, reason: 'offline', message: sayNow('There is no network. Connect, and try again.', 'नेटवर्क नहीं है। जुड़कर फिर कोशिश करें।', 'नेटवर्क नाही. जोडून पुन्हा प्रयत्न करा.') };
     }
     const url = `${relayBaseUrl()}/api/vault/recover`;
-    if (blockedAsMixedContent(url)) return { ok: false, reason: 'unreachable', message: 'The relay cannot be reached from this page' };
+    if (blockedAsMixedContent(url)) return { ok: false, reason: 'unreachable', message: relayUnreachable() };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
@@ -1129,20 +1146,20 @@ export async function recoverWithRelay(token: string): Promise<RecoverResult> {
             signal: controller.signal,
         });
         const body = (await response.json().catch(() => ({}))) as { key?: string; error?: string };
-        if (response.status === 409) return { ok: false, reason: 'rekeyed', message: body.error ?? 'The relay\u2019s recovery key has changed since this device last checked in' };
+        if (response.status === 409) return { ok: false, reason: 'rekeyed', message: body.error ?? sayNow('The relay’s recovery key has changed since this device last connected.', 'यह डिवाइस पिछली बार जुड़ा था, उसके बाद रिले की रिकवरी कुंजी बदल गई है।', 'हे उपकरण मागच्या वेळी जोडले होते, त्यानंतर रिलेची रिकव्हरी किल्ली बदलली आहे.') };
         if (!response.ok || typeof body.key !== 'string') {
             return response.status >= 500
-                ? { ok: false, reason: 'unreachable', message: 'The relay could not answer — try again shortly' }
-                : { ok: false, reason: 'refused', message: body.error ?? `Recovery refused (HTTP ${response.status})` };
+                ? { ok: false, reason: 'unreachable', message: relayUnreachable() }
+                : { ok: false, reason: 'refused', message: body.error ?? sayNow(`The relay refused (${response.status}).`, `रिले ने मना किया (${response.status})।`, `रिलेने नकार दिला (${response.status}).`) };
         }
         const bytes = unb64(body.key);
         const key = await crypto.subtle.importKey('raw', bytes, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
         bytes.fill(0);
-        if (!(await isVaultKey(key))) return { ok: false, reason: 'mismatch', message: 'The relay returned a key that does not open this device\u2019s records' };
-        if (!(await adoptKey(key))) return { ok: false, reason: 'mismatch', message: 'This device\u2019s records were set up again in another tab \u2014 try again' };
+        if (!(await isVaultKey(key))) return { ok: false, reason: 'mismatch', message: sayNow('The relay’s key does not open the records on this device.', 'रिले की कुंजी इस डिवाइस के रिकॉर्ड नहीं खोलती।', 'रिलेची किल्ली या उपकरणावरील नोंदी उघडत नाही.') };
+        if (!(await adoptKey(key))) return { ok: false, reason: 'mismatch', message: setUpElsewhere() };
         return { ok: true };
     } catch {
-        return { ok: false, reason: 'unreachable', message: 'The relay could not be reached' };
+        return { ok: false, reason: 'unreachable', message: relayUnreachable() };
     } finally {
         clearTimeout(timer);
     }

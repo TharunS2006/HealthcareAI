@@ -7,10 +7,11 @@
 
 import { relayBaseUrl } from '@/lib/socket';
 import { blockedAsMixedContent } from '@/lib/cloudEndpoint';
+import { sayNow } from '@/lib/hooks/useSay';
 
 export interface VerifiedAbha {
     name: string;
-    /** As ABDM returns it — partly masked. */
+    /** As ABDM returns it, partly masked. */
     abhaNumber: string;
     abhaAddress: string | null;
     status: string;
@@ -23,9 +24,15 @@ export type AbhaAnswer<T> =
 
 const CITIZEN_KEY = 'nalammesh-citizen';
 
+const notReached = () => sayNow(
+    'The ABHA service did not answer. Check the connection and try again.',
+    'ABHA सेवा से जवाब नहीं मिला। कनेक्शन जाँचें और फिर कोशिश करें।',
+    'ABHA सेवेकडून उत्तर मिळाले नाही. कनेक्शन तपासा आणि पुन्हा प्रयत्न करा.'
+);
+
 async function post<T>(path: string, body: object): Promise<AbhaAnswer<T>> {
     const url = `${relayBaseUrl()}${path}`;
-    if (blockedAsMixedContent(url)) return { ok: false, kind: 'unavailable', message: 'The verification service cannot be reached from this page' };
+    if (blockedAsMixedContent(url)) return { ok: false, kind: 'unavailable', message: notReached() };
     try {
         const response = await fetch(url, {
             method: 'POST',
@@ -35,11 +42,11 @@ async function post<T>(path: string, body: object): Promise<AbhaAnswer<T>> {
         });
         const data = (await response.json().catch(() => ({}))) as T & { error?: string };
         if (response.ok) return { ok: true, value: data };
-        if (response.status === 503) return { ok: false, kind: 'not-configured', message: data.error ?? 'ABHA verification is not configured on this server' };
-        if (response.status >= 500 || response.status === 404) return { ok: false, kind: 'unavailable', message: data.error ?? 'The ABDM sandbox could not be reached — try again' };
-        return { ok: false, kind: 'refused', message: data.error ?? `Refused (HTTP ${response.status})` };
+        if (response.status === 503) return { ok: false, kind: 'not-configured', message: sayNow('ABHA numbers cannot be checked here yet.', 'यहाँ अभी ABHA नंबर की जाँच नहीं हो सकती।', 'येथे अद्याप ABHA क्रमांक तपासता येत नाही.') };
+        if (response.status >= 500 || response.status === 404) return { ok: false, kind: 'unavailable', message: notReached() };
+        return { ok: false, kind: 'refused', message: data.error ?? sayNow(`The ABHA service refused (${response.status}).`, `ABHA सेवा ने मना किया (${response.status})।`, `ABHA सेवेने नकार दिला (${response.status}).`) };
     } catch {
-        return { ok: false, kind: 'unavailable', message: 'The verification service could not be reached — check the connection and try again' };
+        return { ok: false, kind: 'unavailable', message: notReached() };
     }
 }
 

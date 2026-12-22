@@ -8,7 +8,9 @@
  * seed at the same instant and checks:
  *
  *   1. RESTORED     every seeded record, run through restorePlaceNames, is
- *                   today's seed record — every field, every store
+ *                   today's seed record, in every field of every store but
+ *                   its times. The demo's sentences have been reworded since;
+ *                   of those, it is the places they name that must match
  *   2. UNCHANGED    today's seed passes through untouched (same object), so
  *                   an up-to-date device writes nothing
  *   3. DEVICE-MADE  a referral made on the device gets its facility labels
@@ -38,7 +40,7 @@ function check(label: string, condition: boolean, detail = ''): void {
 
 const today: Record<string, any[]> = {
     facilities: F.FACILITY_NETWORK, patients: F.SEED_PATIENTS, queue: F.SEED_QUEUE, medicineStock: F.SEED_MEDICINES,
-    diagnostics: F.SEED_DIAGNOSTICS, referrals: R.SEED_REFERRALS, notifications: R.SEED_NOTIFICATIONS,
+    diagnostics: F.SEED_DIAGNOSTICS, appointments: F.SEED_APPOINTMENTS, referrals: R.SEED_REFERRALS, notifications: R.SEED_NOTIFICATIONS,
     facilityResources: S.SEED_RESOURCES, maintenanceLog: S.SEED_MAINTENANCE,
 };
 const keyOf = (store: string, r: any) => (store === 'facilityResources' ? r.facilityId : r.id);
@@ -46,8 +48,42 @@ const keyOf = (store: string, r: any) => (store === 'facilityResources' ? r.faci
 // and the app ignores. The generic build's seed has them; today's does not.
 const RETIRED: Record<string, string[]> = {
     // A fixed "estimated wait" by triage colour that nothing measured (types/facility.ts).
-    queue: ['estimatedWaitMinutes'],
+    // Who waits: two of the five were on their way to another hospital at the same
+    // time, and a third name opened someone else's record. Others wait now.
+    queue: ['estimatedWaitMinutes', 'patientId', 'patientName', 'patientAge', 'patientGender'],
+    // Fixed dates then; counted from the day the app is first opened now. The malaria
+    // tablets stood under "Emergency".
+    medicineStock: ['expiryDate', 'lastRestocked', 'category'],
 };
+// Times, counted back from now. Some patients had been registered after they were
+// referred, and old visits fell at whatever hour the app was opened; both are put right.
+const TIMES = new Set(['timestamp', 'identifiedDate', 'date', 'orderedAt', 'completedAt']);
+// Sentences, whose wording may change from one build to the next. No other field may differ.
+const SENTENCES = new Set([
+    'reason', 'clinicalSummary', 'note', 'notes', 'text', 'message', 'injuryType', 'description',
+    'chiefComplaint', 'testName', 'resultSummary', 'normalRange',
+]);
+// Sample values corrected on 22 December 2026, old to new: ABHA numbers of 12 digits
+// (they have 14), area codes of another district, batch codes made to one pattern, a
+// strength of insulin the national list does not have, and names. A device seeded
+// before keeps the old ones, which harm nothing; every other value must still match.
+const CORRECTED: readonly (readonly [string, string])[] = [
+    ['+91-7132-222108', '+91-241-0232108'], ['+91-7133-272022', '+91-2425-022722'], ['+91-7133-264100', '+91-2425-064100'],
+    ['+91-7134-220033', '+91-2425-020335'], ['+91-7133-289122', '+91-2425-089122'], ['+91-9423-889911', '+91-2425-088991'],
+    ['+91-9423-889922', '+91-2425-088992'],
+    ['ABHA-9128-4421-8890', '91-4417-2093-6628'], ['ABHA-7741-2309-1123', '91-2085-7714-3906'],
+    ['ABHA-3319-8802-9914', '91-6630-1842-5579'], ['ABHA-5520-1194-6632', '91-3958-0261-7743'],
+    ['Sunita M. Devi', 'Savita Phatangare'],
+    ['Paracetamol Tablets 500mg', 'Tab. Paracetamol 500 mg'], ['Amoxicillin Capsules 250mg', 'Cap. Amoxicillin 250 mg'],
+    ['Iron & Folic Acid (IFA Large)', 'Tab. Iron and Folic Acid (IFA red)'], ['Oral Rehydration Salts (ORS) WHO Formula', 'Oral Rehydration Salts (ORS), WHO formula'],
+    ['Metformin Tablets 500mg', 'Tab. Metformin 500 mg'], ['Human Insulin Regular (100 IU/ml Vial)', 'Inj. Insulin (soluble) 40 IU/ml'],
+    ['Oxytocin Injection 5 IU/ml Ampoules', 'Inj. Oxytocin 5 IU/ml'], ['Artemether-Lumefantrine (ACT Kit)', 'Tab. Artemether and Lumefantrine (ACT)'],
+    ['PCM-2024-88', 'PT24K118'], ['AMX-2024-12', 'AX4092'], ['IFA-2024-04', 'IFL-2317'], ['ORS-2025-01', 'OR25A06'],
+    ['MET-2024-91', 'MTF41022'], ['INS-2024-03', 'B4387'], ['OXY-2024-77', 'OX2406B'], ['ACT-2024-55', 'ALU24077'],
+];
+const corrected = (v: unknown) => (typeof v === 'string' ? CORRECTED.reduce((text, [old, now]) => text.replaceAll(old, now), v) : v);
+const PLACES = [...new Set(F.FACILITY_NETWORK.map(f => f.name.split(',').pop()!.trim()))];
+const placesIn = (text: unknown) => PLACES.filter(place => String(text ?? '').includes(place));
 const withoutRetired = (store: string, r: any) => {
     const retired = RETIRED[store] ?? [];
     return retired.length ? Object.fromEntries(Object.entries(r).filter(([k]) => !retired.includes(k))) : r;
@@ -58,8 +94,14 @@ const comparable = (v: unknown) => String(JSON.stringify(v)).replace(/\d{1,2}:\d
 
 /** Leaf paths where two values differ, for a readable failure. */
 function differences(a: any, b: any, path = ''): string[] {
+    const field = path.split('.').pop() ?? '';
+    if (TIMES.has(field)) return [];
+    if (SENTENCES.has(field)) {
+        const missing = placesIn(b).filter(place => !placesIn(a).includes(place));
+        return missing.length === 0 ? [] : [`${path}: ${JSON.stringify(a)} does not name ${missing.join(', ')}`];
+    }
     if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null)
-        return comparable(a) === comparable(b) ? [] : [`${path}: ${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`];
+        return comparable(corrected(a)) === comparable(b) ? [] : [`${path}: ${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`];
     const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
     return [...keys].flatMap(k => differences(a[k], b[k], `${path}.${k}`));
 }
@@ -73,7 +115,7 @@ for (const store of PLACE_NAME_STORES) {
     for (const old of fixture.stores[store]) {
         const now = today[store].find(r => keyOf(store, r) === keyOf(store, old));
         if (!now) { diffs.push(`${keyOf(store, old)} is not in today's seed`); continue; }
-        diffs.push(...differences(withoutRetired(store, restorePlaceNames(store, old)), now, keyOf(store, old)));
+        diffs.push(...differences(withoutRetired(store, restorePlaceNames(store, old)), withoutRetired(store, now), keyOf(store, old)));
     }
     check(`${store}: ${fixture.stores[store].length} generic records restore to today's seed`, diffs.length === 0, diffs.slice(0, 4).join(' | '));
 }

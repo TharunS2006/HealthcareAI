@@ -12,6 +12,7 @@
  * that it was handed over. scripts/verify-stock.mts checks this module.
  */
 
+import { sayNow } from '@/lib/hooks/useSay';
 import type { MedicineStockItem } from '@/types/facility';
 
 export type StockMovementKind = 'RECEIVED' | 'ISSUED';
@@ -39,6 +40,22 @@ export function stockStatus(
     return 'ADEQUATE';
 }
 
+/** What to do about a line today, the most pressing first. */
+export type StockNeed = 'OUT' | 'EXPIRED' | 'LOW' | 'USE_FIRST' | 'ENOUGH';
+export const STOCK_NEEDS: readonly StockNeed[] = ['OUT', 'EXPIRED', 'LOW', 'USE_FIRST', 'ENOUGH'];
+
+/**
+ * Worked out from the count and the date on the pack each time it is shown.
+ * The status saved with a line is from its last movement: a batch that has
+ * expired since then would still read as in stock.
+ */
+export function stockNeed(item: Pick<MedicineStockItem, 'currentStock' | 'minimumRequiredStock' | 'expiryDate'>, now: Date = new Date()): StockNeed {
+    if (item.currentStock <= 0) return 'OUT';
+    if (item.expiryDate && item.expiryDate < localDate(now)) return 'EXPIRED';
+    const status = stockStatus(item.currentStock, item.minimumRequiredStock, item.expiryDate, now);
+    return status === 'LOW' ? 'LOW' : status === 'NEAR_EXPIRY' ? 'USE_FIRST' : 'ENOUGH';
+}
+
 export type MovementResult =
     | { ok: true; item: MedicineStockItem }
     | { ok: false; message: string };
@@ -52,10 +69,10 @@ export function applyMovement(
     now: Date = new Date(),
 ): MovementResult {
     if (!Number.isInteger(quantity) || quantity <= 0) {
-        return { ok: false, message: 'Enter the quantity as a whole number greater than zero' };
+        return { ok: false, message: sayNow('Quantity must be a whole number', 'मात्रा पूर्ण संख्या में लिखें', 'प्रमाण पूर्ण संख्येत लिहा') };
     }
     if (kind === 'ISSUED' && quantity > item.currentStock) {
-        return { ok: false, message: `Only ${item.currentStock} ${item.unit} are in stock — the issue cannot be larger` };
+        return { ok: false, message: sayNow(`Stock in hand is only ${item.currentStock} ${item.unit}`, `उपलब्ध स्टॉक केवल ${item.currentStock} ${item.unit} है`, `शिल्लक साठा फक्त ${item.currentStock} ${item.unit} आहे`) };
     }
     const currentStock = kind === 'RECEIVED' ? item.currentStock + quantity : item.currentStock - quantity;
     // A receipt may come with a new batch and expiry; an issue never changes them.
@@ -77,6 +94,7 @@ export function applyMovement(
 export interface RequisitionLine {
     name: string;
     dosageForm: MedicineStockItem['dosageForm'];
+    facilityId: string;
     facilityName: string;
     unit: string;
     currentStock: number;
@@ -92,6 +110,7 @@ export function requisitionLines(items: readonly MedicineStockItem[]): Requisiti
         .map(m => ({
             name: m.name,
             dosageForm: m.dosageForm,
+            facilityId: m.facilityId,
             facilityName: m.facilityName,
             unit: m.unit,
             currentStock: m.currentStock,

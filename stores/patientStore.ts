@@ -12,6 +12,7 @@ import { isNewerPatient, stampChange } from '@/lib/sync/patientVersion';
 import { useAuthStore } from '@/stores/authStore';
 import { onVaultChange } from '@/lib/security/vault';
 import toast from 'react-hot-toast';
+import { sayNow } from '@/lib/hooks/useSay';
 
 interface PatientStore {
     patients: Patient[];
@@ -105,7 +106,7 @@ export const usePatientStore = create<PatientStore>((set, get) => ({
 
                 if (applied > 0) {
                     await get().loadPatients();
-                    toast.success(`Synced ${applied} record${applied === 1 ? '' : 's'} missed while offline`);
+                    toast.success(sayNow(`Records received from other devices: ${applied}`, `अन्य डिवाइसों से प्राप्त रिकॉर्ड: ${applied}`, `इतर उपकरणांवरून प्राप्त नोंदी: ${applied}`));
                 }
                 // A record that could not be stored (storage full, the records
                 // locked) must come again: the cursor moves only past a batch
@@ -142,7 +143,8 @@ export const usePatientStore = create<PatientStore>((set, get) => ({
                     return;
                 }
                 set(state => ({ patients: [patient, ...state.patients.filter(p => p.id !== patient.id)] }));
-                toast.success(`Sync: Patient record #${patient.id.slice(-4)} updated`);
+                // No name: this pops up unasked, and the waiting-room screen may be showing.
+                toast.success(sayNow('Patient record updated from another device', 'दूसरे डिवाइस से मरीज़ का रिकॉर्ड अद्यतन हुआ', 'दुसऱ्या उपकरणावरून रुग्णाची नोंद अद्ययावत झाली'));
             });
 
             socket.off('data:reset');
@@ -153,7 +155,7 @@ export const usePatientStore = create<PatientStore>((set, get) => ({
                     get().loadPatients();
                     const { announceReset } = await import('@/lib/referrals/transport');
                     announceReset();
-                    toast.success('System Data Reset Received');
+                    toast.success(sayNow('Demonstration data reset from another device', 'दूसरे डिवाइस से प्रदर्शन डेटा रीसेट किया गया', 'दुसऱ्या उपकरणावरून प्रात्यक्षिक माहिती रीसेट केली'));
                 });
             });
         } catch (error) {
@@ -163,7 +165,7 @@ export const usePatientStore = create<PatientStore>((set, get) => ({
 
     resetData: async () => {
         if (PRODUCTION) {
-            toast.error('Resetting to demonstration data is not available in a production build');
+            toast.error(sayNow('Demonstration data not available in this build', 'इस संस्करण में प्रदर्शन डेटा उपलब्ध नहीं है', 'या आवृत्तीत प्रात्यक्षिक माहिती उपलब्ध नाही'));
             return;
         }
         try {
@@ -178,10 +180,10 @@ export const usePatientStore = create<PatientStore>((set, get) => ({
             } catch (err) {
                 console.warn('Socket reset emit failed:', err);
             }
-            toast.success('Reset to Maharashtra Rural Benchmark Data');
+            toast.success(sayNow('Demonstration data reset', 'प्रदर्शन डेटा रीसेट किया गया', 'प्रात्यक्षिक माहिती रीसेट केली'));
         } catch (error) {
             console.error('Failed to reset data:', error);
-            toast.error('The reset did not complete — the data on this device may be partly reset. Reload and try again.');
+            toast.error(sayNow('Reset not completed. Reload the page and try again.', 'रीसेट पूरा नहीं हुआ। पृष्ठ फिर से लोड करके प्रयास करें।', 'रीसेट पूर्ण झाले नाही. पान पुन्हा लोड करून प्रयत्न करा.'));
         }
     },
 

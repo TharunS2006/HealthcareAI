@@ -7,7 +7,7 @@ and fractional ages are exactly where two databases disagree, so this suite
 drives the real HTTP layer against a real PostgreSQL:
 
   tables are created at startup · uploads, the stale-replay rule and the
-  pre-arrival board · the Data Inspector dump · the access log
+  pre-arrival board · the Data verification page dump · the access log
 
 It needs TEST_POSTGRES_URL, e.g.
   postgresql+psycopg://postgres@127.0.0.1:5432/nalammesh_test
@@ -101,7 +101,7 @@ with TestClient(district.app) as client:
 
     r = client.get("/api/v1/store?limit=10", headers=DHO)
     dump = r.json() if r.status_code == 200 else {}
-    check("the Data Inspector dump reads back both tables", dump.get("patient_records_total") == 2 and dump.get("care_referrals_total") == 1, r.text[:300])
+    check("the Data verification page dump reads back both tables", dump.get("patient_records_total") == 2 and dump.get("care_referrals_total") == 1, r.text[:300])
     ages = {p["id"]: p["age"] for p in dump.get("patient_records", [])}
     check("the fractional age survives", ages.get("P-1") == 1.5, str(ages))
 

@@ -295,7 +295,7 @@ check(relay === '200', `the relay answers over plain HTTP on the LAN (${RELAY}/h
 }
 
 // Back button: a screen opened from home goes back to home.
-await page.getByRole('link', { name: /Staff Login/ }).first().click();
+await page.getByRole('link', { name: /Staff login/i }).first().click();
 await page.waitForURL(url => url.pathname === '/staff/login', { timeout: 30_000 });
 await page.waitForTimeout(1000);
 await shot('staff-login');

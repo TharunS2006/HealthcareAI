@@ -1,16 +1,19 @@
 /**
- * PWAInstall — Service Worker registration + "Install App" prompt
- * Government of Maharashtra • Public Health Department • NHM
+ * Registers the service worker, and offers to install the app.
  *
- * This component is the ONLY place navigator.serviceWorker.register() is called.
- * It must stay mounted in app/layout.tsx or offline support silently stops working. */
+ * This is the ONLY place navigator.serviceWorker.register() is called. It must
+ * stay mounted in app/layout.tsx or offline support silently stops working.
+ *
+ * The offer is for staff who have signed in, whose device this is; a visitor
+ * looking up a health centre is not interrupted.
+ */
 
 'use client';
 
 import { useEffect, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { useLanguageStore } from '@/stores/languageStore';
+import { useSay } from '@/lib/hooks/useSay';
 import { isNativeApp } from '@/lib/native/platform';
+import { useAuthStore } from '@/stores/authStore';
 
 interface BeforeInstallPromptEvent extends Event {
     prompt: () => Promise<void>;
@@ -20,12 +23,9 @@ interface BeforeInstallPromptEvent extends Event {
 const DISMISS_KEY = 'nalammesh-install-dismissed';
 
 export default function PWAInstall() {
-    const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-    const [showBanner, setShowBanner] = useState(false);
-    const { language } = useLanguageStore();
-
-    const isEn = language === 'en';
-    const isHi = language === 'hi';
+    const say = useSay();
+    const signedIn = useAuthStore(s => Boolean(s.session && !s.session.locked));
+    const [offer, setOffer] = useState<BeforeInstallPromptEvent | null>(null);
 
     useEffect(() => {
         // The Android and iOS apps carry every file already and are installed:
@@ -49,78 +49,43 @@ export default function PWAInstall() {
             }
         }
 
-        // Already installed as a standalone app — nothing to prompt.
+        // Already installed as a standalone app: nothing to offer.
         if (window.matchMedia('(display-mode: standalone)').matches) return;
         if (localStorage.getItem(DISMISS_KEY) === 'true') return;
 
-        const handler = (e: Event) => {
+        const keep = (e: Event) => {
             e.preventDefault();
-            setInstallPrompt(e as BeforeInstallPromptEvent);
-            setShowBanner(true);
+            setOffer(e as BeforeInstallPromptEvent);
         };
-
-        window.addEventListener('beforeinstallprompt', handler);
-        return () => window.removeEventListener('beforeinstallprompt', handler);
+        window.addEventListener('beforeinstallprompt', keep);
+        return () => window.removeEventListener('beforeinstallprompt', keep);
     }, []);
 
-    const handleInstall = async () => {
-        if (!installPrompt) return;
+    if (!offer || !signedIn) return null;
 
-        await installPrompt.prompt();
-        const { outcome } = await installPrompt.userChoice;
-
-        if (outcome === 'accepted') setShowBanner(false);
-        setInstallPrompt(null);
+    const install = async () => {
+        // The browser lets one event ask once, so the offer goes either way.
+        setOffer(null);
+        await offer.prompt();
     };
-
-    const dismiss = () => {
+    const notNow = () => {
         localStorage.setItem(DISMISS_KEY, 'true');
-        setShowBanner(false);
+        setOffer(null);
     };
-
-    if (!showBanner) return null;
-
-    const label = isEn ? 'Install NalamMesh' : isHi ? 'ऐप इंस्टॉल करें' : 'अ‍ॅप इंस्टॉल करा';
-    const sub = isEn ? 'Works fully offline' : isHi ? 'पूर्णतः ऑफलाइन कार्य करता है' : 'पूर्णपणे ऑफलाइन चालते';
-    const later = isEn ? 'Later' : isHi ? 'बाद में' : 'नंतर';
-    const install = isEn ? 'Install' : isHi ? 'इंस्टॉल' : 'इंस्टॉल';
 
     return (
-        <AnimatePresence>
-            <motion.div
-                initial={{ y: 80, opacity: 0 }}
-                animate={{ y: 0, opacity: 1 }}
-                exit={{ y: 80, opacity: 0 }}
-                transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-                // Anchored bottom-LEFT: the emergency SOS control owns bottom-right and must never be covered.
-                className="fixed bottom-[calc(1rem+var(--sab))] left-[calc(1rem+var(--sal))] z-[60] bg-white border border-slate-300 rounded-lg shadow-lg p-3.5 flex items-center gap-3 max-w-[330px]"
-                role="dialog"
-                aria-label={label}
-            >
-                <div className="w-9 h-9 bg-[#1F3A6E] rounded flex items-center justify-center text-white shrink-0">
-                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                    </svg>
+        <section
+            aria-labelledby="install-title"
+            className="no-print fixed bottom-[calc(var(--tabbar-h)+var(--sab)+0.75rem)] left-[calc(0.75rem+var(--sal))] right-[calc(0.75rem+var(--sar))] z-30 border border-brand bg-page shadow-pop sm:left-auto sm:w-80"
+        >
+            <div className="pop-head !min-h-[2.25rem]"><h2 id="install-title">{say('Install NalamMesh on this device', 'इस डिवाइस पर नलममेश इंस्टॉल करें', 'या उपकरणावर नलममेश इंस्टॉल करा')}</h2></div>
+            <div className="px-4 py-3">
+                <p className="text-sm">{say('Can be used without a network connection.', 'बिना नेटवर्क के भी उपयोग किया जा सकता है।', 'नेटवर्क नसतानाही वापरता येते.')}</p>
+                <div className="mt-3 flex gap-2">
+                    <button type="button" onClick={() => void install()} className="btn btn-primary btn-sm">{say('Install', 'इंस्टॉल करें', 'इंस्टॉल करा')}</button>
+                    <button type="button" onClick={notNow} className="btn btn-sm">{say('Not now', 'अभी नहीं', 'आत्ता नको')}</button>
                 </div>
-                <div className="flex-1 min-w-0">
-                    <p className="font-bold text-[#1F3A6E] text-sm leading-tight">{label}</p>
-                    <p className="text-[11px] text-slate-600 leading-tight">{sub}</p>
-                </div>
-                <div className="flex gap-1.5 shrink-0">
-                    <button
-                        onClick={dismiss}
-                        className="text-[11px] text-slate-600 hover:text-slate-700 px-2 py-1 cursor-pointer"
-                    >
-                        {later}
-                    </button>
-                    <button
-                        onClick={handleInstall}
-                        className="bg-[#1F3A6E] text-white text-[11px] font-bold px-3 py-1.5 rounded hover:bg-[#16294E] transition-colors cursor-pointer"
-                    >
-                        {install}
-                    </button>
-                </div>
-            </motion.div>
-        </AnimatePresence>
+            </div>
+        </section>
     );
 }

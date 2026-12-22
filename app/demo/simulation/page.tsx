@@ -1,61 +1,69 @@
 /**
- * Two-User Simulation — a Sub Centre ANM and a PHC Medical Officer, side by side.
+ * Two-user demo: a sub-centre nurse and a health centre's Medical Officer,
+ * side by side.
  *
- * Each pane is the real app acting as that user: the same board, detail view,
+ * Each pane is the real app acting as that person: the same board, referral,
  * bell and buttons, wrapped in its own session. Nothing here is faked for the
- * demo — a referral created on the left is saved, delivered, opened, accepted
+ * demo. A referral created on the left is saved, delivered, opened, accepted
  * and admitted through lib/referrals/workflow exactly as it would be on two
- * devices, and it stays in the district's records afterwards (the Command
- * Center shows it).
+ * devices, and it stays in the district's records afterwards (the command
+ * centre shows it).
  *
- * "Run scripted demo" plays the whole flow step by step with short pauses,
- * driving the same store actions the buttons use. The escalation demo runs the
- * real escalation clock with a 20-second threshold, marked as such in the
- * timeline, so the DHO alert can be shown without waiting ten minutes.
+ * "Play a whole referral" goes through the flow step by step with short
+ * pauses, driving the same store actions the buttons use. The unanswered
+ * emergency runs the real escalation clock with a 20-second limit, marked as
+ * such in the referral's history, so that it can be shown without waiting ten
+ * minutes.
  */
 
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
-import { SessionProvider } from '@/lib/auth/session';
-import { ROLE_LABELS, can } from '@/lib/auth/permissions';
-import { useDirectoryStore } from '@/stores/directoryStore';
-import { useReferralStore } from '@/stores/referralStore';
-import { useResourceStore } from '@/stores/resourceStore';
-import { useAuthStore, type StaffSession } from '@/stores/authStore';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
-import { DEMO_PIN } from '@/lib/auth/users';
-import { relaySignIn } from '@/lib/auth/signIn';
-import * as wf from '@/lib/referrals/workflow';
-import { REFERRAL_TIMING } from '@/lib/referrals/config';
-import { requirementsFor } from '@/lib/capacity/requirements';
-import { availabilityFor, capacityCheck } from '@/lib/capacity/availability';
-import { WARD_LABELS } from '@/types/resources';
+import { Notice, Page, PageHead, Section } from '@/components/ui/Page';
 import NotificationBell from '@/components/notifications/NotificationBell';
 import NotificationToaster from '@/components/notifications/NotificationToaster';
-import { DeliveryReceiver } from '@/components/referrals/ReferralRuntime';
+import NewReferralForm, { type ReferralFormPrefill } from '@/components/referrals/NewReferralForm';
 import ReferralBoard from '@/components/referrals/ReferralBoard';
 import ReferralDetail from '@/components/referrals/ReferralDetail';
-import NewReferralForm, { type ReferralFormPrefill } from '@/components/referrals/NewReferralForm';
+import { DeliveryReceiver } from '@/components/referrals/ReferralRuntime';
+import { can } from '@/lib/auth/permissions';
+import { roleName } from '@/lib/auth/roleNames';
+import { SessionProvider } from '@/lib/auth/session';
+import { relaySignIn } from '@/lib/auth/signIn';
+import { DEMO_PIN } from '@/lib/auth/users';
+import { availabilityFor, capacityCheck } from '@/lib/capacity/availability';
+import { requirementsFor } from '@/lib/capacity/requirements';
+import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { useSay, type Say } from '@/lib/hooks/useSay';
+import { REFERRAL_TIMING } from '@/lib/referrals/config';
+import * as wf from '@/lib/referrals/workflow';
+import { centreLabel } from '@/lib/utils/facilityName';
+import { useAuthStore, type StaffSession } from '@/stores/authStore';
+import { useDirectoryStore } from '@/stores/directoryStore';
+import { useLanguageStore } from '@/stores/languageStore';
+import { useReferralStore } from '@/stores/referralStore';
+import { useResourceStore } from '@/stores/resourceStore';
+import { WARD_LABELS } from '@/types/resources';
 
 type View = { mode: 'board' } | { mode: 'form'; prefill?: ReferralFormPrefill; signal?: number } | { mode: 'detail'; id: string };
 
 const LEFT_USER = 'u-anm-kothi';
 const RIGHT_USER = 'u-mo-bhamragad';
 
-const STEPS = [
-    'ANM registers the patient and fills in the referral',
-    'ANM submits — the PHC device receives it (Sent) and the MO’s bell rings',
-    'MO opens it — Delivered; the ANM sees “Seen by PHC at …”',
-    'MO acknowledges — the ANM is notified',
-    'MO checks capacity and accepts — a bed is reserved, the ANM gets the handover',
-    'The two facilities exchange messages',
-    'ANM dispatches the patient by 108',
-    'Patient arrives — MO marks arrival and admits; bed counts update everywhere',
-    'MO records treatment and discharges — the bed is freed',
-] as const;
+/** The nine steps: a word for the line of points, and what happens in full. */
+const stepsIn = (say: Say): { word: string; line: string }[] => [
+    { word: say('Form', 'फ़ॉर्म', 'फॉर्म'), line: say('Patient registered and referral form filled by the ANM.', 'ANM द्वारा मरीज़ का पंजीकरण और रेफरल फ़ॉर्म भरा गया।', 'ANM कडून रुग्णाची नोंदणी आणि संदर्भ फॉर्म भरला.') },
+    { word: say('Sent', 'भेजा गया', 'पाठवले'), line: say('Referral sent. The PHC is notified.', 'रेफरल भेजा गया। PHC को सूचना।', 'संदर्भ पाठवला. PHC ला सूचना.') },
+    { word: say('Opened', 'खोला गया', 'उघडले'), line: say('Referral opened by the Medical Officer.', 'चिकित्सा अधिकारी ने रेफरल खोला।', 'वैद्यकीय अधिकाऱ्यांनी संदर्भ उघडला.') },
+    { word: say('Acknowledged', 'पावती', 'पोच'), line: say('Referral acknowledged. The ANM is notified.', 'रेफरल की पावती दी गई। ANM को सूचना।', 'संदर्भाची पोच दिली. ANM ला सूचना.') },
+    { word: say('Accepted', 'स्वीकृत', 'स्वीकारले'), line: say('Bed reserved and referral accepted.', 'बिस्तर आरक्षित और रेफरल स्वीकृत।', 'खाट राखीव आणि संदर्भ स्वीकारला.') },
+    { word: say('Messages', 'संदेश', 'संदेश'), line: say('Messages between the two facilities.', 'दोनों केंद्रों के बीच संदेश।', 'दोन्ही संस्थांमधील संदेश.') },
+    { word: say('Departed', 'रवाना', 'रवाना'), line: say('Patient departed by 108 ambulance.', 'मरीज़ 108 एम्बुलेंस से रवाना।', 'रुग्ण 108 रुग्णवाहिकेने रवाना.') },
+    { word: say('Admitted', 'भर्ती', 'दाखल'), line: say('Patient arrived and admitted. Bed position updated.', 'मरीज़ पहुँचे और भर्ती हुए। बिस्तरों की स्थिति अद्यतन।', 'रुग्ण पोहोचले आणि दाखल झाले. खाटांची स्थिती अद्ययावत.') },
+    { word: say('Discharged', 'छुट्टी', 'डिस्चार्ज'), line: say('Treatment recorded, patient discharged, bed released.', 'उपचार दर्ज, मरीज़ को छुट्टी, बिस्तर ख़ाली।', 'उपचार नोंदवले, रुग्णाला डिस्चार्ज, खाट मोकळी.') },
+];
 
 type PaneToken = { token: string; expiresAt: number };
 
@@ -78,58 +86,82 @@ function sessionFor(userId: string, users: ReturnType<typeof useDirectoryStore.g
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-function Pane({ session, view, setView, tone }: { session: StaffSession; view: View; setView: (v: View) => void; tone: string }) {
-    const open = (id: string) => setView({ mode: 'detail', id });
+function Pane({ session, view, setView }: { session: StaffSession; view: View; setView: (v: View) => void }) {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const id = useId();
+    const scroller = useRef<HTMLDivElement>(null);
+    const open = (referralId: string) => setView({ mode: 'detail', id: referralId });
+
+    // Each pane scrolls by itself; a new view starts at its top.
+    const place = view.mode === 'detail' ? view.id : view.mode;
+    useEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [place]);
+
     return (
         <SessionProvider session={session}>
-            <section className="relative border-2 border-[#1F3A6E] bg-[#F4F6FA] min-h-[640px] flex flex-col" aria-label={`${ROLE_LABELS[session.role]} pane`}>
+            <section aria-labelledby={id} className="box stacked relative flex min-h-[34rem] flex-col lg:h-[calc(100dvh-23rem)] lg:min-h-[30rem]">
                 <DeliveryReceiver session={session} />
-                <NotificationToaster session={session} mode="inline" onOpenReferral={open} />
-                <header className={`${tone} text-white px-3 py-2 flex items-center justify-between gap-2`}>
+                <header className="box-head !flex-nowrap !pr-2">
                     <div className="min-w-0">
-                        <p className="text-[10px] uppercase tracking-wider font-bold text-white/80">{ROLE_LABELS[session.role]}</p>
-                        <strong className="block text-[13px] leading-tight truncate">{session.name} · {session.facilityName}</strong>
+                        <h2 id={id} className="truncate text-base">{session.name}</h2>
+                        <p className="text-sm">{roleName(session.role, language)}, {centreLabel(session.facilityId ?? '', session.facilityName, language)}</p>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                        {view.mode !== 'board' && (
-                            <button type="button" onClick={() => setView({ mode: 'board' })} className="text-[11px] font-bold bg-white/15 hover:bg-white/25 px-2 py-1 rounded">
-                                ← Board
-                            </button>
-                        )}
-                        {can(session.role, 'referral:create') && view.mode === 'board' && (
-                            <button type="button" onClick={() => setView({ mode: 'form' })} className="text-[11px] font-bold bg-white text-[#1F3A6E] px-2 py-1 rounded">
-                                + New referral
-                            </button>
-                        )}
-                        <NotificationBell session={session} onOpenReferral={open} compact />
-                    </div>
+                    <NotificationBell session={session} onOpenReferral={open} onBar />
                 </header>
-                <div className="p-2.5 space-y-2.5 flex-1 overflow-y-auto">
+                <div ref={scroller} className="flex-1 overflow-y-auto bg-ground p-3">
                     {view.mode === 'form' && (
-                        <NewReferralForm
-                            key={`form-${view.prefill ? 'scripted' : 'manual'}`}
-                            session={session}
-                            prefill={view.prefill}
-                            submitSignal={view.signal}
-                            onCreated={r => open(r.id)}
-                            onCancel={() => setView({ mode: 'board' })}
-                        />
+                        <Section level={3} title={say('New referral', 'नया रेफरल', 'नवीन संदर्भ')}>
+                            <NewReferralForm
+                                key={`form-${view.prefill ? 'scripted' : 'manual'}`}
+                                session={session}
+                                prefill={view.prefill}
+                                submitSignal={view.signal}
+                                onCreated={r => open(r.id)}
+                                onCancel={() => setView({ mode: 'board' })}
+                            />
+                        </Section>
                     )}
-                    {view.mode === 'detail' && <ReferralDetail referralId={view.id} session={session} onClose={() => setView({ mode: 'board' })} onOpenReferral={open} />}
-                    {view.mode === 'board' && <ReferralBoard session={session} onOpen={open} compact />}
+                    {view.mode === 'detail' && <ReferralDetail referralId={view.id} session={session} heading="h3" onClose={() => setView({ mode: 'board' })} onOpenReferral={open} />}
+                    {view.mode === 'board' && (
+                        <>
+                            {can(session.role, 'referral:create') && (
+                                <button type="button" onClick={() => setView({ mode: 'form' })} className="btn btn-sm mb-3">
+                                    {say('New referral', 'नया रेफरल', 'नवीन संदर्भ')}
+                                </button>
+                            )}
+                            <ReferralBoard session={session} onOpen={open} compact />
+                        </>
+                    )}
                 </div>
+                <NotificationToaster session={session} mode="inline" onOpenReferral={open} />
             </section>
         </SessionProvider>
     );
 }
 
-export default function SimulationPage() {
+/** The nine points of the script, joined; the words fit from a tablet up. */
+function Steps({ step, steps }: { step: number; steps: { word: string }[] }) {
+    return (
+        <ol className="flex" aria-hidden="true">
+            {steps.map(({ word }, i) => (
+                <li key={word} className="relative flex-1 text-center">
+                    {i > 0 && <span className={`absolute right-[calc(50%+0.5rem)] top-[7px] h-0.5 w-[calc(100%-1rem)] ${i <= step ? 'bg-brand' : 'bg-line-strong'}`} />}
+                    <span className={`relative mx-auto block h-4 w-4 rounded-full border-2 ${i < step ? 'border-brand bg-brand' : i === step ? 'border-brand bg-page' : 'border-line-strong bg-page'}`} />
+                    <span className={`mt-1 hidden text-sm md:block ${i === step ? 'font-semibold text-brand' : 'text-ink-2'}`}>{word}</span>
+                </li>
+            ))}
+        </ol>
+    );
+}
+
+export default function TwoUserDemoPage() {
+    const say = useSay();
     const users = useDirectoryStore(s => s.users);
     const viewer = useAuthStore(s => s.session);
     // Each pane signs in to the network as its own user, with the public demo
     // PIN, so the relay accepts each pane's actions under that user's token. If
     // the network is out of reach (or a Super Admin changed those PINs) the
-    // panes still work here — they share this device — and say so.
+    // panes still work here, because they share this device, and the page says so.
     const [paneAuth, setPaneAuth] = useState<{ left?: PaneToken; right?: PaneToken; checked: boolean }>({ checked: false });
     useEffect(() => {
         let cancelledSignIn = false;
@@ -148,14 +180,28 @@ export default function SimulationPage() {
 
     const [leftView, setLeftView] = useState<View>({ mode: 'board' });
     const [rightView, setRightView] = useState<View>({ mode: 'board' });
-    const [step, setStep] = useState<number>(-1);
+    const [step, setStep] = useState(-1);
     const [running, setRunning] = useState(false);
     const [fast, setFast] = useState(false);
-    const [escalation, setEscalation] = useState<null | { id: string; endsAt: number; done: boolean }>(null);
+    const [unanswered, setUnanswered] = useState<null | 'WAITING' | 'ANSWERED' | 'ESCALATED'>(null);
     const cancelled = useRef(false);
 
+    const title = say('Two-user demonstration', 'दो उपयोगकर्ता प्रदर्शन', 'दोन वापरकर्ता प्रात्यक्षिक');
+    const steps = stepsIn(say);
+
     if (!left || !right) {
-        return <p className="p-6 text-sm text-slate-600">The simulation needs the seeded ANM (Sub Centre Pemgiri) and Medical Officer (PHC Dhandarphal) in the staff directory.</p>;
+        return (
+            <Page>
+                <PageHead title={title} />
+                <Notice>
+                    {say(
+                        'Not available. The demonstration accounts for SC Pemgiri and PHC Dhandarphal are not in the user list.',
+                        'उपलब्ध नहीं। SC पेमगिरी और PHC धांदरफळ के प्रदर्शन खाते उपयोगकर्ता सूची में नहीं हैं।',
+                        'उपलब्ध नाही. SC पेमगिरी आणि PHC धांदरफळ यांची प्रात्यक्षिक खाती वापरकर्ता यादीत नाहीत.'
+                    )}
+                </Notice>
+            </Page>
+        );
     }
 
     const pause = async (ms: number) => {
@@ -163,20 +209,21 @@ export default function SimulationPage() {
         if (cancelled.current) throw new Error('stopped');
     };
 
-    /** Waits until the store shows the referral in the given state (or times out). */
-    const until = async (id: string, test: (r: NonNullable<ReturnType<typeof find>>) => boolean, label: string) => {
+    const find = (id: string) => useReferralStore.getState().referrals.find(r => r.id === id);
+
+    /** Waits until the store shows the referral in the given state (or gives up). */
+    const until = async (id: string, test: (r: NonNullable<ReturnType<typeof find>>) => boolean) => {
         for (let i = 0; i < 40; i++) {
             const r = find(id);
             if (r && test(r)) return r;
             await pause(150);
         }
-        throw new Error(`Timed out waiting for: ${label}`);
+        throw new Error(say('No response in time.', 'समय पर उत्तर नहीं मिला।', 'वेळेत उत्तर मिळाले नाही.'));
     };
-    const find = (id: string) => useReferralStore.getState().referrals.find(r => r.id === id);
 
-    const must = async (p: Promise<{ ok: boolean; message?: string }>, label: string) => {
-        const r = await p;
-        if (!r.ok) throw new Error(`${label}: ${'message' in r ? r.message : ''}`);
+    const must = async (action: Promise<{ ok: boolean; message?: string }>) => {
+        const result = await action;
+        if (!result.ok) throw new Error(result.message);
     };
 
     const runScript = async () => {
@@ -191,7 +238,7 @@ export default function SimulationPage() {
                 newPatient: { name: 'Gangubai Wakchaure', age: '61', gender: 'F', village: 'Pemgiri' },
                 consent: { basis: 'CONSENT', language: 'mr' },
                 spo2: '96', pulse: '118', systolic: '88', diastolic: '58', temperature: '99.0', respiratoryRate: '22',
-                reason: 'Acute gastroenteritis — 12 watery stools since last night, unable to keep fluids down, BP 88/58. Severe dehydration: needs IV fluids and observation.',
+                reason: 'Acute gastroenteritis, 12 watery stools since last night, cannot keep fluids down, BP 88/58. Severe dehydration: needs IV fluids and observation.',
                 priority: 'EMERGENCY',
                 transport: 'AMBULANCE_108',
                 targetId: right.facilityId ?? undefined,
@@ -207,19 +254,19 @@ export default function SimulationPage() {
                 await pause(150);
                 id = useReferralStore.getState().referrals.find(r => !known.has(r.id) && r.patientName === 'Gangubai Wakchaure')?.id ?? '';
             }
-            if (!id) throw new Error('The referral was not created — see the form for the reason');
-            await until(id, r => r.status !== 'CREATED', 'delivery to the PHC');
+            if (!id) throw new Error(say('Referral not created. The reason is on the form at the left.', 'रेफरल नहीं बना। कारण बाईं ओर के फ़ॉर्म में है।', 'संदर्भ तयार झाला नाही. कारण डावीकडील फॉर्ममध्ये आहे.'));
+            await until(id, r => r.status !== 'CREATED');
             await pause(2600);
 
             setStep(2);
             setRightView({ mode: 'detail', id });
-            await until(id, r => r.status === 'DELIVERED', 'the MO opening the referral');
+            await until(id, r => r.status === 'DELIVERED');
             await pause(1200);
             setLeftView({ mode: 'detail', id });
             await pause(2600);
 
             setStep(3);
-            await must(store.act(id, { action: 'ACKNOWLEDGE' }, right), 'Acknowledge');
+            await must(store.act(id, { action: 'ACKNOWLEDGE' }, right));
             await pause(2600);
 
             setStep(4);
@@ -231,53 +278,51 @@ export default function SimulationPage() {
                 store.act(id, {
                     action: 'ACCEPT',
                     reservation: check.bedAvailable && check.bedWard
-                        ? { ward: check.bedWard, label: `${WARD_LABELS[check.bedWard]} ward bed`, handoverInstructions: `PHC ward, ${WARD_LABELS[check.bedWard]} bed. Keep IV fluids running; call on departure.` }
+                        ? { ward: check.bedWard, label: `${WARD_LABELS[check.bedWard]} ward bed`, handoverInstructions: 'Keep the IV fluids running, and call us when you leave.' }
                         : undefined,
-                    override: check.overall !== 'OK' ? { reason: 'Simulation: PHC capacity short — accepting to stabilise before onward transfer' } : undefined,
-                }, right),
-                'Accept'
+                    override: check.overall !== 'OK' ? { reason: 'Short of what this patient needs, accepting to stabilise before sending on' } : undefined,
+                }, right)
             );
             await pause(3000);
 
             setStep(5);
-            await must(store.comment(id, 'Bed held. Start ORS; if a line is possible, begin IV Ringer lactate before transfer.', right), 'MO message');
+            await must(store.comment(id, 'The bed is held. Start ORS, and if you can get a line in, begin IV Ringer lactate before you leave.', right));
             await pause(1800);
-            await must(store.comment(id, 'IV line secured, Ringer lactate running. Leaving with 108 now.', left), 'ANM reply');
+            await must(store.comment(id, 'IV line is in, Ringer lactate running. Leaving with the 108 now.', left));
             await pause(2200);
 
             setStep(6);
-            await must(store.act(id, { action: 'DISPATCH', dispatch: { vehicleNo: 'MH-16-AMB-1087', etaMinutes: 25 } }, left), 'Dispatch');
+            await must(store.act(id, { action: 'DISPATCH', dispatch: { vehicleNo: 'MH-16-AMB-1087', etaMinutes: 25 } }, left));
             await pause(2800);
 
             setStep(7);
-            await must(store.act(id, { action: 'MARK_ARRIVED' }, right), 'Arrival');
+            await must(store.act(id, { action: 'MARK_ARRIVED' }, right));
             await pause(1600);
-            await must(store.act(id, { action: 'ADMIT' }, right), 'Admission');
+            await must(store.act(id, { action: 'ADMIT' }, right));
             await pause(3000);
 
             setStep(8);
-            await must(store.act(id, { action: 'TREATMENT_NOTE', note: '2 L Ringer lactate given, BP 110/70, passing urine. Tolerating ORS.' }, right), 'Treatment note');
+            await must(store.act(id, { action: 'TREATMENT_NOTE', note: '2 L Ringer lactate given, BP 110/70, passing urine, keeping ORS down.' }, right));
             await pause(1600);
-            await must(store.act(id, { action: 'DISCHARGE', note: 'Rehydrated and stable. ANM to review at home in 2 days.' }, right), 'Discharge');
-            setStep(STEPS.length);
-            toast.success('Scripted demo complete — the full referral is on both panes and in the Command Center');
+            await must(store.act(id, { action: 'DISCHARGE', note: 'Rehydrated and stable. Nurse to visit at home in 2 days.' }, right));
+            setStep(steps.length);
         } catch (e) {
             const message = (e as Error).message;
-            if (message !== 'stopped') toast.error(`Demo stopped: ${message}`, { duration: 8000 });
+            if (message !== 'stopped') toast.error(say(`Demonstration stopped. ${message}`, `प्रदर्शन रुक गया। ${message}`, `प्रात्यक्षिक थांबले. ${message}`), { duration: 8000 });
         } finally {
             setRunning(false);
         }
     };
 
-    const runEscalation = async () => {
+    const runUnanswered = async () => {
         const store = useReferralStore.getState();
-        const thresholdSeconds = 20;
+        const seconds = 20;
         const created = await store.create(
             {
                 patient: { id: `p-sim-${Date.now().toString(36)}`, name: 'Rama Dighe', age: 34, gender: 'M' },
                 from: { id: left.facilityId!, name: left.facilityName, type: 'SC' },
                 to: { id: right.facilityId!, name: right.facilityName, type: 'PHC' },
-                reason: 'Fall from tree 30 min ago — head injury, vomited twice, drowsy. Suspected fracture left forearm.',
+                reason: 'Fell from a tree 30 minutes ago. Head injury, vomited twice, drowsy. Left forearm may be fractured.',
                 priority: 'EMERGENCY',
                 transportMode: 'AMBULANCE_108',
                 vitals: { spo2: 95, heartRate: 58, bloodPressure: { systolic: 150, diastolic: 90 }, consciousness: 'VOICE', injuryType: 'Head injury after fall' },
@@ -291,88 +336,95 @@ export default function SimulationPage() {
         const id = created.value.id;
         setLeftView({ mode: 'detail', id });
         setRightView({ mode: 'board' });
-        const endsAt = Date.now() + thresholdSeconds * 1000;
-        setEscalation({ id, endsAt, done: false });
-        await sleep(thresholdSeconds * 1000 + 300);
+        setUnanswered('WAITING');
+        await sleep(seconds * 1000 + 300);
         const ref = find(id);
         if (!ref || !['SENT', 'DELIVERED'].includes(ref.status)) {
-            setEscalation(e => (e ? { ...e, done: true } : e));
-            toast.success('The MO answered in time — nothing to escalate');
+            setUnanswered('ANSWERED');
             return;
         }
-        const minutes = thresholdSeconds / 60;
         await store.sweep(Date.now(), {
-            timing: { EMERGENCY_ACK_MINUTES: minutes, EMERGENCY_REALERT_MINUTES: 60 },
-            note: `simulation clock: ${thresholdSeconds} s threshold (live threshold ${REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} min)`,
+            timing: { EMERGENCY_ACK_MINUTES: seconds / 60, EMERGENCY_REALERT_MINUTES: 60 },
+            note: `demo clock: ${seconds} s instead of ${REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} min`,
             onlyIds: [id],
         });
-        setEscalation(e => (e ? { ...e, done: true } : e));
+        setUnanswered('ESCALATED');
     };
 
+    const now = step < 0
+        ? say('Nine steps, from the referral form to discharge. Duration: under one minute.', 'नौ चरण, रेफरल फ़ॉर्म से छुट्टी तक। अवधि: एक मिनट से कम।', 'नऊ टप्पे, संदर्भ फॉर्मपासून डिस्चार्जपर्यंत. कालावधी: एका मिनिटापेक्षा कमी.')
+        : step >= steps.length
+            ? say('Complete. The full history is shown on both sides.', 'पूर्ण। पूरा इतिहास दोनों ओर दिख रहा है।', 'पूर्ण. संपूर्ण इतिहास दोन्ही बाजूंना दिसतो.')
+            : steps[step].line;
+
     return (
-        <div className="max-w-[1600px] mx-auto px-3 py-4 space-y-3">
-            <div className="bg-white border border-slate-300 p-3 space-y-2">
-                <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
-                    <div>
-                        <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Demo · Two-user simulation{viewer ? ` · opened by ${viewer.name}` : ''}</p>
-                        <h1 className="text-xl sm:text-2xl font-black text-[#1F3A6E] tracking-tight">Sub Centre ANM ↔ PHC Medical Officer</h1>
-                        <p className="text-[12px] text-slate-600 max-w-3xl">
-                            Each pane is the real app signed in as that user. Act on one side and watch it arrive on the other —
-                            notification, status change and acknowledgement. Records created here are real records on this device.
-                        </p>
-                        <p className="text-[11px] text-slate-600 mt-1" aria-live="polite">
-                            {!paneAuth.checked
-                                ? 'Signing both panes in to the referral network…'
-                                : paneAuth.left && paneAuth.right
-                                    ? 'Both panes are signed in to the referral network: their changes also reach other devices.'
-                                    : 'The referral network is not reachable, so the panes work on this device only.'}
-                        </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        <button type="button" disabled={running} onClick={() => void runScript()} className="gov-btn gov-btn-primary text-[12px] disabled:opacity-50">
-                            ▶ Run scripted demo
-                        </button>
-                        {running && (
-                            <button type="button" onClick={() => { cancelled.current = true; }} className="gov-btn gov-btn-secondary text-[12px]">Stop</button>
-                        )}
-                        <label className="flex items-center gap-1 text-[12px] text-slate-700">
-                            <input type="checkbox" checked={fast} onChange={e => setFast(e.target.checked)} /> Faster
-                        </label>
-                        <button type="button" disabled={running || Boolean(escalation && !escalation.done)} onClick={() => void runEscalation()} className="gov-btn gov-btn-danger text-[12px] disabled:opacity-50">
-                            Escalation demo (20 s clock)
-                        </button>
-                    </div>
+        <Page className="!max-w-[100rem]">
+            <PageHead
+                title={title}
+                note={say(
+                    'The application as seen by two users at the same time.',
+                    'एक ही समय में दो उपयोगकर्ताओं को दिखने वाला ऐप।',
+                    'एकाच वेळी दोन वापरकर्त्यांना दिसणारे ॲप.'
+                )}
+            >
+                <button type="button" disabled={running || unanswered === 'WAITING'} onClick={() => void runUnanswered()} className="btn">
+                    {say('Unacknowledged emergency', 'बिना पावती का आपातकालीन रेफरल', 'पोच न मिळालेला आपत्कालीन संदर्भ')}
+                </button>
+                {running
+                    ? <button type="button" onClick={() => { cancelled.current = true; }} className="btn btn-primary">{say('Stop', 'रोकें', 'थांबवा')}</button>
+                    : <button type="button" onClick={() => void runScript()} className="btn btn-primary">{say('Run complete referral', 'पूरा रेफरल चलाएँ', 'संपूर्ण संदर्भ चालवा')}</button>}
+            </PageHead>
+
+            <div className="box mb-5 p-4">
+                <Steps step={step} steps={steps} />
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-x-8 gap-y-2">
+                    <p aria-live="polite">
+                        {step >= 0 && step < steps.length && <span className="tnum font-semibold">{say(`Step ${step + 1} of ${steps.length}. `, `चरण ${step + 1}, कुल ${steps.length}. `, `टप्पा ${step + 1}, एकूण ${steps.length}. `)}</span>}
+                        {now}
+                        {step >= steps.length && can(viewer?.role ?? null, 'command_center:view') && <> <Link href="/dashboard" className="link">{say('View in the command centre', 'कमांड सेंटर में देखें', 'कमांड केंद्रात पाहा')}</Link></>}
+                    </p>
+                    <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+                        <input type="checkbox" checked={fast} onChange={e => setFast(e.target.checked)} className="h-5 w-5" />
+                        {say('Faster', 'तेज़ गति', 'वेगाने')}
+                    </label>
                 </div>
+            </div>
 
-                <ol className="grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-9 gap-1.5 text-[11px]">
-                    {STEPS.map((label, i) => (
-                        <li
-                            key={label}
-                            className={`border px-2 py-1.5 ${i < step ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : i === step ? 'bg-[#1F3A6E] border-[#1F3A6E] text-white font-bold' : 'bg-white border-slate-200 text-slate-600'}`}
-                        >
-                            <span className="font-mono mr-1">{i + 1}.</span>{label}
-                        </li>
-                    ))}
-                </ol>
-                {step >= STEPS.length && (
-                    <p className="text-[12px] text-emerald-900 bg-emerald-50 border border-emerald-300 px-2 py-1">
-                        Done. The referral&apos;s full timeline is on both panes.{' '}
-                        {can(viewer?.role ?? null, 'command_center:view') && <Link href="/dashboard" className="underline font-bold">Open the Command Center</Link>}
-                    </p>
+            <div aria-live="polite">
+                {unanswered === 'WAITING' && (
+                    <Notice tone="attention" className="mb-5">
+                        {say(
+                            `Emergency referral sent. If it is not acknowledged within 20 seconds, it is escalated to the District Health Officer. The limit in regular use is ${REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} minutes.`,
+                            `आपातकालीन रेफरल भेजा गया। 20 सेकंड में पावती न मिलने पर जिला स्वास्थ्य अधिकारी को भेजा जाएगा। सामान्य उपयोग में सीमा ${REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} मिनट है।`,
+                            `आपत्कालीन संदर्भ पाठवला. 20 सेकंदांत पोच न मिळाल्यास जिल्हा आरोग्य अधिकाऱ्यांकडे वर्ग होईल. नियमित वापरात मर्यादा ${REFERRAL_TIMING.EMERGENCY_ACK_MINUTES} मिनिटे आहे.`
+                        )}
+                    </Notice>
                 )}
-                {escalation && (
-                    <p className={`text-[12px] px-2 py-1 border ${escalation.done ? 'bg-red-50 border-red-300 text-red-900' : 'bg-amber-50 border-amber-300 text-amber-900'}`}>
-                        {escalation.done
-                            ? 'Escalated: the District Health Officer has been alerted and the MO reminded — see the timeline and the DHO’s bell. Acknowledging stops further alerts.'
-                            : 'Emergency sent to the PHC and not acknowledged. The simulation clock escalates it in 20 seconds (the live threshold is 10 minutes). Acknowledge it in the right pane to prevent the escalation.'}
-                    </p>
+                {unanswered === 'ANSWERED' && (
+                    <Notice className="mb-5">{say('Acknowledged in time. Not escalated.', 'समय पर पावती मिली। आगे नहीं भेजा गया।', 'वेळेत पोच मिळाली. वरिष्ठांकडे वर्ग नाही.')}</Notice>
+                )}
+                {unanswered === 'ESCALATED' && (
+                    <Notice tone="danger" className="mb-5">
+                        {say(
+                            'Not acknowledged. Escalated to the District Health Officer, and a reminder sent to the Medical Officer.',
+                            'पावती नहीं मिली। जिला स्वास्थ्य अधिकारी को भेजा गया, और चिकित्सा अधिकारी को स्मरण संदेश।',
+                            'पोच मिळाली नाही. जिल्हा आरोग्य अधिकाऱ्यांकडे वर्ग, आणि वैद्यकीय अधिकाऱ्यांना स्मरणपत्र.'
+                        )}
+                    </Notice>
                 )}
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                <Pane session={left} view={leftView} setView={setLeftView} tone="bg-[#0F766E]" />
-                <Pane session={right} view={rightView} setView={setRightView} tone="bg-[#1F3A6E]" />
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                <Pane session={left} view={leftView} setView={setLeftView} />
+                <Pane session={right} view={rightView} setView={setRightView} />
             </div>
-        </div>
+            <p className="mt-4 text-sm text-ink-2" aria-live="polite">
+                {!paneAuth.checked
+                    ? say('Referral network: connecting.', 'रेफरल नेटवर्क: कनेक्ट हो रहा है।', 'संदर्भ नेटवर्क: जोडणी सुरू आहे.')
+                    : paneAuth.left && paneAuth.right
+                        ? say('Referral network: connected. Changes also appear on other devices.', 'रेफरल नेटवर्क: कनेक्टेड। बदलाव दूसरे डिवाइस पर भी दिखते हैं।', 'संदर्भ नेटवर्क: जोडलेले. बदल इतर उपकरणांवरही दिसतात.')
+                        : say('Referral network: not connected. Changes stay on this device.', 'रेफरल नेटवर्क: कनेक्ट नहीं। बदलाव इसी डिवाइस पर रहते हैं।', 'संदर्भ नेटवर्क: जोडलेले नाही. बदल याच उपकरणावर राहतात.')}
+            </p>
+        </Page>
     );
 }

@@ -14,6 +14,7 @@ import {
     saveFacility as persistFacility,
 } from '@/lib/db';
 import toast from 'react-hot-toast';
+import { sayNow } from '@/lib/hooks/useSay';
 import { applyMovement, type StockMovementKind } from '@/lib/stock/movement';
 import { queueStockLine } from '@/lib/sync/outbox';
 import { VaultLockedError } from '@/lib/security/vault';
@@ -93,7 +94,7 @@ export const useFacilityStore = create<FacilityStore>((set, get) => ({
 
     recordStockMovement: async (id, kind, quantity, details) => {
         const med = get().medicines.find(m => m.id === id);
-        if (!med) return 'This stock line is no longer on the device — reload the page';
+        if (!med) return sayNow('Medicine not found on this device. Reload the page.', 'यह दवा इस डिवाइस पर नहीं मिली। पृष्ठ फिर से लोड करें।', 'हे औषध या उपकरणावर आढळले नाही. पान पुन्हा लोड करा.');
         const result = applyMovement(med, kind, quantity, details);
         if (!result.ok) return result.message;
         // Stamped, so the district service and a restoring device keep the newest count.
@@ -104,11 +105,11 @@ export const useFacilityStore = create<FacilityStore>((set, get) => ({
             await saveMedicine(item);
         } catch (error) {
             console.error('Failed to save stock movement:', error);
-            return 'Could not save the stock change on this device — nothing was changed';
+            return sayNow('Change not saved on this device. Stock unchanged.', 'बदलाव इस डिवाइस पर सहेजा नहीं गया। स्टॉक में कोई बदलाव नहीं।', 'बदल या उपकरणावर जतन झाला नाही. साठ्यात बदल नाही.');
         }
         void queueStockLine(item);
         set(state => ({ medicines: state.medicines.map(m => (m.id === id ? item : m)) }));
-        toast.success(`${kind === 'RECEIVED' ? 'Received' : 'Issued'} ${quantity} ${med.unit} of ${med.name} — ${item.currentStock} in stock`);
+        toast.success(sayNow(`${kind === 'RECEIVED' ? 'Received' : 'Issued'}: ${med.name}, ${quantity} ${med.unit}. Stock in hand: ${item.currentStock}.`, `${kind === 'RECEIVED' ? 'प्राप्त' : 'वितरित'}: ${med.name}, ${quantity} ${med.unit}। उपलब्ध स्टॉक: ${item.currentStock}।`, `${kind === 'RECEIVED' ? 'प्राप्त' : 'वितरित'}: ${med.name}, ${quantity} ${med.unit}. शिल्लक साठा: ${item.currentStock}.`));
         return null;
     },
 
@@ -141,6 +142,6 @@ export const useFacilityStore = create<FacilityStore>((set, get) => ({
         set(state => ({
             diagnostics: state.diagnostics.map(d => d.id === id ? updated : d)
         }));
-        toast.success(`Lab result saved: ${diag.testName} for ${diag.patientName}`);
+        toast.success(sayNow(`Result saved: ${diag.patientName}`, `परिणाम सहेजा गया: ${diag.patientName}`, `निकाल जतन झाला: ${diag.patientName}`));
     }
 }));

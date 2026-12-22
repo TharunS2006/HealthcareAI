@@ -36,15 +36,16 @@ import { REJECT_REASON_LABELS } from '../../types/referral';
 import type { WardType } from '../../types/resources';
 import { WARD_LABELS } from '../../types/resources';
 import { requirementsFor } from '../capacity/requirements';
+import { shortFacilityName as short } from '../utils/shortFacilityName';
 import { remapRetiredFacilityIds } from '../data/facilityIds';
 import { REFERRAL_TIMING } from './config';
 
 // ── labels ───────────────────────────────────────────────────────────────────
 
 export const STATUS_LABELS: Record<ReferralStatus, string> = {
-    CREATED: 'Created — not yet sent',
+    CREATED: 'Not sent yet',
     SENT: 'Sent',
-    DELIVERED: 'Delivered (seen)',
+    DELIVERED: 'Seen',
     ACKNOWLEDGED: 'Acknowledged',
     ACCEPTED: 'Accepted',
     REJECTED: 'Rejected',
@@ -54,7 +55,7 @@ export const STATUS_LABELS: Record<ReferralStatus, string> = {
 };
 
 export const ACTION_LABELS: Record<ReferralAction, string> = {
-    CREATE: 'Referral created',
+    CREATE: 'Referral made',
     SEND: 'Sent',
     OPEN: 'Opened by receiving facility',
     ACKNOWLEDGE: 'Acknowledged',
@@ -68,8 +69,15 @@ export const ACTION_LABELS: Record<ReferralAction, string> = {
     DISCHARGE: 'Discharged',
     ESCALATE_ONWARD: 'Escalated onward',
     TREATMENT_NOTE: 'Treatment note',
-    EMERGENCY_ESCALATION: 'Escalated — no acknowledgement',
+    EMERGENCY_ESCALATION: 'Escalated, no acknowledgement',
     RESERVATION_EXPIRED: 'Bed reservation expired',
+};
+
+const PRIORITY_NAME: Record<TriagePriority, string> = {
+    EMERGENCY: 'Emergency',
+    URGENT: 'Urgent',
+    SEMI_URGENT: 'Semi-urgent',
+    ROUTINE: 'Routine',
 };
 
 /** The four board columns the statuses fall into. */
@@ -195,7 +203,7 @@ function checkRule(action: ReferralAction, actor: ReferralActor, ref: ReferralRe
         }
     }
     if (!rule.from.includes(ref.status)) {
-        return refuse('ILLEGAL_TRANSITION', `${ACTION_LABELS[action]} is not possible while the referral is ${STATUS_LABELS[ref.status].toLowerCase()}`);
+        return refuse('ILLEGAL_TRANSITION', `That step is not possible now. This referral is: ${STATUS_LABELS[ref.status].toLowerCase()}`);
     }
     return null;
 }
@@ -287,7 +295,7 @@ export function createReferral(input: NewReferralInput, actor: ReferralActor): W
         toStatus: 'CREATED',
         at: input.at,
         actor,
-        note: `${input.priority} referral to ${input.to.name}${input.dispatch ? ' — ambulance already dispatched' : ''}`,
+        note: `${PRIORITY_NAME[input.priority]} referral to ${input.to.name}${input.dispatch ? ', ambulance already on the way' : ''}`,
     };
     const referral: ReferralRecord = {
         id: input.id,
@@ -384,13 +392,12 @@ export function applyAction(ref: ReferralRecord, input: ActionInput): WorkflowRe
         case 'SEND':
             next.sentVia = input.sentVia ?? 'RELAY';
             note = note ?? (next.sentVia === 'RELAY'
-                ? 'Accepted by the mesh relay'
-                : `Received by a ${ref.toFacilityName} user on this device`);
+                ? 'Sent through the referral network'
+                : `Delivered to ${ref.toFacilityName} on this device`);
             break;
 
         case 'OPEN':
             next.deliveredAt = input.at;
-            note = note ?? `Seen by ${ref.toFacilityName}`;
             break;
 
         case 'ACKNOWLEDGE':
@@ -401,7 +408,7 @@ export function applyAction(ref: ReferralRecord, input: ActionInput): WorkflowRe
             const bedNeeded = Boolean(requirementsFor(requirementInputOf(ref)).bed);
             const overrideReason = input.override?.reason.trim() ?? '';
             if (bedNeeded && !input.reservation && overrideReason.length < 5) {
-                return refuse('NO_CAPACITY', 'No bed is free for this patient — reserve one, or accept on override with a reason');
+                return refuse('NO_CAPACITY', 'No bed is available for this patient. Reserve a bed, or enter the reason for accepting without one');
             }
             next.acceptedAt = input.at;
             const parts: string[] = [];
@@ -415,24 +422,24 @@ export function applyAction(ref: ReferralRecord, input: ActionInput): WorkflowRe
                     state: 'HELD',
                     handoverInstructions: input.reservation.handoverInstructions,
                 };
-                parts.push(`${input.reservation.label} — held ${REFERRAL_TIMING.RESERVATION_HOLD_HOURS} h`);
+                parts.push(`${input.reservation.label} reserved for ${REFERRAL_TIMING.RESERVATION_HOLD_HOURS} hours`);
             } else if (!bedNeeded) {
-                parts.push('Outpatient referral — no bed required');
+                parts.push('Bed not required');
             }
             // An override is recorded whenever one was given — with a held bed
             // too, when what fell short was equipment or a specialist.
             if (overrideReason) {
                 next.capacityOverride = { reason: overrideReason, byName: input.actor.name, at: input.at };
-                parts.push(input.reservation ? `Accepted despite a shortfall: ${overrideReason}` : `Accepted without a reserved bed: ${overrideReason}`);
+                parts.push(input.reservation ? `Accepted with a shortage: ${overrideReason}` : `Accepted without a reserved bed: ${overrideReason}`);
             }
-            note = [note, ...parts].filter(Boolean).join(' · ');
+            note = [note, ...parts].filter(Boolean).join('. ');
             break;
         }
 
         case 'REJECT': {
-            if (!input.reject) return refuse('MISSING_REASON', 'Choose a reason for rejecting');
+            if (!input.reject) return refuse('MISSING_REASON', 'Select the reason for rejection');
             const detail = input.reject.detail?.trim();
-            if (input.reject.code === 'OTHER' && !detail) return refuse('MISSING_REASON', 'Describe the reason for rejecting');
+            if (input.reject.code === 'OTHER' && !detail) return refuse('MISSING_REASON', 'Enter the reason for rejection');
             next.rejectedAt = input.at;
             next.rejection = {
                 code: input.reject.code,
@@ -442,14 +449,14 @@ export function applyAction(ref: ReferralRecord, input: ActionInput): WorkflowRe
                 facilityId: ref.toFacilityId,
                 facilityName: ref.toFacilityName,
             };
-            note = `${REJECT_REASON_LABELS[input.reject.code]}${detail ? ` — ${detail}` : ''}`;
+            note = `${REJECT_REASON_LABELS[input.reject.code]}${detail ? `: ${detail}` : ''}`;
             break;
         }
 
         case 'REROUTE': {
             const target = input.reroute;
-            if (!target) return refuse('INVALID', 'Choose the facility to re-route to');
-            if (target.id === ref.toFacilityId) return refuse('INVALID', `${ref.toFacilityName} has just declined this referral`);
+            if (!target) return refuse('INVALID', 'Select the facility to refer to');
+            if (target.id === ref.toFacilityId) return refuse('INVALID', `${ref.toFacilityName} has already rejected this referral`);
             if (target.id === ref.fromFacilityId) return refuse('INVALID', 'Choose a different facility to refer to');
             if (target.type === 'SC') return refuse('INVALID', 'A Sub Centre does not receive referrals');
             next.routeHistory = [
@@ -473,7 +480,7 @@ export function applyAction(ref: ReferralRecord, input: ActionInput): WorkflowRe
             next.acknowledgedAt = undefined;
             next.escalation = undefined;
             next.sentVia = undefined;
-            note = `Re-routed from ${ref.toFacilityName} to ${target.name}`;
+            note = `From ${ref.toFacilityName} to ${target.name}`;
             break;
         }
 
@@ -481,22 +488,22 @@ export function applyAction(ref: ReferralRecord, input: ActionInput): WorkflowRe
             if (ref.inTransitAt) return refuse('ILLEGAL_TRANSITION', 'The patient has already been dispatched');
             const vehicle = input.dispatch?.vehicleNo?.trim();
             const byAmbulance = ref.transportMode === 'AMBULANCE_108' || ref.transportMode === 'AMBULANCE_102';
-            if (byAmbulance && !vehicle) return refuse('INVALID', 'Enter the ambulance vehicle number');
+            if (byAmbulance && !vehicle) return refuse('INVALID', 'Enter the ambulance number');
             const eta = input.dispatch?.etaMinutes;
-            if (eta !== undefined && (!Number.isFinite(eta) || eta < 0)) return refuse('INVALID', 'ETA must be a positive number of minutes');
+            if (eta !== undefined && (!Number.isFinite(eta) || eta < 0)) return refuse('INVALID', 'Enter the travel time in minutes');
             next.inTransitAt = input.at;
             if (vehicle) next.ambulanceVehicleNo = vehicle;
             if (eta !== undefined) next.etaMinutes = eta;
-            note = [vehicle ? `Vehicle ${vehicle}` : 'Own transport', eta !== undefined ? `ETA ${eta} min` : null]
+            note = [vehicle ? `Vehicle ${vehicle}` : 'Own transport', eta !== undefined ? `travel time about ${eta} min` : null]
                 .filter(Boolean)
-                .join(' · ');
+                .join(', ');
             break;
         }
 
         case 'RESERVE_BED': {
-            if (!input.reservation) return refuse('NO_CAPACITY', 'No bed is free to reserve');
+            if (!input.reservation) return refuse('NO_CAPACITY', 'No bed is available to reserve');
             const held = ref.reservation?.state === 'HELD' && Date.parse(ref.reservation.expiresAt) > Date.parse(input.at);
-            if (held) return refuse('ILLEGAL_TRANSITION', 'A bed is already held for this patient');
+            if (held) return refuse('ILLEGAL_TRANSITION', 'A bed is already reserved for this patient');
             next.reservation = {
                 facilityId: ref.toFacilityId,
                 ward: input.reservation.ward,
@@ -523,7 +530,7 @@ export function applyAction(ref: ReferralRecord, input: ActionInput): WorkflowRe
             next.admittedWard = ward;
             if (heldWard && next.reservation) next.reservation = { ...next.reservation, state: 'OCCUPIED' };
             resourceDelta = { facilityId: ref.toFacilityId, ward, occupied: 1 };
-            note = note ?? `${WARD_LABELS[ward]} ward${heldWard ? ' (reserved bed)' : ''}`;
+            note = note ?? `${WARD_LABELS[ward]} ward${heldWard ? ', reserved bed' : ''}`;
             break;
         }
 
@@ -537,14 +544,14 @@ export function applyAction(ref: ReferralRecord, input: ActionInput): WorkflowRe
             break;
 
         case 'ESCALATE_ONWARD':
-            if (!input.onward) return refuse('INVALID', 'The onward referral is missing');
-            if (ref.onwardReferralId) return refuse('ILLEGAL_TRANSITION', 'Already escalated onward');
+            if (!input.onward) return refuse('INVALID', 'Enter the details of the onward referral');
+            if (ref.onwardReferralId) return refuse('ILLEGAL_TRANSITION', 'Already referred onward');
             next.onwardReferralId = input.onward.referralId;
             note = `Onward referral to ${input.onward.facilityName}`;
             break;
 
         case 'TREATMENT_NOTE':
-            if (!note) return refuse('INVALID', 'Write the treatment note');
+            if (!note) return refuse('INVALID', 'Enter the treatment note');
             next.treatmentNotes = [
                 ...(ref.treatmentNotes ?? []),
                 { id: input.eventId, at: input.at, actor: input.actor, text: note },
@@ -563,14 +570,14 @@ export function applyAction(ref: ReferralRecord, input: ActionInput): WorkflowRe
             };
             const waited = formatElapsed(Date.parse(input.at) - Date.parse(sendEvent.at));
             const extra = input.note?.trim();
-            note = `No acknowledgement ${waited} after sending — ${level === 1 ? 'District Health Officer alerted' : `DHO re-alerted (alert ${level})`}${extra ? ` · ${extra}` : ''}`;
+            note = `Not acknowledged for ${waited}. Escalated to the District Health Officer${level === 1 ? '' : ` (${level} times)`}${extra ? `. ${extra}` : ''}`;
             break;
         }
 
         case 'RESERVATION_EXPIRED':
             if (!ref.reservation || ref.reservation.state !== 'HELD') return refuse('ILLEGAL_TRANSITION', 'No bed is held');
             next.reservation = { ...ref.reservation, state: 'RELEASED', releasedAt: input.at, releaseReason: 'EXPIRED' };
-            note = `${ref.reservation.label} released — patient had not arrived within ${REFERRAL_TIMING.RESERVATION_HOLD_HOURS} h`;
+            note = `${ref.reservation.label} released, patient not arrived within ${REFERRAL_TIMING.RESERVATION_HOLD_HOURS} hours`;
             break;
     }
 
@@ -585,6 +592,11 @@ export function applyAction(ref: ReferralRecord, input: ActionInput): WorkflowRe
     };
     next.timeline.push(event);
     return { ok: true, referral: next, event, resourceDelta };
+}
+
+/** When the patient should reach the facility: the sender's estimate, counted from the departure. Null where none was given. */
+export function expectedAt(ref: ReferralRecord): number | null {
+    return ref.inTransitAt && typeof ref.etaMinutes === 'number' ? Date.parse(String(ref.inTransitAt)) + ref.etaMinutes * 60_000 : null;
 }
 
 export function lastEvent(ref: ReferralRecord, action: ReferralAction): ReferralEvent | undefined {
@@ -603,13 +615,13 @@ export function addComment(
     at: string,
     id: string
 ): { ok: true; referral: ReferralRecord; comment: ReferralComment } | Refusal {
-    if (actor.role === 'SYSTEM' || !can(actor.role, 'referral:comment')) return refuse('FORBIDDEN', 'You may not comment on referrals');
+    if (actor.role === 'SYSTEM' || !can(actor.role, 'referral:comment')) return refuse('FORBIDDEN', 'Messages on referrals are not permitted for this role');
     if (!canViewReferral({ role: actor.role, facilityId: actor.facilityId }, ref)) {
-        return refuse('WRONG_FACILITY', 'Only the two facilities on this referral can comment');
+        return refuse('WRONG_FACILITY', 'Only the two facilities on this referral can send messages');
     }
     const body = text.trim();
-    if (!body) return refuse('INVALID', 'Write a comment');
-    if (body.length > 1000) return refuse('INVALID', 'Keep comments under 1000 characters');
+    if (!body) return refuse('INVALID', 'Enter a message');
+    if (body.length > 1000) return refuse('INVALID', 'The message can have at most 1000 characters');
     const comment: ReferralComment = { id, at, actor, text: body };
     return {
         ok: true,
@@ -626,9 +638,9 @@ export function usersAt(directory: readonly StaffUser[], facilityId: string, per
 }
 
 const clock = (iso: string) =>
-    new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+    new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 
-/** "12 min", or "20 s" under a minute — the simulation's fast clock escalates in seconds. */
+/** "12 min", or "20 s" under a minute, because the simulation's fast clock escalates in seconds. */
 export function formatElapsed(ms: number): string {
     const seconds = Math.max(0, Math.round(ms / 1000));
     return seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
@@ -670,64 +682,65 @@ export function notificationsFor(ref: ReferralRecord, event: ReferralEvent, dire
     const clinicians = usersAt(directory, ref.toFacilityId, 'treatment:notes').filter(u => !can(u.role, 'referral:receive'));
     const dho = directory.filter(u => u.active && u.role === 'DHO');
     const who = ref.patientName;
+    const [from, to] = [short(ref.fromFacilityName), short(ref.toFacilityName)];
     const me = event.actor.userId;
 
     switch (event.action) {
         case 'SEND': {
             const rerouted = (ref.routeHistory?.length ?? 0) > 0;
             return notify(receivers, event, ref, 'REFERRAL_RECEIVED',
-                `${rerouted ? 'Re-routed ' : ''}${ref.priority} referral from ${ref.fromFacilityName}: ${who} — ${clip(ref.reason)}`, me);
+                `${who}, from ${from}${rerouted ? ', rejected by another facility' : ''}. ${clip(ref.reason)}`, me);
         }
         case 'OPEN':
-            return notify(senders, event, ref, 'REFERRAL_SEEN', `Seen by ${ref.toFacilityName} at ${clock(event.at)} — ${who}`, me);
+            return notify(senders, event, ref, 'REFERRAL_SEEN', `${who}. Seen by ${to} at ${clock(event.at)}`, me);
         case 'ACKNOWLEDGE':
-            return notify(senders, event, ref, 'REFERRAL_ACKNOWLEDGED', `${ref.toFacilityName} acknowledged the referral for ${who}`, me);
+            return notify(senders, event, ref, 'REFERRAL_ACKNOWLEDGED', `${who}. Acknowledged by ${to}`, me);
         case 'ACCEPT': {
             const r = ref.reservation;
             const bed = r && r.state === 'HELD'
-                ? `${r.label}, held until ${clock(r.expiresAt)}. Handover: ${r.handoverInstructions}`
+                ? `${r.label} reserved until ${clock(r.expiresAt)}. Instructions: ${r.handoverInstructions}`
                 : ref.capacityOverride
                 ? 'No bed reserved.'
-                : 'No bed required.';
-            const detail = ref.capacityOverride ? `${bed} Note: ${ref.capacityOverride.reason}` : bed;
+                : 'Bed not required.';
+            const detail = ref.capacityOverride ? `${bed} Remarks: ${ref.capacityOverride.reason}` : bed;
             return [
-                ...notify(senders, event, ref, 'REFERRAL_ACCEPTED', `${ref.toFacilityName} accepted ${who}. ${detail}`, me),
-                ...notify(clinicians, event, ref, 'REFERRAL_ACCEPTED', `Accepted patient coming from ${ref.fromFacilityName}: ${who} — ${clip(ref.reason, 60)}`, me),
+                ...notify(senders, event, ref, 'REFERRAL_ACCEPTED', `${who}. Accepted by ${to}. ${detail}`, me),
+                ...notify(clinicians, event, ref, 'REFERRAL_ACCEPTED', `${who}, expected from ${from}. ${clip(ref.reason, 60)}`, me),
             ];
         }
         case 'REJECT': {
             const rj = ref.rejection;
-            const why = rj ? `${REJECT_REASON_LABELS[rj.code]}${rj.detail ? ` — ${rj.detail}` : ''}` : 'no reason recorded';
-            return notify(senders, event, ref, 'REFERRAL_REJECTED', `${ref.toFacilityName} rejected the referral for ${who}: ${why}. Re-route to another facility.`, me);
+            const why = rj ? `${REJECT_REASON_LABELS[rj.code]}${rj.detail ? `, ${rj.detail}` : ''}` : 'reason not recorded';
+            return notify(senders, event, ref, 'REFERRAL_REJECTED', `${who}. Rejected by ${to}: ${why}. Refer to another facility.`, me);
         }
         case 'DISPATCH':
             return notify([...receivers, ...clinicians], event, ref, 'PATIENT_DISPATCHED',
-                `${who} dispatched from ${ref.fromFacilityName}${ref.ambulanceVehicleNo ? ` (${ref.ambulanceVehicleNo})` : ''}${typeof ref.etaMinutes === 'number' ? `, ETA ${ref.etaMinutes} min` : ''}`, me);
+                `${who}. Departed from ${from}${ref.ambulanceVehicleNo ? `, vehicle ${ref.ambulanceVehicleNo}` : ''}${typeof ref.etaMinutes === 'number' ? `, travel time about ${ref.etaMinutes} min` : ''}`, me);
         case 'RESERVE_BED':
-            return notify(senders, event, ref, 'BED_RESERVED', `${ref.toFacilityName} reserved a bed for ${who}: ${ref.reservation?.label ?? ''}`, me);
+            return notify(senders, event, ref, 'BED_RESERVED', `${who}. Bed reserved at ${to}: ${ref.reservation?.label ?? ''}`, me);
         case 'MARK_ARRIVED':
-            return notify(senders, event, ref, 'PATIENT_ARRIVED', `${who} arrived at ${ref.toFacilityName} at ${clock(event.at)}`, me);
+            return notify(senders, event, ref, 'PATIENT_ARRIVED', `${who}. Arrived at ${to} at ${clock(event.at)}`, me);
         case 'ADMIT':
             return notify(senders, event, ref, 'PATIENT_ADMITTED',
-                `${who} admitted to the ${WARD_LABELS[ref.admittedWard ?? 'GENERAL']} ward at ${ref.toFacilityName}`, me);
+                `${who}. Admitted at ${to}, ${WARD_LABELS[ref.admittedWard ?? 'GENERAL']} ward`, me);
         case 'DISCHARGE':
-            return notify(senders, event, ref, 'PATIENT_DISCHARGED', `${who} discharged from ${ref.toFacilityName}`, me);
+            return notify(senders, event, ref, 'PATIENT_DISCHARGED', `${who}. Discharged from ${to}`, me);
         case 'ESCALATE_ONWARD':
-            return notify(senders, event, ref, 'ONWARD_REFERRAL', `${ref.toFacilityName} escalated ${who} onward — ${event.note ?? ''}`, me);
+            return notify(senders, event, ref, 'ONWARD_REFERRAL', `${who}. Referred onward by ${to}. ${event.note ?? ''}`, me);
         case 'EMERGENCY_ESCALATION': {
             const waited = formatElapsed(Date.parse(event.at) - Date.parse(lastEvent(ref, 'SEND')?.at ?? event.at));
             return [
                 ...notify(receivers, event, ref, 'EMERGENCY_REMINDER',
-                    `Unacknowledged EMERGENCY from ${ref.fromFacilityName} for ${waited} — ${who}. Acknowledge now.`, me),
+                    `${who}, from ${from}. Not acknowledged for ${waited}. Acknowledge now.`, me),
                 ...notify(dho, event, ref, 'EMERGENCY_ESCALATION',
-                    `EMERGENCY ${who} (${ref.fromFacilityName} → ${ref.toFacilityName}) unacknowledged for ${waited}`, me),
+                    `${who}, ${from} to ${to}. Not acknowledged for ${waited}.`, me),
                 ...notify(senders, event, ref, 'EMERGENCY_ESCALATION',
-                    `No acknowledgement from ${ref.toFacilityName} after ${waited} — escalated to the District Health Officer`, me),
+                    `${who}. Not acknowledged by ${to} for ${waited}. Escalated to the District Health Officer.`, me),
             ];
         }
         case 'RESERVATION_EXPIRED': {
             const holders = [...receivers, ...usersAt(directory, ref.toFacilityId, 'capacity:manage')];
-            const msg = `Bed reservation for ${who} at ${ref.toFacilityName} expired — patient had not arrived. Bed released.`;
+            const msg = `${who}. Bed reservation at ${to} ended, patient not arrived.`;
             return [
                 ...notify(senders, event, ref, 'RESERVATION_EXPIRED', msg, me),
                 ...notify(holders, event, ref, 'RESERVATION_EXPIRED', msg, me),
@@ -756,7 +769,7 @@ export function notificationsForComment(ref: ReferralRecord, comment: ReferralCo
     const fromReceiver = comment.actor.facilityId === ref.toFacilityId;
     const audience = fromSender ? receivers : fromReceiver ? senders : [...senders, ...receivers];
     const place = comment.actor.facilityName ?? (fromSender ? ref.fromFacilityName : fromReceiver ? ref.toFacilityName : 'District');
-    return notify(audience, fakeEvent, ref, 'COMMENT', `${comment.actor.name} (${place}) on ${ref.patientName}: ${clip(comment.text, 80)}`, comment.actor.userId);
+    return notify(audience, fakeEvent, ref, 'COMMENT', `${comment.actor.name}, ${short(place)}, about ${ref.patientName}: ${clip(comment.text, 80)}`, comment.actor.userId);
 }
 
 // ── the clock ────────────────────────────────────────────────────────────────
@@ -957,14 +970,14 @@ export function normalizeReferral(raw: ReferralRecord): ReferralRecord {
             toStatus: status,
             at,
             actor: { ...legacyActor, facilityId: r.toFacilityId, facilityName: r.toFacilityName },
-            note: 'Recorded before the referral timeline existed — the steps in between were not captured.',
+            note: 'From before the history was kept, so the steps in between were not captured.',
         });
     }
     if (unreadable) {
         const last = timeline.length - 1;
         timeline[last] = {
             ...timeline[last],
-            note: 'Rebuilt from a record a development build wrote in another format — its earlier steps and comments could not be read.',
+            note: 'Rebuilt from a record in another format. Its earlier steps and messages could not be read.',
         };
     }
 

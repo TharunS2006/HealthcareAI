@@ -61,12 +61,14 @@ import { PRODUCTION } from '@/lib/config/mode';
 import { normalizeReferral } from '@/lib/referrals/workflow';
 import { v4 as uuidv4 } from 'uuid';
 import { logger } from '@/lib/logger';
+import { sayNow } from '@/lib/hooks/useSay';
 import { retry } from '@/lib/utils/retry';
 import {
     SEED_PATIENTS,
     SEED_QUEUE,
     SEED_MEDICINES,
     SEED_DIAGNOSTICS,
+    SEED_APPOINTMENTS,
     FACILITY_NETWORK
 } from '@/lib/data/facilities';
 
@@ -201,7 +203,11 @@ const FACILITY_REFERENCING_STORES = [
     'syncQueue', 'notifications', 'users', 'maintenanceLog',
 ] as const;
 
-const SUPERSEDED_MESSAGE = 'NalamMesh was updated in another tab. Reload this page to keep working.';
+const supersededMessage = () => sayNow(
+    'NalamMesh was updated in another tab. Reload this page to keep working.',
+    'NalamMesh दूसरे टैब में अपडेट हुआ है। काम जारी रखने के लिए यह पृष्ठ फिर से खोलें।',
+    'NalamMesh दुसऱ्या टॅबमध्ये अद्ययावत झाले आहे. काम सुरू ठेवण्यासाठी हे पान पुन्हा उघडा.'
+);
 
 /** This page's one connection, open or opening. */
 let dbPromise: Promise<IDBPDatabase<NalamMeshDB>> | null = null;
@@ -223,7 +229,7 @@ export class DatabaseError extends Error {
  * left open — and a connection left open blocks the next upgrade.
  */
 export async function getDB(): Promise<IDBPDatabase<NalamMeshDB>> {
-    if (superseded) throw new DatabaseError(SUPERSEDED_MESSAGE);
+    if (superseded) throw new DatabaseError(supersededMessage());
     if (!dbPromise) {
         dbPromise = openDatabase().catch((error: unknown) => {
             dbPromise = null; // the next call tries again
@@ -273,7 +279,11 @@ function openDatabase(): Promise<IDBPDatabase<NalamMeshDB>> {
                 // It carries on by itself once that tab closes or reloads.
                 blocked() {
                     logger.warn('IndexedDB upgrade waiting for another NalamMesh tab');
-                    toast.error('NalamMesh is open in another tab on an older version. Close or reload that tab to continue.', {
+                    toast.error(sayNow(
+                        'NalamMesh is open in another tab on an older version. Close or reload that tab to continue.',
+                        'NalamMesh दूसरे टैब में पुराने संस्करण पर खुला है। जारी रखने के लिए वह टैब बंद करें या फिर से खोलें।',
+                        'NalamMesh दुसऱ्या टॅबमध्ये जुन्या आवृत्तीत उघडे आहे. पुढे जाण्यासाठी तो टॅब बंद करा किंवा पुन्हा उघडा.'
+                    ), {
                         id: 'db-blocked',
                         duration: 15000,
                     });
@@ -283,7 +293,7 @@ function openDatabase(): Promise<IDBPDatabase<NalamMeshDB>> {
                     (event.target as IDBDatabase).close();
                     superseded = true;
                     dbPromise = null;
-                    toast.error(SUPERSEDED_MESSAGE, { id: 'db-superseded', duration: Infinity });
+                    toast.error(supersededMessage(), { id: 'db-superseded', duration: Infinity });
                 },
                 // Closed by the browser (site data cleared, storage failure): reopen on next use.
                 terminated() {
@@ -527,7 +537,7 @@ async function seedDatabase(db: IDBPDatabase<NalamMeshDB>): Promise<void> {
     const patientCount = await db.count('patients');
     if (patientCount === 0) {
         const tx = db.transaction(
-            ['patients', 'referrals', 'queue', 'facilities', 'medicineStock', 'diagnostics', 'notifications'],
+            ['patients', 'referrals', 'queue', 'facilities', 'medicineStock', 'diagnostics', 'appointments', 'notifications'],
             'readwrite'
         );
 
@@ -538,6 +548,7 @@ async function seedDatabase(db: IDBPDatabase<NalamMeshDB>): Promise<void> {
             ...FACILITY_NETWORK.map(f => tx.objectStore('facilities').put(f)),
             ...SEED_MEDICINES.map(m => tx.objectStore('medicineStock').put(m)),
             ...SEED_DIAGNOSTICS.map(d => tx.objectStore('diagnostics').put(d)),
+            ...SEED_APPOINTMENTS.map(a => tx.objectStore('appointments').put(a)),
             ...SEED_NOTIFICATIONS.map(n => tx.objectStore('notifications').put(n)),
         ]);
         await tx.done;
@@ -775,7 +786,7 @@ async function updateRows<S extends Store>(
         await tx.done;
         left = raced;
     }
-    if (left.length > 0) throw new DatabaseError(`${store} ${left.join(', ')} kept changing — not updated`);
+    if (left.length > 0) throw new DatabaseError(`${store} ${left.join(', ')} kept changing and was not updated`);
     return written;
 }
 
@@ -1182,9 +1193,9 @@ export async function adjustOccupancy(
     const stored: FacilityResources | undefined = await db.get('facilityResources', facilityId);
     // Only a bed report the facility filed: never a demonstration figure standing in for one.
     const res = stored;
-    if (!res) throw new DatabaseError(`No bed report on this device for ${facilityId} — bed count not changed`);
+    if (!res) throw new DatabaseError(sayNow('Beds not reported by this facility. The count was not changed.', 'इस केंद्र से बिस्तरों की सूचना प्राप्त नहीं। संख्या नहीं बदली गई।', 'या संस्थेकडून खाटांची माहिती प्राप्त नाही. संख्या बदलली नाही.'));
     const line = res.wards.find(w => w.ward === ward);
-    if (!line) throw new DatabaseError(`${facilityId} has no ${ward} ward — bed count not changed`);
+    if (!line) throw new DatabaseError(sayNow('Ward not available at this facility. The count was not changed.', 'यह वार्ड इस केंद्र में नहीं है। संख्या नहीं बदली गई।', 'हा विभाग या संस्थेत नाही. संख्या बदलली नाही.'));
     const before = line.occupied;
     const next: FacilityResources = {
         ...res,
@@ -1274,7 +1285,7 @@ export async function updateAppointmentStatus(
     // Throw on missing, like the referral/queue mutations: a booking that silently fails
     // to change must not read as confirmed/checked-in on screen while stored otherwise.
     if (!appt) {
-        throw new DatabaseError(`Appointment ${id} not found — status not updated to ${status}`);
+        throw new DatabaseError(`Appointment ${id} was not found, so its status was not changed to ${status}`);
     }
     await logAudit('APPOINTMENT', id, `STATUS → ${status}`, {
         before: { status: previousStatus },
@@ -1336,7 +1347,7 @@ export async function updateQueueStatus(
     // Throw rather than return quietly: a token silently failing to move means the board and
     // the stored queue disagree about who has been seen.
     if (!q) {
-        throw new DatabaseError(`Queue entry ${id} not found — status not updated to ${status}`);
+        throw new DatabaseError(`Queue entry ${id} was not found, so its status was not changed to ${status}`);
     }
     // Token number only, never the patient's name: the audit store is a separate,
     // DHO-readable surface, and entityId already resolves to the queue record that
@@ -1408,10 +1419,17 @@ export async function saveDiagnostic(diagnostic: DiagnosticOrder): Promise<void>
 // Facilities
 // -------------------------------------------------------------
 
+/**
+ * The directory in its own order, district hospital down to Sub-Centre. The
+ * store returns rows by id, which would reshuffle a list already on screen.
+ */
 export async function getAllFacilities(): Promise<Facility[]> {
     const db = await getDB();
     const facs = await db.getAll('facilities');
-    return facs.length > 0 ? facs : FACILITY_NETWORK;
+    if (facs.length === 0) return FACILITY_NETWORK;
+    const place = new Map(FACILITY_NETWORK.map((f, i) => [f.id, i]));
+    const placeOf = (f: Facility) => place.get(f.id) ?? FACILITY_NETWORK.length;
+    return facs.sort((a, b) => placeOf(a) - placeOf(b));
 }
 
 /** Super Admin edits to a facility's directory entry. */
@@ -1695,7 +1713,7 @@ export async function resetToDefaultSeed(): Promise<void> {
     const db = await getDB();
     const stores = [
         'patients', 'referrals', 'queue', 'facilities', 'medicineStock', 'diagnostics',
-        'notifications', 'users', 'facilityResources', 'maintenanceLog',
+        'appointments', 'notifications', 'users', 'facilityResources', 'maintenanceLog',
     ] as const;
     const tx = db.transaction([...stores], 'readwrite');
     await Promise.all(stores.map(name => tx.objectStore(name).clear()));
@@ -1706,6 +1724,7 @@ export async function resetToDefaultSeed(): Promise<void> {
         ...FACILITY_NETWORK.map(f => tx.objectStore('facilities').put(f)),
         ...SEED_MEDICINES.map(m => tx.objectStore('medicineStock').put(m)),
         ...SEED_DIAGNOSTICS.map(d => tx.objectStore('diagnostics').put(d)),
+        ...SEED_APPOINTMENTS.map(a => tx.objectStore('appointments').put(a)),
         ...SEED_NOTIFICATIONS.map(n => tx.objectStore('notifications').put(n)),
         ...SEED_USERS.map(u => tx.objectStore('users').put(u)),
         ...SEED_RESOURCES.map(r => tx.objectStore('facilityResources').put(r)),
@@ -1719,7 +1738,7 @@ export async function resetToDefaultSeed(): Promise<void> {
 
 // ── inspection ───────────────────────────────────────────────────────────────
 
-/** One object store as the Data Inspector screen shows it. */
+/** One object store as the Data verification screen shows it. */
 export interface StoreSnapshot {
     /** The object store's name, exactly as IndexedDB holds it. */
     name: string;
@@ -1736,7 +1755,7 @@ export interface StoreSnapshot {
 /**
  * Read every object store in this device's database.
  *
- * For the Data Inspector screen, whose claim is "this is what is on the device,
+ * For the Data verification screen, whose claim is "this is what is on the device,
  * right now, with no network". Two deliberate choices:
  *
  *   - The store list comes from `db.objectStoreNames`, never from a hardcoded

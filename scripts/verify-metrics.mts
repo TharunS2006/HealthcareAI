@@ -120,15 +120,19 @@ check('grade agrees with score band', scorecards.every(s =>
 const subCentre = FACILITY_NETWORK.find(f => f.type === 'SC');
 if (subCentre) {
     const sc = scoreFacility(subCentre);
-    const staffing = sc.components.find(c => c.label === 'Staffing vs IPHS')!;
     check('a Sub-Centre is not penalised for having no doctor (not mandated at that tier)',
-        staffing.score > 0, `staffing scored ${staffing.score}`);
-    check('a Sub-Centre reports no bed-shortage gap when it has no beds by design',
-        !sc.gaps.some(g => g.includes('Bed occupancy critical')));
+        sc.doctors.score === 100, `doctors scored ${sc.doctors.score}`);
+    check('a Sub-Centre is not marked down for beds when it has none by design',
+        subCentre.beds.total > 0 || sc.beds.score === 100, `beds scored ${sc.beds.score}`);
 }
 
-check('gaps are only reported alongside a sub-100 component',
-    scorecards.every(s => s.gaps.length === 0 || s.components.some(c => c.score < 100)));
+check('a missing service is reported exactly when the services score is short of 100',
+    scorecards.every(s => (s.missingServices.length > 0) === (s.services.score < 100)));
+check('what a centre has and needs matches its record',
+    scorecards.every(s => {
+        const f = FACILITY_NETWORK.find(x => x.id === s.facilityId)!;
+        return s.doctors.have === f.staff.doctors && s.nurses.have === f.staff.nurses && s.beds.need === f.beds.total;
+    }));
 
 // Facilities describe services in clinical language ("24x7 Delivery Care (BEmONC)",
 // "Routine Diagnostics"), not in the standard's vocabulary. Matching the standard's
@@ -136,25 +140,24 @@ check('gaps are only reported alongside a sub-100 component',
 const chc = FACILITY_NETWORK.find(f => f.type === 'CHC');
 if (chc) {
     const card = scoreFacility(chc);
-    const services = card.components.find(c => c.label === 'Essential Services')!;
     check('a CHC offering delivery care and diagnostics is credited for them',
-        services.score === 100, `scored ${services.score} (${services.detail})`);
-    check('no false "missing OPD" gap for a facility that runs an outpatient service',
-        !card.gaps.some(g => g.includes('Outpatient')), card.gaps.join(' | '));
+        card.services.score === 100, `scored ${card.services.score} (${card.services.have} of ${card.services.need})`);
+    check('no false "missing OPD" for a facility that runs an outpatient service',
+        !card.missingServices.includes('outpatient'), card.missingServices.join(', '));
 }
 
 const phcPerimili = FACILITY_NETWORK.find(f => f.id === 'phc-perimili');
 if (phcPerimili) {
-    const services = scoreFacility(phcPerimili).components.find(c => c.label === 'Essential Services')!;
+    const { services } = scoreFacility(phcPerimili);
     check('a PHC listing plain "OPD" is credited for outpatient care', services.score > 0,
-        `scored ${services.score} (${services.detail})`);
+        `scored ${services.score} (${services.have} of ${services.need})`);
 }
 
 const scKothi = FACILITY_NETWORK.find(f => f.id === 'sc-kothi');
 if (scKothi) {
-    const services = scoreFacility(scKothi).components.find(c => c.label === 'Essential Services')!;
+    const { services } = scoreFacility(scKothi);
     check('a Sub-Centre running ANC check-ups and immunisation days scores full marks',
-        services.score === 100, `scored ${services.score} (${services.detail})`);
+        services.score === 100, `scored ${services.score} (${services.have} of ${services.need})`);
 }
 
 // ---------------------------------------------------------------------------

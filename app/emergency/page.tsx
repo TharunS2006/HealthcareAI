@@ -1,59 +1,183 @@
 /**
- * Emergency referral — raised the moment a worker has a life-threatening case.
+ * Emergency: the numbers to call, and for staff, a referral that reaches the
+ * hospital before the patient does.
  *
- * This app does not dispatch ambulances: 108 and 102 are run by their own
- * control rooms, reached by phone. What it does is get the patient's record
- * and a referral to the facility that can treat them before the ambulance
- * arrives there. So staff raise an emergency referral here and phone 108/102;
- * the vehicle number goes on the referral when the control room gives one.
- * Anyone not signed in as staff is shown the numbers to call, and nothing
- * pretends a request went anywhere.
+ * This app does not send ambulances. 108 and 102 are run by their own control
+ * rooms, reached by phone. What it can do is put the patient's record and a
+ * referral in front of the centre that will treat them. So staff raise an
+ * emergency referral here and phone 108 or 102; the vehicle number goes on the
+ * referral when the control room gives one. Anyone not signed in as staff sees
+ * the numbers, and nothing pretends that a request went anywhere.
  */
 
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import Sidebar from '@/components/shared/Sidebar';
-import MobileMenu from '@/components/shared/MobileMenu';
-import Icon from '@/components/gov/Icon';
+import toast from 'react-hot-toast';
+import { v4 as uuidv4 } from 'uuid';
+import { Segmented } from '@/components/ui/Choice';
+import Field, { FieldGroup } from '@/components/ui/Field';
+import Icon from '@/components/ui/Icon';
+import { Facts, Notice, Page, PageHead, Section } from '@/components/ui/Page';
+import { travelMinutes } from '@/lib/analytics/facilityMetrics';
+import { can } from '@/lib/auth/permissions';
+import { useSession } from '@/lib/auth/session';
+import { defaultReferralTarget, referralTargets } from '@/lib/capacity/availability';
+import { requirementsFor } from '@/lib/capacity/requirements';
+import { useAvailability } from '@/lib/capacity/useAvailability';
+import { needLine } from '@/lib/capacity/words';
+import { emergencyConsent } from '@/lib/consent/dataConsent';
+import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { levelOf, levelRank, placeOf, shortName } from '@/lib/data/levels';
+import { useSay } from '@/lib/hooks/useSay';
+import { referralNumber, statusWord } from '@/lib/referrals/words';
+import { flushOutbox, uploadStatusOf, type UploadStatus } from '@/lib/sync/outbox';
+import { centreLabel } from '@/lib/utils/facilityName';
+import { dateTime } from '@/lib/utils/time';
+import { useLanguageStore } from '@/stores/languageStore';
 import { usePatientStore } from '@/stores/patientStore';
 import { useReferralStore } from '@/stores/referralStore';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
-import { useSession } from '@/lib/auth/session';
-import { can } from '@/lib/auth/permissions';
-import { STATUS_LABELS } from '@/lib/referrals/workflow';
-import { requirementsFor } from '@/lib/capacity/requirements';
-import { defaultReferralTarget, referralTargets } from '@/lib/capacity/availability';
-import { useAvailability } from '@/lib/capacity/useAvailability';
-import { travelMinutes } from '@/lib/analytics/facilityMetrics';
-import { flushOutbox, uploadStatusOf, type UploadStatus } from '@/lib/sync/outbox';
-import { Patient, ReferralRecord, Vitals } from '@/types/patient';
-import { v4 as uuidv4 } from 'uuid';
-import { emergencyConsent } from '@/lib/consent/dataConsent';
-import toast from 'react-hot-toast';
+import type { Patient, ReferralRecord, Vitals } from '@/types/patient';
 
 type EmergencyKind = '108_TRAUMA' | '102_MATERNAL' | 'PEDIATRIC_EMERGENCY';
 
 /** What each kind of emergency needs, in the words the capacity rules read (lib/capacity/requirements.ts). */
 const KIND: Record<EmergencyKind, { reason: string; transport: ReferralRecord['transportMode']; call: '108' | '102' }> = {
-    '108_TRAUMA': { reason: 'Life-threatening emergency — trauma, stroke, shock or cardiac', transport: 'AMBULANCE_108', call: '108' },
-    '102_MATERNAL': { reason: 'Obstetric emergency — pregnancy complication (eclampsia, bleeding, obstructed labour)', transport: 'AMBULANCE_102', call: '102' },
-    PEDIATRIC_EMERGENCY: { reason: 'Paediatric emergency — child in danger (newborn asphyxia, severe malnutrition with shock)', transport: 'AMBULANCE_108', call: '108' },
+    '108_TRAUMA': { reason: 'Life-threatening emergency: trauma, stroke, shock or cardiac', transport: 'AMBULANCE_108', call: '108' },
+    '102_MATERNAL': { reason: 'Obstetric emergency: pregnancy complication (eclampsia, bleeding, obstructed labour)', transport: 'AMBULANCE_102', call: '102' },
+    PEDIATRIC_EMERGENCY: { reason: 'Paediatric emergency: child in danger (newborn asphyxia, severe malnutrition with shock)', transport: 'AMBULANCE_108', call: '108' },
 };
 
 const UNIDENTIFIED = '__unidentified__';
+
+export default function EmergencyPage() {
+    const session = useSession();
+    const origin = session && can(session.role, 'referral:create') && session.facilityId
+        ? FACILITY_NETWORK.find(f => f.id === session.facilityId)
+        : undefined;
+    return origin ? <EmergencyReferral /> : <CallForHelp staff={Boolean(session)} />;
+}
+
+/* ─── For anyone: who to call ─────────────────────────────────────────────── */
+
+function CallForHelp({ staff }: { staff: boolean }) {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+
+    const lines = [
+        {
+            number: '108',
+            who: say('Ambulance', 'एम्बुलेंस', 'रुग्णवाहिका'),
+            when: say(
+                'Accident, chest pain, stroke, snakebite, severe bleeding, breathing difficulty or any other medical emergency',
+                'दुर्घटना, सीने में दर्द, लकवा, सर्पदंश, अत्यधिक रक्तस्राव, साँस की तकलीफ़ या कोई अन्य चिकित्सा आपातकाल',
+                'अपघात, छातीत दुखणे, पक्षाघात, सर्पदंश, अतिरक्तस्राव, श्वासाचा त्रास किंवा इतर कोणतीही वैद्यकीय आपत्कालीन स्थिती'
+            ),
+        },
+        {
+            number: '102',
+            who: say('Mother and child transport', 'जननी-शिशु वाहन', 'माता व बालक वाहन'),
+            when: say(
+                'Free transport to and from government hospitals for pregnant women, new mothers and sick infants',
+                'गर्भवती महिलाओं, प्रसूता माताओं और बीमार शिशुओं के लिए सरकारी अस्पताल आने-जाने का नि:शुल्क वाहन',
+                'गरोदर महिला, प्रसूत माता व आजारी अर्भकांसाठी शासकीय रुग्णालयात ये-जा करण्यास मोफत वाहन'
+            ),
+        },
+        {
+            number: '104',
+            who: say('Health advice', 'स्वास्थ्य सलाह', 'आरोग्य सल्ला'),
+            when: say(
+                'Medical advice and information in non-emergency cases',
+                'गैर-आपातकालीन मामलों में स्वास्थ्य सलाह व जानकारी',
+                'आपत्कालीन नसलेल्या प्रकरणांत आरोग्य सल्ला व माहिती'
+            ),
+        },
+    ];
+
+    // Which centres take an emergency at any hour, by their own records.
+    const open = FACILITY_NETWORK
+        .filter(f => /24/.test(f.operatingHours))
+        .sort((a, b) => levelRank(b.type) - levelRank(a.type));
+
+    return (
+        <Page>
+            <PageHead
+                title={say('Emergency services', 'आपातकालीन सेवाएँ', 'आपत्कालीन सेवा')}
+                note={say('Toll-free from any phone, 24×7', 'किसी भी फ़ोन से टोल-फ्री, 24×7', 'कोणत्याही फोनवरून टोल-फ्री, 24×7')}
+            />
+
+            <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem] lg:gap-6">
+                <div className="min-w-0 space-y-5 lg:space-y-6">
+                    <Section urgent id="numbers" title={say('Emergency helpline numbers', 'आपातकालीन हेल्पलाइन नंबर', 'आपत्कालीन हेल्पलाइन क्रमांक')}>
+                        <ul className="flush divide-y divide-line">
+                            {lines.map((line, i) => (
+                                <li key={line.number}>
+                                    <a href={`tel:${line.number}`} className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-x-4 px-4 py-4 hover:bg-red-tint sm:grid-cols-[6rem_minmax(0,1fr)_auto] sm:gap-x-6 lg:py-5">
+                                        <span className={`tnum text-4xl font-bold ${i === 0 ? 'text-red' : 'text-brand'}`}>{line.number}</span>
+                                        <span>
+                                            <span className="block text-lg font-semibold leading-snug">{line.who}</span>
+                                            <span className="block max-w-[34rem] text-ink-2">{line.when}</span>
+                                        </span>
+                                        <span className={`btn mt-3 max-sm:col-start-2 max-sm:justify-self-start sm:mt-0 ${i === 0 ? 'btn-danger' : ''}`}>
+                                            <Icon name="phone" className="h-[1.125rem] w-[1.125rem]" />
+                                            {say(`Call ${line.number}`, `${line.number} पर कॉल`, `${line.number} वर कॉल`)}
+                                        </span>
+                                    </a>
+                                </li>
+                            ))}
+                        </ul>
+                    </Section>
+
+                    <Section id="tell" title={say('Information to give the operator', 'ऑपरेटर को दी जाने वाली जानकारी', 'ऑपरेटरला द्यावयाची माहिती')}>
+                        <ol className="list-decimal space-y-1.5 pl-5">
+                            <li>{say('Location: village, and the nearest school, temple or main road', 'स्थान: गाँव, और नज़दीकी स्कूल, मंदिर या मुख्य सड़क', 'ठिकाण: गाव, आणि जवळची शाळा, मंदिर किंवा मुख्य रस्ता')}</li>
+                            <li>{say('Nature of the emergency and number of persons affected', 'आपात स्थिति का प्रकार और प्रभावित व्यक्तियों की संख्या', 'आपत्कालीन स्थितीचे स्वरूप व बाधित व्यक्तींची संख्या')}</li>
+                            <li>{say('Contact number. Keep the line free for the ambulance driver.', 'संपर्क नंबर। एम्बुलेंस चालक के लिए फ़ोन खाली रखें।', 'संपर्क क्रमांक. रुग्णवाहिका चालकासाठी फोन मोकळा ठेवा.')}</li>
+                        </ol>
+                    </Section>
+                </div>
+
+                <div className="space-y-5 lg:space-y-6">
+                    <Section side id="open" title={say('Emergency open 24 hours', '24 घंटे आपातकालीन सेवा', '24 तास आपत्कालीन सेवा')}>
+                        <ul className="rows text-sm">
+                            {open.map(f => (
+                                <li key={f.id}>
+                                    <Link href={`/facilities?id=${encodeURIComponent(f.id)}`} className="link font-semibold">{placeOf(f, language)}</Link>
+                                    <span className="block text-ink-2">{levelOf(f.type).name[language]}</span>
+                                </li>
+                            ))}
+                        </ul>
+                    </Section>
+
+                    {!staff && (
+                        <Section side id="for-staff" title={say('Health staff', 'स्वास्थ्य कर्मी', 'आरोग्य कर्मचारी')}>
+                            <p className="text-sm">
+                                <Link href="/staff/login?next=/emergency" className="link">{say('Raise an emergency referral', 'आपातकालीन रेफरल बनाएँ', 'आपत्कालीन संदर्भ तयार करा')}</Link>{' '}
+                                {say('(staff login)', '(कर्मचारी लॉगिन)', '(कर्मचारी लॉगिन)')}
+                            </p>
+                        </Section>
+                    )}
+                </div>
+            </div>
+        </Page>
+    );
+}
+
+/* ─── For staff: the referral that goes ahead of the patient ──────────────── */
 
 const reading = (text: string) => {
     const n = Number(text);
     return text.trim() !== '' && Number.isFinite(n) && n > 0 ? n : undefined;
 };
 
-export default function EmergencyPage() {
+function EmergencyReferral() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
     const [kind, setKind] = useState<EmergencyKind>('108_TRAUMA');
     const [selectedPatientId, setSelectedPatientId] = useState('');
     const [unknownAge, setUnknownAge] = useState('');
-    const [unknownGender, setUnknownGender] = useState<'M' | 'F' | 'O' | ''>('');
+    const [unknownGender, setUnknownGender] = useState<'M' | 'F' | 'O' | null>(null);
     const [unknownSpo2, setUnknownSpo2] = useState('');
     const [unknownPulse, setUnknownPulse] = useState('');
     const [unknownSys, setUnknownSys] = useState('');
@@ -61,36 +185,27 @@ export default function EmergencyPage() {
     const [targetId, setTargetId] = useState('');
     const [raising, setRaising] = useState(false);
     const [raised, setRaised] = useState<ReferralRecord | null>(null);
-    /**
-     * Whether this referral has actually reached the district cloud. Pressing
-     * the button writes it to this device and queues it; the upload happens
-     * whenever there is a network, and the panel says which.
-     */
-    const [uploadStatus, setUploadStatus] = useState<UploadStatus>('UNKNOWN');
     const { patients, addPatient, loadPatients } = usePatientStore();
     const createReferral = useReferralStore(s => s.create);
     const session = useSession();
     const availabilityOf = useAvailability();
-    // The live copy, so the panel follows the referral from Created to Sent and on.
-    const liveReferral = useReferralStore(s => (raised ? s.referrals.find(r => r.id === raised.id) : undefined));
 
     useEffect(() => {
         void loadPatients();
     }, [loadPatients]);
 
-    const origin = session && can(session.role, 'referral:create') && session.facilityId
-        ? FACILITY_NETWORK.find(f => f.id === session.facilityId)
-        : undefined;
+    const origin = FACILITY_NETWORK.find(f => f.id === session?.facilityId);
     const call = KIND[kind].call;
 
-    // This facility's patients first, newest first; then anyone else on the device.
+    // This centre's patients first, newest first; then anyone else on the device.
     const choices = useMemo(() => {
         const newest = (a: Patient, b: Patient) => String(b.timestamp).localeCompare(String(a.timestamp));
         const here = patients.filter(p => p.registeredAtFacilityId === origin?.id).sort(newest);
         const elsewhere = patients.filter(p => p.registeredAtFacilityId !== origin?.id).sort(newest);
         return { here, elsewhere };
     }, [patients, origin?.id]);
-    const chosen = selectedPatientId && selectedPatientId !== UNIDENTIFIED ? patients.find(p => p.id === selectedPatientId) : undefined;
+    const unidentified = selectedPatientId === UNIDENTIFIED;
+    const chosen = selectedPatientId && !unidentified ? patients.find(p => p.id === selectedPatientId) : undefined;
 
     const unknownVitals: Vitals = {
         spo2: reading(unknownSpo2) ?? 0,
@@ -99,7 +214,7 @@ export default function EmergencyPage() {
         injuryType: KIND[kind].reason,
         ...(kind === '102_MATERNAL' ? { isPregnant: true } : {}),
     };
-    const vitals: Vitals | undefined = chosen?.vitals ?? (selectedPatientId === UNIDENTIFIED ? unknownVitals : undefined);
+    const vitals: Vitals | undefined = chosen?.vitals ?? (unidentified ? unknownVitals : undefined);
     const age = chosen?.age ?? reading(unknownAge);
 
     // Where the patient can be treated: the same rule as every other referral.
@@ -110,23 +225,27 @@ export default function EmergencyPage() {
     }, [origin, kind, vitals, age, availabilityOf]);
     const suggested = origin ? defaultReferralTarget(options, origin) : undefined;
     const target = options.find(o => o.facility.id === targetId) ?? suggested;
+    const short = target?.check.items
+        .filter(i => i.state === 'SHORT')
+        .map(i => needLine(i, availabilityOf(target.facility.id), language).need)
+        .join(', ');
 
     const raise = async () => {
         if (!origin || !session || !target) return;
         const problems: string[] = [];
-        if (!selectedPatientId) problems.push('choose the patient, or "Unidentified patient"');
-        if (selectedPatientId === UNIDENTIFIED) {
+        if (!selectedPatientId) problems.push(say('patient', 'मरीज़', 'रुग्ण'));
+        if (unidentified) {
             const a = Number(unknownAge);
-            if (unknownAge.trim() === '' || !Number.isInteger(a) || a < 0 || a > 120) problems.push('approximate age in years');
-            if (!unknownGender) problems.push('sex');
+            if (unknownAge.trim() === '' || !Number.isInteger(a) || a < 0 || a > 120) problems.push(say('approximate age', 'लगभग आयु', 'अंदाजे वय'));
+            if (!unknownGender) problems.push(say('sex', 'लिंग', 'लिंग'));
         }
         if (problems.length > 0) {
-            toast.error(`Before raising the referral: ${problems.join(', ')}`);
+            toast.error(say(`Required: ${problems.join(', ')}.`, `आवश्यक: ${problems.join(', ')}।`, `आवश्यक: ${problems.join(', ')}.`));
             return;
         }
         setRaising(true);
         try {
-            // An unidentified patient gets a record of their own — never a shared
+            // An unidentified patient gets a record of their own, never a shared
             // placeholder that the next emergency would overwrite.
             const patient: Patient = chosen
                 ? { ...chosen, transportStatus: 'IN_TRANSIT', isSynced: false, timestamp: new Date().toISOString(), registeredAtFacilityId: chosen.registeredAtFacilityId ?? origin.id }
@@ -155,10 +274,19 @@ export default function EmergencyPage() {
             try {
                 await addPatient(patient);
             } catch {
-                toast.error(`Could not save the patient on this device — call ${call} and phone ${target.facility.name} directly`);
+                toast.error(say(
+                    `Record not saved on this device. Call ${call}, and inform ${shortName(target.facility, language)} by phone.`,
+                    `रिकॉर्ड इस डिवाइस पर सहेजा नहीं गया। ${call} पर कॉल करें, और ${shortName(target.facility, language)} को फ़ोन से सूचित करें।`,
+                    `नोंद या उपकरणावर जतन झाली नाही. ${call} वर कॉल करा, आणि ${shortName(target.facility, language)} यांना फोनवरून कळवा.`
+                ));
                 return;
             }
             const v = patient.vitals;
+            const measured = [
+                v.spo2 ? `SpO2 ${v.spo2}%` : 'SpO2 not measured',
+                v.heartRate ? `pulse ${v.heartRate}/min` : 'pulse not measured',
+                v.bloodPressure ? `BP ${v.bloodPressure.systolic}/${v.bloodPressure.diastolic}` : 'BP not measured',
+            ].join(', ');
             const result = await createReferral(
                 {
                     patient: { id: patient.id, name: patient.name, age: patient.age, gender: patient.gender },
@@ -167,327 +295,271 @@ export default function EmergencyPage() {
                     reason: KIND[kind].reason,
                     priority: 'EMERGENCY',
                     transportMode: KIND[kind].transport,
-                    clinicalSummary: `SpO2 ${v.spo2 || '—'}%, pulse ${v.heartRate || '—'}/min, BP ${v.bloodPressure ? `${v.bloodPressure.systolic}/${v.bloodPressure.diastolic}` : '—'}. ${chosen ? (v.injuryType || '') : 'Unidentified patient, not yet registered.'}`.trim(),
+                    clinicalSummary: `${measured}. ${chosen ? (v.injuryType || '') : 'Unidentified patient, not yet registered.'}`.trim(),
                     vitals: v,
                 },
                 session
             );
             if (!result.ok) {
-                toast.error(`${result.message} — call ${call} and phone the receiving facility`);
+                toast.error(say(
+                    `${result.message}. Call ${call}, and inform the receiving facility by phone.`,
+                    `${result.message}। ${call} पर कॉल करें, और केंद्र को फ़ोन से सूचित करें।`,
+                    `${result.message}. ${call} वर कॉल करा, आणि संस्थेला फोनवरून कळवा.`
+                ));
                 return;
             }
             setRaised(result.value);
-            setUploadStatus('PENDING');
-            toast.error(`Emergency referral ${result.value.id} raised to ${target.facility.name}. Call ${call} now for the ambulance.`, { duration: 8000 });
+            window.scrollTo({ top: 0 });
         } finally {
             setRaising(false);
         }
     };
 
     const startOver = () => {
-        setRaised(null); setSelectedPatientId(''); setUnknownAge(''); setUnknownGender('');
+        setRaised(null); setSelectedPatientId(''); setUnknownAge(''); setUnknownGender(null);
         setUnknownSpo2(''); setUnknownPulse(''); setUnknownSys(''); setUnknownDia(''); setTargetId('');
     };
 
-    // Watch this record's journey to the cloud. The panel reports whatever this
-    // says, including "we cannot tell" — never a fixed reassurance.
-    const refreshUploadStatus = useCallback(async () => {
-        if (!raised) return;
-        setUploadStatus(await uploadStatusOf('REFERRAL', raised.id));
-    }, [raised]);
+    if (!origin) return null;
+    if (raised) return <Raised referral={raised} call={call} onAnother={startOver} />;
 
-    useEffect(() => {
-        if (!raised) return;
-        void refreshUploadStatus();
-        const t = setInterval(() => {
-            void flushOutbox().then(refreshUploadStatus);
-        }, 5000);
-        return () => clearInterval(t);
-    }, [raised, refreshUploadStatus]);
-
-    const callButtons = (
-        <div className="flex items-center justify-center gap-3 flex-wrap">
-            <a href="tel:108" className="gov-btn gov-btn-danger text-sm">
-                <Icon name="phone" className="w-3.5 h-3.5" /> Call 108 (Ambulance)
-            </a>
-            <a href="tel:102" className="gov-btn gov-btn-danger text-sm">
-                <Icon name="phone" className="w-3.5 h-3.5" /> Call 102 (Mother &amp; child)
-            </a>
-            <a href="tel:104" className="gov-btn gov-btn-secondary text-sm">
-                <Icon name="phone" className="w-3.5 h-3.5" /> Call 104 (Health advice)
-            </a>
-        </div>
+    const patientOption = (p: Patient) => (
+        <option key={p.id} value={p.id}>{p.name}, {p.age}{p.village ? `, ${p.village}` : ''}</option>
     );
-
-    const kindButton = (value: EmergencyKind, icon: 'ambulance' | 'maternal' | 'child', title: string, sub: string, active: string, tone: string) => (
-        <button
-            type="button"
-            onClick={() => { setKind(value); setTargetId(''); }}
-            aria-pressed={kind === value}
-            className={`p-4 rounded-2xl border-2 text-left transition-all ${kind === value ? active : 'border-border-subtle bg-white hover:border-gray-300'}`}
-        >
-            <Icon name={icon} className={`w-6 h-6 mb-1 ${tone}`} />
-            <strong className="text-sm block text-emerald-deep">{title}</strong>
-            <span className="text-[11px] text-txt-secondary">{sub}</span>
-        </button>
-    );
-
-    const shown = (n: number | undefined, unit: string) => (typeof n === 'number' && n > 0 ? `${n}${unit}` : '—');
-    const inputClass = 'w-full px-3 py-2 text-sm bg-white border border-border-subtle rounded-xl focus:ring-2 focus:ring-emerald-deep focus:outline-none';
+    const optional = say('optional', 'वैकल्पिक', 'ऐच्छिक');
 
     return (
-        <div className="flex bg-bg-page min-h-screen font-sans text-txt-primary">
-            <Sidebar />
-            <main className="flex-1 p-4 md:p-6 overflow-y-auto min-w-0">
-                <MobileMenu />
-                <div className="max-w-5xl mx-auto space-y-6">
-                    <div className="flex items-center justify-between">
-                        <div>
-                            <div className="inline-flex items-center gap-2 px-3 py-1 bg-red-100 rounded-full text-xs font-bold text-red-800 mb-2">
-                                <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
-                                <span>Government of Maharashtra • Emergency Escalation</span>
-                            </div>
-                            <h1 className="text-2xl md:text-3xl font-extrabold text-emerald-deep tracking-tight">
-                                Emergency: 108 / 102 and emergency referral
-                            </h1>
-                        </div>
-                        <Link href="/" className="gov-btn gov-btn-secondary text-xs">
-                            ← Back to Home
-                        </Link>
-                    </div>
+        <Page>
+            <PageHead
+                title={say('Emergency referral', 'आपातकालीन रेफरल', 'आपत्कालीन संदर्भ')}
+                note={say(
+                    'Ambulance to be called separately on 108 or 102.',
+                    'एम्बुलेंस के लिए 108 या 102 पर अलग से कॉल करें।',
+                    'रुग्णवाहिकेसाठी 108 किंवा 102 वर स्वतंत्रपणे कॉल करा.'
+                )}
+            >
+                <a href="tel:108" className="btn btn-danger"><Icon name="phone" className="h-[1.125rem] w-[1.125rem]" />{say('Call 108', '108 पर कॉल', '108 वर कॉल')}</a>
+                <a href="tel:102" className="btn"><Icon name="phone" className="h-[1.125rem] w-[1.125rem]" />{say('Call 102', '102 पर कॉल', '102 वर कॉल')}</a>
+            </PageHead>
 
-                    {!origin ? (
-                        <div className="surface-card p-6 text-center space-y-4">
-                            <p className="text-sm font-bold text-emerald-deep">In an emergency, call now — the call is free.</p>
-                            {callButtons}
-                            <p className="text-xs text-txt-secondary">
-                                108 sends an ambulance for any emergency; 102 carries pregnant women, mothers and sick infants to and from government facilities.
-                            </p>
-                            <p className="text-xs text-txt-secondary border-t border-border-subtle pt-3">
-                                Health staff: <Link href="/staff/login" className="underline font-bold">sign in</Link> to raise an emergency referral, so the receiving facility has the patient&apos;s record before the ambulance arrives.
-                            </p>
-                        </div>
-                    ) : raised ? (
-                        <div className="surface-card border-2 border-status-green bg-green-50/40 p-6 rounded-2xl space-y-4 animate-fade-in">
-                            <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-2 text-status-green font-bold text-lg">
-                                    <Icon name="check-circle" className="w-5 h-5" />
-                                    <span>Emergency referral raised</span>
-                                </div>
-                                <span className="text-xs font-mono bg-status-green text-white px-2 py-1 rounded">{raised.id}</span>
-                            </div>
-                            <div className="border border-red-300 bg-red-50 p-3 text-sm text-red-900">
-                                <strong>Call {call} now</strong> for the ambulance — this app does not dispatch one. When the control room gives a vehicle number, record it on the referral (Referrals → this case → Dispatched).
-                            </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-white p-4 rounded-xl border border-green-200">
-                                <div>
-                                    <span className="text-txt-muted block">Patient</span>
-                                    <strong className="text-emerald-deep text-sm">{raised.patientName}</strong>
-                                </div>
-                                <div>
-                                    <span className="text-txt-muted block">Receiving facility</span>
-                                    <strong className="text-emerald-deep text-sm">{raised.toFacilityName}</strong>
-                                </div>
-                                <div>
-                                    <span className="text-txt-muted block">Referral status</span>
-                                    <strong className="text-status-green text-sm">{STATUS_LABELS[(liveReferral ?? raised).status]}</strong>
-                                </div>
-                            </div>
-                            <UploadState
-                                status={uploadStatus}
-                                facilityName={raised.toFacilityName}
-                                onRetry={() => void flushOutbox().then(refreshUploadStatus)}
-                            />
-                            <div className="flex gap-3 pt-2 flex-wrap">
-                                <Link href="/referrals" className="gov-btn gov-btn-primary text-xs">Open in Referrals →</Link>
-                                <a href={`tel:${call}`} className="gov-btn gov-btn-danger text-xs"><Icon name="phone" className="w-3.5 h-3.5" /> Call {call}</a>
-                                <button type="button" onClick={startOver} className="gov-btn gov-btn-ghost text-xs">Raise another</button>
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="space-y-6">
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                                {kindButton('108_TRAUMA', 'ambulance', '108 Emergency', 'Accident, stroke, shock, cardiac', 'border-status-red bg-red-50 text-red-950 shadow-sm', 'text-status-red')}
-                                {kindButton('102_MATERNAL', 'maternal', '102 Janani Shishu', 'Pregnancy complication, labour', 'border-status-green bg-green-50 text-green-950 shadow-sm', 'text-status-green')}
-                                {kindButton('PEDIATRIC_EMERGENCY', 'child', 'Child emergency', 'Newborn asphyxia, SAM with shock', 'border-gov-blue bg-blue-50 text-blue-950 shadow-sm', 'text-gov-blue')}
-                            </div>
-
-                            <div className="surface-card p-5 space-y-4">
-                                <label htmlFor="emg-patient" className="block text-xs font-bold text-emerald-deep uppercase tracking-wider">
-                                    Patient <span className="text-red-600">*</span>
+            <Section title={say('Referral details', 'रेफरल का विवरण', 'संदर्भाचा तपशील')} aside={shortName(origin, language)}>
+                <form onSubmit={e => { e.preventDefault(); void raise(); }} noValidate className="form-parts flush">
+                    <FieldGroup title={say('Type of emergency', 'आपात स्थिति का प्रकार', 'आपत्कालीन स्थितीचा प्रकार')}>
+                        <fieldset>
+                            <legend className="sr-only">{say('Type of emergency', 'आपात स्थिति का प्रकार', 'आपत्कालीन स्थितीचा प्रकार')}</legend>
+                            {([
+                                ['108_TRAUMA', say('Accident, stroke, shock or heart attack', 'दुर्घटना, लकवा, शॉक या दिल का दौरा', 'अपघात, पक्षाघात, शॉक किंवा हृदयविकाराचा झटका')],
+                                ['102_MATERNAL', say('Pregnancy: bleeding, convulsions or obstructed labour', 'गर्भावस्था: रक्तस्राव, दौरे या अवरुद्ध प्रसव', 'गरोदरपण: रक्तस्राव, झटके किंवा अडलेली प्रसूती')],
+                                ['PEDIATRIC_EMERGENCY', say('Newborn or child with danger signs', 'नवजात या बच्चे में ख़तरे के लक्षण', 'नवजात किंवा बालकात धोक्याची लक्षणे')],
+                            ] as [EmergencyKind, string][]).map(([value, text]) => (
+                                <label key={value} className="flex cursor-pointer items-baseline gap-3 py-1.5">
+                                    <input type="radio" name="kind" checked={kind === value} onChange={() => { setKind(value); setTargetId(''); }} className="h-[1.125rem] w-[1.125rem] shrink-0 translate-y-0.5" />
+                                    <span className="sm:w-[26rem]">{text}</span>
+                                    <span className="shrink-0 text-sm text-ink-2 max-sm:ml-auto">{say(`Call ${KIND[value].call}`, `कॉल ${KIND[value].call}`, `कॉल ${KIND[value].call}`)}</span>
                                 </label>
-                                <select id="emg-patient" value={selectedPatientId} onChange={(e) => setSelectedPatientId(e.target.value)} className={`${inputClass} font-medium`}>
-                                    <option value="">— Choose the patient —</option>
-                                    <option value={UNIDENTIFIED}>Unidentified patient (not registered yet)</option>
-                                    {choices.here.length > 0 && (
-                                        <optgroup label={`Registered at ${origin.name}`}>
-                                            {choices.here.map(p => <option key={p.id} value={p.id}>{p.name} ({p.age} y, {p.gender}) — {p.village || 'village not recorded'}</option>)}
-                                        </optgroup>
-                                    )}
-                                    {choices.elsewhere.length > 0 && (
-                                        <optgroup label="Other patients on this device">
-                                            {choices.elsewhere.map(p => <option key={p.id} value={p.id}>{p.name} ({p.age} y, {p.gender}) — {p.village || 'village not recorded'}</option>)}
-                                        </optgroup>
-                                    )}
+                            ))}
+                        </fieldset>
+                    </FieldGroup>
+
+                    <FieldGroup title={say('Patient', 'मरीज़', 'रुग्ण')} split>
+                        <Field label={say('Name', 'नाम', 'नाव')} htmlFor="emg-patient" className="max-xl:sm:max-w-[32rem]">
+                            <select id="emg-patient" value={selectedPatientId} onChange={e => setSelectedPatientId(e.target.value)} className="input">
+                                <option value="">{say('Select patient', 'मरीज़ चुनें', 'रुग्ण निवडा')}</option>
+                                <option value={UNIDENTIFIED}>{say('Unidentified or not registered', 'अज्ञात या अपंजीकृत', 'अनोळखी किंवा नोंदणी नसलेले')}</option>
+                                {choices.here.length > 0 && (
+                                    <optgroup label={say(`Registered at ${shortName(origin, language)}`, `${shortName(origin, language)} में पंजीकृत`, `${shortName(origin, language)} येथे नोंदणी`)}>{choices.here.map(patientOption)}</optgroup>
+                                )}
+                                {choices.elsewhere.length > 0 && (
+                                    <optgroup label={say('Other patients on this device', 'इस डिवाइस पर अन्य मरीज़', 'या उपकरणावरील इतर रुग्ण')}>{choices.elsewhere.map(patientOption)}</optgroup>
+                                )}
+                            </select>
+                        </Field>
+
+                        {unidentified && (
+                            <div className="grid grid-cols-1 gap-4 max-xl:sm:max-w-[32rem] sm:grid-cols-2">
+                                <Field label={say('Approximate age (years)', 'लगभग आयु (वर्ष)', 'अंदाजे वय (वर्षे)')} htmlFor="emg-age">
+                                    <input id="emg-age" type="number" inputMode="numeric" min={0} max={120} value={unknownAge} onChange={e => setUnknownAge(e.target.value)} className="input tnum" />
+                                </Field>
+                                <div>
+                                    <p id="emg-sex" className="label">{say('Sex', 'लिंग', 'लिंग')}</p>
+                                    <Segmented
+                                        labelledBy="emg-sex"
+                                        value={unknownGender}
+                                        onChange={setUnknownGender}
+                                        options={[
+                                            { value: 'F', label: say('Female', 'महिला', 'स्त्री') },
+                                            { value: 'M', label: say('Male', 'पुरुष', 'पुरुष') },
+                                            { value: 'O', label: say('Other', 'अन्य', 'इतर') },
+                                        ]}
+                                    />
+                                </div>
+                                <Field label="SpO2, %" htmlFor="emg-spo2" optional={optional}>
+                                    <input id="emg-spo2" type="number" inputMode="numeric" min={50} max={100} value={unknownSpo2} onChange={e => setUnknownSpo2(e.target.value)} className="input tnum" />
+                                </Field>
+                                <Field label={say('Pulse (per minute)', 'नाड़ी (प्रति मिनट)', 'नाडी (प्रति मिनिट)')} htmlFor="emg-pulse" optional={optional}>
+                                    <input id="emg-pulse" type="number" inputMode="numeric" min={20} max={250} value={unknownPulse} onChange={e => setUnknownPulse(e.target.value)} className="input tnum" />
+                                </Field>
+                                <Field label={say('Systolic BP (mmHg)', 'सिस्टोलिक बीपी (mmHg)', 'सिस्टोलिक बीपी (mmHg)')} htmlFor="emg-sys" optional={optional}>
+                                    <input id="emg-sys" type="number" inputMode="numeric" min={50} max={260} value={unknownSys} onChange={e => setUnknownSys(e.target.value)} className="input tnum" />
+                                </Field>
+                                <Field label={say('Diastolic BP (mmHg)', 'डायस्टोलिक बीपी (mmHg)', 'डायस्टोलिक बीपी (mmHg)')} htmlFor="emg-dia" optional={optional}>
+                                    <input id="emg-dia" type="number" inputMode="numeric" min={20} max={180} value={unknownDia} onChange={e => setUnknownDia(e.target.value)} className="input tnum" />
+                                </Field>
+                            </div>
+                        )}
+
+                        {chosen && (
+                            <Facts
+                                className="border border-line max-xl:sm:max-w-[32rem]"
+                                items={([
+                                    [say('Recorded', 'दर्ज', 'नोंद'), dateTime(chosen.timestamp, language)],
+                                    ['SpO2', chosen.vitals.spo2 ? `${chosen.vitals.spo2}%` : null],
+                                    [say('Pulse', 'नाड़ी', 'नाडी'), chosen.vitals.heartRate ? say(`${chosen.vitals.heartRate} per minute`, `${chosen.vitals.heartRate} प्रति मिनट`, `${chosen.vitals.heartRate} प्रति मिनिट`) : null],
+                                    [say('Blood pressure', 'रक्तचाप', 'रक्तदाब'), chosen.vitals.bloodPressure ? `${chosen.vitals.bloodPressure.systolic}/${chosen.vitals.bloodPressure.diastolic} mmHg` : null],
+                                    [say('Complaint', 'शिकायत', 'तक्रार'), chosen.vitals.injuryType || null],
+                                ] as [string, string | null][]).map(([name, value]) => [name, value ?? <span key={name} className="text-ink-2">{say('Not recorded', 'दर्ज नहीं', 'नोंद नाही')}</span>] as const)}
+                            />
+                        )}
+                    </FieldGroup>
+
+                    {target && (
+                        <FieldGroup title={say('Receiving facility', 'प्राप्तकर्ता केंद्र', 'स्वीकारणारी संस्था')} split>
+                            <Field label={say('Name of facility', 'केंद्र का नाम', 'संस्थेचे नाव')} htmlFor="emg-target" className="max-xl:sm:max-w-[32rem]">
+                                <select id="emg-target" value={target.facility.id} onChange={e => setTargetId(e.target.value)} className="input">
+                                    {options.map(o => (
+                                        <option key={o.facility.id} value={o.facility.id}>
+                                            {shortName(o.facility, language)} ({o.distanceKm.toFixed(0)} km)
+                                            {o.check.overall === 'SHORT' && say(', shortage', ', कमी', ', कमतरता')}
+                                        </option>
+                                    ))}
                                 </select>
-
-                                {selectedPatientId === UNIDENTIFIED && (
-                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                                        <label className="block">Approx. age (years) <span className="text-red-600">*</span>
-                                            <input type="number" inputMode="numeric" min={0} max={120} value={unknownAge} onChange={e => setUnknownAge(e.target.value)} className={inputClass} />
-                                        </label>
-                                        <fieldset className="block">
-                                            <legend>Sex <span className="text-red-600">*</span></legend>
-                                            <div className="flex border border-border-subtle rounded-xl overflow-hidden mt-0.5">
-                                                {(['M', 'F', 'O'] as const).map(g => (
-                                                    <button key={g} type="button" aria-pressed={unknownGender === g} onClick={() => setUnknownGender(g)}
-                                                        className={`flex-1 py-2 font-bold ${unknownGender === g ? 'bg-emerald-deep text-white' : 'bg-white'}`}>{g}</button>
-                                                ))}
-                                            </div>
-                                        </fieldset>
-                                        <label className="block">SpO2 % (if measured)
-                                            <input type="number" inputMode="numeric" min={50} max={100} value={unknownSpo2} onChange={e => setUnknownSpo2(e.target.value)} className={inputClass} />
-                                        </label>
-                                        <label className="block">Pulse /min (if measured)
-                                            <input type="number" inputMode="numeric" min={20} max={250} value={unknownPulse} onChange={e => setUnknownPulse(e.target.value)} className={inputClass} />
-                                        </label>
-                                        <label className="block">BP systolic (if measured)
-                                            <input type="number" inputMode="numeric" min={50} max={260} value={unknownSys} onChange={e => setUnknownSys(e.target.value)} className={inputClass} />
-                                        </label>
-                                        <label className="block">BP diastolic (if measured)
-                                            <input type="number" inputMode="numeric" min={20} max={180} value={unknownDia} onChange={e => setUnknownDia(e.target.value)} className={inputClass} />
-                                        </label>
-                                    </div>
-                                )}
-
-                                {vitals && (
-                                    <div className="p-4 bg-red-50/70 border border-red-200 rounded-xl space-y-2">
-                                        <div className="flex items-center justify-between">
-                                            <span className="text-xs font-bold text-red-900 uppercase">Record sent with the referral</span>
-                                            <span className="text-[10px] font-mono text-red-900">
-                                                {chosen ? `${chosen.abhaId ? `ABHA ${chosen.abhaId} · ` : ''}recorded ${new Date(chosen.timestamp).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : 'entered now'}
-                                            </span>
-                                        </div>
-                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                                            <div className="bg-white p-2 rounded border border-red-100"><span className="text-txt-muted block text-[10px]">SpO2</span><strong className="text-sm">{shown(vitals.spo2, '%')}</strong></div>
-                                            <div className="bg-white p-2 rounded border border-red-100"><span className="text-txt-muted block text-[10px]">Blood pressure</span><strong className="text-sm">{vitals.bloodPressure ? `${vitals.bloodPressure.systolic}/${vitals.bloodPressure.diastolic}` : '—'}</strong></div>
-                                            <div className="bg-white p-2 rounded border border-red-100"><span className="text-txt-muted block text-[10px]">Pulse</span><strong className="text-sm">{shown(vitals.heartRate, '/min')}</strong></div>
-                                            <div className="bg-white p-2 rounded border border-red-100"><span className="text-txt-muted block text-[10px]">Complaint</span><strong className="text-xs truncate block">{chosen ? (vitals.injuryType || '—') : KIND[kind].reason}</strong></div>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {target && (
-                                    <div className="p-3 bg-gray-50 border border-border-subtle rounded-xl space-y-2 text-xs">
-                                        <label htmlFor="emg-target" className="text-txt-muted block text-[10px] font-bold uppercase">Receiving facility — the nearest that reports it can take this case</label>
-                                        <select id="emg-target" value={target.facility.id} onChange={e => setTargetId(e.target.value)} className={`${inputClass} font-bold`}>
-                                            {options.map(o => (
-                                                <option key={o.facility.id} value={o.facility.id}>
-                                                    {o.facility.name} — {o.distanceKm.toFixed(0)} km · {o.check.overall === 'OK' ? 'can take' : o.check.overall === 'SHORT' ? 'reports a shortfall' : 'capacity not reported'}
-                                                </option>
-                                            ))}
-                                        </select>
-                                        <span className="block text-txt-secondary">
-                                            About {target.distanceKm.toFixed(0)} km by road — roughly {Math.round(travelMinutes(target.distanceKm))} min by ambulance (estimate).
-                                        </span>
-                                    </div>
-                                )}
-
-                                <button type="button" onClick={() => void raise()} disabled={raising} className="gov-btn gov-btn-danger w-full text-base py-3 font-bold disabled:opacity-60">
-                                    <Icon name="alert-siren" className="w-4 h-4" /> {raising ? 'Raising…' : 'Raise emergency referral'}
-                                </button>
-                                <p className="text-[11px] text-txt-secondary text-center">
-                                    Then call {call} for the ambulance — the referral gets the record there first; it does not dispatch a vehicle.
-                                </p>
-                            </div>
-
-                            <div className="surface-card p-5 text-center space-y-3">
-                                <span className="text-xs text-txt-secondary font-medium">Call now:</span>
-                                {callButtons}
-                            </div>
-                        </div>
+                            </Field>
+                            <Facts
+                                className="border border-line max-xl:sm:max-w-[32rem] sm:[--facts:13rem]"
+                                items={[
+                                    [say('Distance', 'दूरी', 'अंतर'), say(`About ${target.distanceKm.toFixed(0)} km by road`, `सड़क से लगभग ${target.distanceKm.toFixed(0)} किमी`, `रस्त्याने सुमारे ${target.distanceKm.toFixed(0)} किमी`)],
+                                    [say('Travel time', 'यात्रा समय', 'प्रवासाची वेळ'), say(`About ${Math.round(travelMinutes(target.distanceKm))} minutes by ambulance`, `एम्बुलेंस से लगभग ${Math.round(travelMinutes(target.distanceKm))} मिनट`, `रुग्णवाहिकेने सुमारे ${Math.round(travelMinutes(target.distanceKm))} मिनिटे`)],
+                                    [say('Beds, equipment and staff', 'बिस्तर, उपकरण और कर्मचारी', 'खाटा, उपकरणे आणि कर्मचारी'),
+                                        target.check.overall === 'OK'
+                                            ? say('Available', 'उपलब्ध', 'उपलब्ध')
+                                            : target.check.overall === 'SHORT'
+                                              ? <><strong className="font-semibold text-red">{say('Not available:', 'उपलब्ध नहीं:', 'उपलब्ध नाही:')}</strong> {short}</>
+                                              : say('Not reported', 'सूचना प्राप्त नहीं', 'माहिती प्राप्त नाही')],
+                                ]}
+                            />
+                        </FieldGroup>
                     )}
+
+                    <div className="border-t border-brand-line px-4 py-4">
+                        <button type="submit" disabled={raising} className="btn btn-danger btn-lg w-full sm:w-auto">
+                            {raising ? say('Sending', 'भेजा जा रहा है', 'पाठवत आहे') : say('Send emergency referral', 'आपातकालीन रेफरल भेजें', 'आपत्कालीन संदर्भ पाठवा')}
+                        </button>
+                        <p className="mt-2 text-sm text-ink-2">{say(`After sending, call ${call} for the ambulance.`, `भेजने के बाद एम्बुलेंस के लिए ${call} पर कॉल करें।`, `पाठवल्यानंतर रुग्णवाहिकेसाठी ${call} वर कॉल करा.`)}</p>
+                    </div>
+                </form>
+            </Section>
+        </Page>
+    );
+}
+
+/** After it is raised: the call still to make, and where the record has got to. */
+function Raised({ referral, call, onAnother }: { referral: ReferralRecord; call: '108' | '102'; onAnother: () => void }) {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    // The live copy, so the page follows the referral from Created to Sent and on.
+    const live = useReferralStore(s => s.referrals.find(r => r.id === referral.id)) ?? referral;
+
+    // Sending writes the referral to this device and queues it; the upload
+    // happens when there is a network. Until this says UPLOADED, nobody at the
+    // other end has seen it.
+    const [upload, setUpload] = useState<UploadStatus>('PENDING');
+    const refresh = useCallback(async () => setUpload(await uploadStatusOf('REFERRAL', referral.id)), [referral.id]);
+    useEffect(() => {
+        void refresh();
+        const timer = setInterval(() => void flushOutbox().then(refresh), 5000);
+        return () => clearInterval(timer);
+    }, [refresh]);
+
+    return (
+        <Page>
+            <PageHead title={say(`Call ${call} for the ambulance`, `एम्बुलेंस के लिए ${call} पर कॉल करें`, `रुग्णवाहिकेसाठी ${call} वर कॉल करा`)} />
+            <a href={`tel:${call}`} className="btn btn-danger btn-lg mb-5">
+                <Icon name="phone" />{say(`Call ${call}`, `${call} पर कॉल करें`, `${call} वर कॉल करा`)}
+            </a>
+
+            <Section title={say('Referral details', 'रेफरल का विवरण', 'संदर्भाचा तपशील')}>
+                <Facts
+                    className="mb-4"
+                    items={[
+                        [say('Referral number', 'रेफरल संख्या', 'संदर्भ क्रमांक'), referralNumber(referral.id)],
+                        [say('Patient', 'मरीज़', 'रुग्ण'), referral.patientName],
+                        [say('Referred to', 'जहाँ रेफर किया गया', 'संदर्भित संस्था'), centreLabel(referral.toFacilityId, referral.toFacilityName, language)],
+                        [say('Status', 'स्थिति', 'स्थिती'), statusWord(live.status, language)],
+                    ]}
+                />
+
+                <Upload status={upload} centre={centreLabel(referral.toFacilityId, referral.toFacilityName, language)} onRetry={() => void flushOutbox().then(refresh)} />
+
+                <p className="mt-4 text-sm text-ink-2">
+                    {say(
+                        'Enter the ambulance number in the referral when received from the control room.',
+                        'कंट्रोल रूम से मिलने पर एम्बुलेंस का नंबर रेफरल में दर्ज करें।',
+                        'नियंत्रण कक्षाकडून मिळाल्यावर रुग्णवाहिकेचा क्रमांक संदर्भात नोंदवा.'
+                    )}
+                </p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                    <Link href="/referrals" className="btn">{say('View referral', 'रेफरल देखें', 'संदर्भ पाहा')}</Link>
+                    <button type="button" onClick={onAnother} className="btn">{say('New emergency referral', 'नया आपातकालीन रेफरल', 'नवीन आपत्कालीन संदर्भ')}</button>
                 </div>
-            </main>
-        </div>
+            </Section>
+        </Page>
     );
 }
 
 /**
- * What actually happened to the escalation record, in plain words.
- *
- * Each state says where the record is and what the worker should do about it.
- * "Queued" is not a failure and is not dressed up as one — it is the normal
- * state of an offline device — but it does mean nobody at the receiving end has
- * seen this yet, and that has to be on the screen.
+ * Where the record is, and what to do about it. "Waiting" is not a failure: it
+ * is how a device with no signal normally is. But it means nobody at the other
+ * end has seen this yet, and that has to be on the screen.
  */
-function UploadState({
-    status,
-    facilityName,
-    onRetry,
-}: {
-    status: UploadStatus;
-    facilityName: string;
-    onRetry: () => void;
-}) {
+function Upload({ status, centre, onRetry }: { status: UploadStatus; centre: string; onRetry: () => void }) {
+    const say = useSay();
     if (status === 'UPLOADED') {
         return (
-            <div className="border border-gov-green-border bg-gov-green-bg p-3">
-                <p className="text-xs font-extrabold text-gov-green">
-                    Record delivered to the district cloud
-                </p>
-                <p className="text-xs text-txt-primary mt-1">
-                    The emergency record and the patient&apos;s vitals are now on the pre-arrival board
-                    at {facilityName}, so the receiving team can ready equipment before arrival.
-                </p>
-            </div>
+            <Notice role="status">
+                <strong className="font-semibold">{say('Record sent.', 'रिकॉर्ड भेजा गया।', 'नोंद पाठवली.')}</strong>{' '}
+                {say(
+                    `Shown on the pre-arrival board of ${centre}.`,
+                    `${centre} के आगमन-पूर्व बोर्ड पर दर्ज।`,
+                    `${centre} येथील आगमनपूर्व फलकावर नोंद.`
+                )}
+            </Notice>
         );
     }
-
     if (status === 'BLOCKED') {
         return (
-            <div className="border border-gov-red bg-gov-red-bg p-3">
-                <p className="text-xs font-extrabold text-gov-red">
-                    The district cloud refused this record
-                </p>
-                <p className="text-xs text-txt-primary mt-1">
-                    It is saved on this device and nothing is lost, but {facilityName} cannot see it.
-                    <span className="font-bold"> Phone the receiving facility directly.</span> The record
-                    is retried automatically the next time the app starts.
-                </p>
-            </div>
+            <Notice tone="danger" role="alert">
+                <strong className="font-semibold">{say(`Inform ${centre} by phone.`, `${centre} को फ़ोन से सूचित करें।`, `${centre} यांना फोनवरून कळवा.`)}</strong>{' '}
+                {say(
+                    'Record not accepted by the district service. It is saved on this device and will be sent again when the app is next opened.',
+                    'जिला सेवा ने रिकॉर्ड स्वीकार नहीं किया। यह इस डिवाइस पर सहेजा है और ऐप अगली बार खुलने पर फिर भेजा जाएगा।',
+                    'जिल्हा सेवेने नोंद स्वीकारली नाही. ती या उपकरणावर जतन आहे आणि ॲप पुढच्या वेळी उघडल्यावर पुन्हा पाठवली जाईल.'
+                )}
+            </Notice>
         );
     }
-
-    if (status === 'UNKNOWN') {
-        return (
-            <div className="border border-gov-amber bg-gov-amber-bg p-3">
-                <p className="text-xs font-extrabold text-gov-amber">Upload state could not be read</p>
-                <p className="text-xs text-txt-primary mt-1">
-                    The escalation is recorded on this device. Whether {facilityName} has received it
-                    cannot be confirmed from here —{' '}
-                    <span className="font-bold">assume they have not and phone ahead.</span>
-                </p>
-            </div>
-        );
-    }
-
     return (
-        <div className="border border-gov-amber bg-gov-amber-bg p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-extrabold text-gov-amber">
-                    Saved on this device — waiting to upload
-                </p>
-                <button onClick={onRetry} className="gov-btn gov-btn-ghost text-[11px]">
-                    Try now
-                </button>
-            </div>
-            <p className="text-xs text-txt-primary mt-1">
-                The ambulance has been requested and the record is safe locally. It uploads to the
-                district cloud automatically as soon as there is a connection; until then{' '}
-                {facilityName} cannot see it, so{' '}
-                <span className="font-bold">radio or phone the details through.</span>
-            </p>
-        </div>
+        <Notice tone="attention" role="status">
+            <strong className="font-semibold">
+                {status === 'UNKNOWN'
+                    ? say('Status of sending not known.', 'भेजे जाने की स्थिति ज्ञात नहीं।', 'पाठवल्याची स्थिती माहिती नाही.')
+                    : say('Saved on this device. Not yet sent.', 'इस डिवाइस पर सहेजा गया। अभी भेजा नहीं गया।', 'या उपकरणावर जतन झाले. अजून पाठवले नाही.')}
+            </strong>{' '}
+            {say(
+                `Inform ${centre} by phone until it is sent.`,
+                `भेजे जाने तक ${centre} को फ़ोन से सूचित करें।`,
+                `पाठवले जाईपर्यंत ${centre} यांना फोनवरून कळवा.`
+            )}{' '}
+            {status !== 'UNKNOWN' && <button type="button" onClick={onRetry} className="btn-text">{say('Send now', 'अभी भेजें', 'आता पाठवा')}</button>}
+        </Notice>
     );
 }

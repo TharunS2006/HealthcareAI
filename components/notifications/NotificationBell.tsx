@@ -1,5 +1,5 @@
 /**
- * The bell — unread count and the latest notifications for one user.
+ * The bell: the unread count and the latest notifications for one user.
  *
  * Takes the session it belongs to as a prop, so the header shows the tab's
  * user and each pane of the two-user simulation shows its own.
@@ -7,13 +7,17 @@
 
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useRouter } from 'next/navigation';
+import { useLanguageStore } from '@/stores/languageStore';
 import { useReferralStore } from '@/stores/referralStore';
 import type { StaffSession } from '@/stores/authStore';
-import { NOTIFICATION_LABELS, notificationTone } from '@/lib/notifications/labels';
+import { notificationText, notificationTitle } from '@/lib/notifications/words';
 import { alertSoundEnabled, setAlertSoundEnabled } from '@/lib/notifications/sound';
 import { timeAgo } from '@/lib/utils/time';
+import { useSay } from '@/lib/hooks/useSay';
+import Icon from '@/components/ui/Icon';
+import { PriorityTag } from '@/components/ui/Tag';
 
 interface Props {
     session: StaffSession;
@@ -21,12 +25,16 @@ interface Props {
     onOpenReferral?: (referralId: string) => void;
     /** Which edge the dropdown aligns to. */
     align?: 'left' | 'right';
-    compact?: boolean;
+    /** Drawn on the blue header, rather than on a white page. */
+    onBar?: boolean;
 }
 
-export default function NotificationBell({ session, onOpenReferral, align = 'right', compact = false }: Props) {
+export default function NotificationBell({ session, onOpenReferral, align = 'right', onBar = false }: Props) {
     const router = useRouter();
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
     const all = useReferralStore(s => s.notifications);
+    const referrals = useReferralStore(s => s.referrals);
     const markRead = useReferralStore(s => s.markRead);
     const [open, setOpen] = useState(false);
     const [sound, setSound] = useState(true);
@@ -60,21 +68,21 @@ export default function NotificationBell({ session, onOpenReferral, align = 'rig
         else router.push(`/referrals?id=${encodeURIComponent(referralId)}`);
     };
 
+    const urgent = unread.some(n => n.priority === 'EMERGENCY');
+
     return (
         <div className="relative" ref={panelRef}>
             <button
                 type="button"
                 onClick={() => setOpen(o => !o)}
-                className={`relative flex items-center justify-center border border-slate-300 bg-white hover:bg-slate-50 rounded text-[#1F3A6E] ${compact ? 'w-8 h-8' : 'w-9 h-9'}`}
-                aria-label={`Notifications — ${unread.length} unread`}
+                className={`touch-target relative inline-flex h-10 w-10 items-center justify-center rounded ${onBar ? 'hover:bg-bar-dark' : 'border border-line-strong text-brand hover:bg-brand-tint'}`}
+                aria-label={say(`Notifications, ${unread.length} unread`, `सूचनाएँ, ${unread.length} अपठित`, `सूचना, ${unread.length} न वाचलेल्या`)}
                 aria-expanded={open}
                 aria-haspopup="true"
             >
-                <svg className="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-                </svg>
+                <Icon name="bell" className="h-6 w-6" />
                 {unread.length > 0 && (
-                    <span className={`absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black flex items-center justify-center text-white ${unread.some(n => n.priority === 'EMERGENCY') ? 'bg-red-600' : 'bg-[#1F3A6E]'}`}>
+                    <span className={`tnum absolute right-0 top-0 flex h-[1.125rem] min-w-[1.125rem] items-center justify-center rounded-full px-1 text-xs font-semibold leading-none ${urgent ? 'bg-red text-on-red ring-1 ring-on-bar' : 'bg-page text-ink ring-1 ring-bar'}`}>
                         {unread.length > 99 ? '99+' : unread.length}
                     </span>
                 )}
@@ -82,43 +90,40 @@ export default function NotificationBell({ session, onOpenReferral, align = 'rig
 
             {open && (
                 <div
-                    className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} mt-1.5 w-[min(22rem,calc(100vw-2rem))] bg-white border border-[#B9C5D6] shadow-xl z-[60]`}
+                    className={`absolute ${align === 'right' ? '-right-12 sm:right-0' : 'left-0'} z-[60] mt-2 w-[min(24rem,calc(100vw-2rem))] border border-brand bg-page text-ink shadow-pop`}
                     role="dialog"
-                    aria-label="Notifications"
+                    aria-label={say('Notifications', 'सूचनाएँ', 'सूचना')}
+                    style={{ '--focus': 'rgb(var(--c-brand))' } as CSSProperties}
                 >
-                    <div className="bg-[#1F3A6E] text-white px-3 py-2 flex items-center justify-between">
-                        <strong className="text-[12px]">Notifications · {session.name}</strong>
+                    <div className="pop-head !min-h-[2.5rem] !pr-4">
+                        <h2>{say('Notifications', 'सूचनाएँ', 'सूचना')}</h2>
                         {unread.length > 0 && (
-                            <button type="button" onClick={() => void markRead(unread.map(n => n.id))} className="text-[11px] underline text-white/90 hover:text-white">
-                                Mark all read
+                            <button type="button" onClick={() => void markRead(unread.map(n => n.id))} className="btn-text text-sm">
+                                {say('Mark all as read', 'सभी को पठित करें', 'सर्व वाचले म्हणून नोंदवा')}
                             </button>
                         )}
                     </div>
-                    <ul className="max-h-[60vh] overflow-y-auto divide-y divide-slate-100">
-                        {mine.length === 0 && <li className="px-3 py-6 text-center text-xs text-slate-600">No notifications yet.</li>}
+                    <ul className="max-h-[60vh] divide-y overflow-y-auto">
+                        {mine.length === 0 && <li className="px-4 py-6 text-sm text-ink-2">{say('No notifications.', 'कोई सूचना नहीं।', 'सूचना नाहीत.')}</li>}
                         {mine.slice(0, 30).map(n => (
                             <li key={n.id}>
-                                <button
-                                    type="button"
-                                    onClick={() => openReferral(n.id, n.referral_id)}
-                                    className={`w-full text-left px-3 py-2.5 hover:bg-slate-50 ${n.is_read ? '' : 'bg-blue-50/40'}`}
-                                >
-                                    <div className="flex items-center justify-between gap-2">
-                                        <span className={`text-[10px] font-bold px-1.5 py-0.5 border rounded ${notificationTone(n.type)}`}>
-                                            {NOTIFICATION_LABELS[n.type]}
-                                            {n.priority === 'EMERGENCY' ? ' · EMERGENCY' : ''}
+                                <button type="button" onClick={() => openReferral(n.id, n.referral_id)} className={`w-full px-4 py-2.5 text-left hover:bg-wash ${n.is_read ? '' : 'bg-brand-tint'}`}>
+                                    <span className="flex items-baseline justify-between gap-3 text-sm">
+                                        <span className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 ${n.is_read ? 'font-medium' : 'font-semibold'}`}>
+                                            {notificationTitle(n.type, language)}
+                                            {n.priority === 'EMERGENCY' && <PriorityTag priority="EMERGENCY" />}
                                         </span>
-                                        <span className="text-[10px] text-slate-600 shrink-0">
-                                            {!n.is_read && <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-600 mr-1 align-middle" aria-label="unread" />}
-                                            {timeAgo(n.created_at, now)}
+                                        <span className="shrink-0 text-xs text-ink-2">
+                                            {!n.is_read && <span className="sr-only">{say('Unread', 'अपठित', 'न वाचलेले')}, </span>}
+                                            {timeAgo(n.created_at, now, language)}
                                         </span>
-                                    </div>
-                                    <p className="text-[12px] text-slate-800 mt-1 leading-snug">{n.message}</p>
+                                    </span>
+                                    <span className="mt-0.5 block text-sm text-ink-2">{notificationText(n, referrals.find(r => r.id === n.referral_id), language)}</span>
                                 </button>
                             </li>
                         ))}
                     </ul>
-                    <label className="flex items-center gap-2 px-3 py-2 border-t border-slate-200 text-[11px] text-slate-600">
+                    <label className="flex items-center gap-2.5 border-t border-brand-line bg-wash px-4 py-2.5 text-sm">
                         <input
                             type="checkbox"
                             checked={sound}
@@ -127,7 +132,7 @@ export default function NotificationBell({ session, onOpenReferral, align = 'rig
                                 setAlertSoundEnabled(e.target.checked);
                             }}
                         />
-                        Sound for Emergency alerts
+                        {say('Sound alert for emergencies', 'आपातकाल पर ध्वनि सूचना', 'आपत्कालीन स्थितीत ध्वनी सूचना')}
                     </label>
                 </div>
             )}

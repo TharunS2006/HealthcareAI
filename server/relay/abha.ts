@@ -100,7 +100,7 @@ export function createAbdmClient(config: AbdmConfig, fetchImpl: typeof fetch = f
             body: JSON.stringify({ clientId: config.clientId, clientSecret: config.clientSecret }),
         });
         const token = body.accessToken;
-        if (typeof token !== 'string') throw new AbdmError('ABDM did not issue a session token — check ABDM_CLIENT_ID / ABDM_CLIENT_SECRET', 502);
+        if (typeof token !== 'string') throw new AbdmError('ABDM did not issue a session token. Check ABDM_CLIENT_ID and ABDM_CLIENT_SECRET', 502);
         const ttl = typeof body.expiresIn === 'number' ? body.expiresIn : 600;
         session = { token, until: Date.now() + Math.max(30, ttl - 60) * 1000 };
         return token;

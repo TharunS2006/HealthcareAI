@@ -220,7 +220,7 @@ class IncomingList(BaseModel):
 
 
 # ───────────────────────── store inspection ─────────────────────────
-# Read-only views of the record-sync tables, for the Data Inspector screen.
+# Read-only views of the record-sync tables, for the Data verification screen.
 #
 # Every other reporting response is a rollup: counts, rates, a board filtered to
 # one facility. This one is deliberately raw. Its whole job is to let somebody

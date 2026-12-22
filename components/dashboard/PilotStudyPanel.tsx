@@ -1,39 +1,31 @@
-'use client';
-
 /**
- * Pilot measures for the district (lib/pilot/metrics.ts): how the tool's triage
- * compares with the clinician's, and how long referrals take, with a
- * de-identified export for the study team. Computed from every record the
- * district service holds, merged with this device's own; when the service
- * cannot be reached, from this device alone, and the panel says so.
+ * The measures of the supervised pilot (lib/pilot/metrics.ts and
+ * docs/pilot/VALIDATION_PROTOCOL.md): how often the tool's triage agrees with
+ * the clinician's, how long referrals take, and the export for the study team,
+ * which has no name in it. Worked out from every record the district service
+ * holds and this device's own; from this device alone if the service cannot be
+ * reached, and the page says so.
  */
 
+'use client';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { usePatientStore } from '@/stores/patientStore';
-import { useReferralStore } from '@/stores/referralStore';
+import { Notice, Section } from '@/components/ui/Page';
+import { useSay } from '@/lib/hooks/useSay';
+import { saveTextFile } from '@/lib/native/files';
 import { mergeRecords, pilotCsv, pilotSummary } from '@/lib/pilot/metrics';
 import { fetchAllStoreRecords } from '@/lib/sync/cloudRecords';
+import { usePatientStore } from '@/stores/patientStore';
+import { useReferralStore } from '@/stores/referralStore';
 import type { Patient, ReferralRecord } from '@/types/patient';
-import { saveTextFile } from '@/lib/native/files';
 
 type Source =
     | { kind: 'loading' }
     | { kind: 'district'; patients: Patient[]; referrals: ReferralRecord[] }
     | { kind: 'device'; reason: string };
 
-const REASON: Record<string, string> = {
-    offline: 'this device is offline',
-    unreachable: 'the district service could not be reached',
-    timeout: 'the district service did not answer in time',
-    forbidden: 'this account may not read the district store',
-    'no-session': 'sign in again to read the district store',
-    error: 'the district service sent an answer this screen could not read',
-};
-
-const pct = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : 'not recorded');
-const minutes = (m: number | null) => (m === null ? 'not recorded' : `${m} min`);
-
 export default function PilotStudyPanel() {
+    const say = useSay();
     const patients = usePatientStore(s => s.patients);
     const loadPatients = usePatientStore(s => s.loadPatients);
     const referrals = useReferralStore(s => s.referrals);
@@ -54,8 +46,8 @@ export default function PilotStudyPanel() {
             fetchAllStoreRecords<Patient>('patient_records'),
             fetchAllStoreRecords<ReferralRecord>('care_referrals'),
         ]);
-        if (!p.ok) return setSource({ kind: 'device', reason: REASON[p.reason] ?? p.reason });
-        if (!r.ok) return setSource({ kind: 'device', reason: REASON[r.reason] ?? r.reason });
+        if (!p.ok) return setSource({ kind: 'device', reason: p.reason });
+        if (!r.ok) return setSource({ kind: 'device', reason: r.reason });
         setSource({ kind: 'district', patients: p.records, referrals: r.records });
     }, []);
     useEffect(() => {
@@ -79,68 +71,90 @@ export default function PilotStudyPanel() {
         }
     };
 
-    const tiles = [
-        { label: 'Clinician reviews', value: `${s.reviews}`, note: 'triage results a clinician rated' },
-        { label: 'Under-triage', value: pct(s.under, s.reviews), note: `${s.under} rated less urgent by the tool than by the clinician` },
-        { label: 'Over-triage', value: pct(s.over, s.reviews), note: `${s.over} rated more urgent by the tool` },
-        { label: 'RED caught', value: pct(s.toolRedOfClinicianRed, s.clinicianRed), note: `${s.toolRedOfClinicianRed} of ${s.clinicianRed} the clinician rated RED` },
-        { label: 'Referral → acknowledged', value: minutes(s.medianMinutesToAcknowledge), note: `median of ${s.acknowledged} of ${s.referrals} referrals` },
-        { label: 'Referral → arrival', value: minutes(s.medianMinutesToArrival), note: `median of ${s.arrived} of ${s.referrals} referrals${s.clockErrors ? `; ${s.clockErrors} time${s.clockErrors === 1 ? '' : 's'} left out (recorded before the referral)` : ''}` },
+    const share = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : null);
+    const minutes = (m: number | null) => (m === null ? null : say(`${m} min`, `${m} मिनट`, `${m} मिनिटे`));
+    const of = (part: number, whole: number) => say(`${part} of ${whole}`, `${whole} में ${part}`, `${whole} पैकी ${part}`);
+    const median = (n: number) => say(`Median. Referrals: ${of(n, s.referrals)}`, `माध्यिका। रेफरल: ${of(n, s.referrals)}`, `मध्यक. संदर्भ: ${of(n, s.referrals)}`);
+    /** `value` is null where there is nothing to measure. */
+    const rows = [
+        { label: say('Clinician reviews', 'चिकित्सक द्वारा समीक्षा', 'डॉक्टरांनी केलेली पडताळणी'), value: s.reviews, note: say('Triage results reviewed by a clinician', 'चिकित्सक द्वारा जाँचे गए ट्राइएज परिणाम', 'डॉक्टरांनी पडताळलेले ट्राइएज निकाल') },
+        { label: say('Under-triage', 'अंडर-ट्राइएज', 'अंडर-ट्राइएज'), value: share(s.under, s.reviews), note: say(`Result less urgent than the clinician’s: ${of(s.under, s.reviews)}`, `परिणाम चिकित्सक के निर्णय से कम गंभीर: ${of(s.under, s.reviews)}`, `निकाल डॉक्टरांच्या निर्णयापेक्षा कमी तातडीचा: ${of(s.under, s.reviews)}`) },
+        { label: say('Over-triage', 'ओवर-ट्राइएज', 'ओव्हर-ट्राइएज'), value: share(s.over, s.reviews), note: say(`Result more urgent than the clinician’s: ${of(s.over, s.reviews)}`, `परिणाम चिकित्सक के निर्णय से ज़्यादा गंभीर: ${of(s.over, s.reviews)}`, `निकाल डॉक्टरांच्या निर्णयापेक्षा जास्त तातडीचा: ${of(s.over, s.reviews)}`) },
+        { label: say('Sensitivity, Red', 'संवेदनशीलता, लाल', 'संवेदनशीलता, लाल'), value: share(s.toolRedOfClinicianRed, s.clinicianRed), note: say(`Red by the clinician and by the tool: ${of(s.toolRedOfClinicianRed, s.clinicianRed)}`, `चिकित्सक और टूल, दोनों के अनुसार लाल: ${of(s.toolRedOfClinicianRed, s.clinicianRed)}`, `डॉक्टर आणि साधन, दोन्हींनुसार लाल: ${of(s.toolRedOfClinicianRed, s.clinicianRed)}`) },
+        { label: say('Referral to acknowledgement', 'रेफरल से पावती तक', 'संदर्भापासून पोच मिळेपर्यंत'), value: minutes(s.medianMinutesToAcknowledge), note: median(s.acknowledged) },
+        {
+            label: say('Referral to arrival', 'रेफरल से पहुँचने तक', 'संदर्भापासून पोहोचेपर्यंत'), value: minutes(s.medianMinutesToArrival),
+            note: `${median(s.arrived)}${s.clockErrors ? `. ${say(`Excluded, time before the referral: ${s.clockErrors}`, `शामिल नहीं, समय रेफरल से पहले का: ${s.clockErrors}`, `वगळलेले, वेळ संदर्भाच्या आधीची: ${s.clockErrors}`)}` : ''}`,
+        },
     ];
+    const why: Record<string, string> = {
+        offline: say('This device is offline.', 'यह डिवाइस ऑफ़लाइन है।', 'हे उपकरण ऑफलाइन आहे.'),
+        unreachable: say('The district service cannot be reached.', 'जिला सेवा से संपर्क नहीं हो रहा है।', 'जिल्हा सेवेशी संपर्क होत नाही.'),
+        timeout: say('The district service did not respond in time.', 'जिला सेवा से समय पर उत्तर नहीं मिला।', 'जिल्हा सेवेकडून वेळेत उत्तर मिळाले नाही.'),
+        forbidden: say('Access not permitted for this role.', 'इस भूमिका को पहुँच की अनुमति नहीं।', 'या भूमिकेला प्रवेशाची परवानगी नाही.'),
+        'no-session': say('Signed in without a network connection.', 'बिना नेटवर्क के साइन इन किया गया है।', 'नेटवर्कशिवाय साइन इन केले आहे.'),
+        error: say('The district service returned an error.', 'जिला सेवा में त्रुटि है।', 'जिल्हा सेवेत त्रुटी आहे.'),
+    };
 
     return (
-        <section aria-labelledby="pilot-heading" className="border border-border-subtle bg-white">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-border-subtle px-4 py-3">
-                <div>
-                    <p className="text-[0.625rem] font-bold uppercase tracking-wider text-gov-navy">Supervised pilot</p>
-                    <h2 id="pilot-heading" className="text-sm font-extrabold text-emerald-deep">Triage agreement and referral times</h2>
-                    <p className="text-[0.6875rem] text-txt-secondary mt-0.5 max-w-3xl">
-                        The measures in docs/pilot/VALIDATION_PROTOCOL.md: the clinician&apos;s own triage is the reference;
-                        under-triage is the safety measure.
+        <Section main id="pilot" title={say('Pilot study indicators', 'पायलट अध्ययन के संकेतक', 'पथदर्शी अभ्यासाचे निर्देशक')}>
+            <div role="status" className="mb-4">
+                {source.kind === 'device' ? (
+                    <Notice tone="attention">
+                        {why[source.reason] ?? source.reason}{' '}
+                        {say(
+                            'Figures are from this device only. Refresh before downloading the file.',
+                            'आँकड़े केवल इस डिवाइस के हैं। फ़ाइल डाउनलोड करने से पहले रीफ़्रेश करें।',
+                            'आकडे फक्त या उपकरणावरील आहेत. फाइल डाउनलोड करण्यापूर्वी रीफ्रेश करा.'
+                        )}
+                    </Notice>
+                ) : (
+                    <p className="text-sm text-ink-2">
+                        {source.kind === 'loading'
+                            ? say('Loading.', 'लोड हो रहा है।', 'लोड होत आहे.')
+                            : say(
+                                `Source: district service (patient records: ${source.patients.length}, referrals: ${source.referrals.length}) and this device.`,
+                                `स्रोत: जिला सेवा (मरीज़ रिकॉर्ड: ${source.patients.length}, रेफरल: ${source.referrals.length}) और यह डिवाइस।`,
+                                `स्रोत: जिल्हा सेवा (रुग्ण नोंदी: ${source.patients.length}, संदर्भ: ${source.referrals.length}) आणि हे उपकरण.`
+                            )}
                     </p>
-                    <p role="status" className="text-[0.6875rem] font-bold text-gov-navy mt-1">
-                        {source.kind === 'loading' && 'Reading the district service…'}
-                        {source.kind === 'district' && `From the district service (${source.patients.length} patient records, ${source.referrals.length} referrals) and this device.`}
-                        {source.kind === 'device' && `From this device only — ${source.reason}. Records this device has not received are missing; refresh before exporting.`}
-                    </p>
-                    {saveFailed && (
-                        <p role="alert" className="text-[0.6875rem] font-bold text-red-700 mt-1">
-                            The CSV could not be saved on this device. Try again.
-                        </p>
-                    )}
-                </div>
-                <div className="flex gap-2">
-                    <button
-                        type="button"
-                        onClick={() => void loadDistrict()}
-                        disabled={source.kind === 'loading'}
-                        className="border border-gov-navy bg-white px-3 py-2 text-xs font-bold text-gov-navy disabled:opacity-60"
-                    >
-                        Refresh
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => void download()}
-                        disabled={s.reviews === 0 || source.kind === 'loading'}
-                        className="border border-gov-navy bg-gov-navy px-3 py-2 text-xs font-bold text-white hover:bg-gov-navy-hover disabled:opacity-60"
-                    >
-                        Download de-identified CSV
-                    </button>
-                </div>
+                )}
             </div>
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 p-4">
-                {tiles.map(t => (
-                    <div key={t.label} className="border border-gov-blue-border bg-gov-blue-bg p-3 text-gov-navy">
-                        <p className="text-[0.625rem] font-bold uppercase tracking-wider">{t.label}</p>
-                        <p className="text-xl font-extrabold tabular-nums leading-tight mt-0.5">{t.value}</p>
-                        <p className="text-[0.6875rem] leading-snug mt-0.5">{t.note}</p>
-                    </div>
-                ))}
-            </div>
-            <p className="border-t border-border-subtle px-4 py-3 text-[0.6875rem] leading-relaxed text-txt-secondary">
-                The export has no name, ID, phone, ABHA number, village or exact age, but rows from a small facility can
-                still identify a patient: share it only with the study team named in the ethics approval.
+            <table className="table">
+                <thead>
+                    <tr>
+                        <th scope="col">{say('Indicator', 'संकेतक', 'निर्देशक')}</th>
+                        <th scope="col" className="num w-28">{say('Figure', 'आँकड़ा', 'आकडा')}</th>
+                        <th scope="col" className="w-1/2 max-sm:hidden">{say('Basis', 'आधार', 'आधार')}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {rows.map(row => (
+                        <tr key={row.label}>
+                            <th scope="row">
+                                {row.label}
+                                <span className="block font-normal text-ink-2 sm:hidden">{row.note}</span>
+                            </th>
+                            {row.value === null
+                                ? <td className="num text-ink-2">{say('No data', 'आँकड़े नहीं', 'आकडेवारी नाही')}</td>
+                                : <td className="num text-base font-bold">{row.value}</td>}
+                            <td className="max-sm:hidden">{row.note}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+            <p className="mt-4 max-w-text text-sm">
+                {say(
+                    'The study file has no name, ID, phone, ABHA number, village or exact age. Patients of a small facility may still be identifiable. Share it only with the team named in the ethics approval.',
+                    'अध्ययन फ़ाइल में नाम, आईडी, फ़ोन, ABHA नंबर, गाँव या सटीक उम्र नहीं होती। फिर भी छोटे केंद्र के मरीज़ पहचाने जा सकते हैं। इसे केवल नैतिक मंज़ूरी में नामित टीम को दें।',
+                    'अभ्यास फाइलमध्ये नाव, आयडी, फोन, ABHA क्रमांक, गाव किंवा नेमके वय नसते. तरीही लहान संस्थेतील रुग्ण ओळखले जाऊ शकतात. ती फक्त नैतिक मंजुरीत नमूद केलेल्या गटालाच द्या.'
+                )}
             </p>
-        </section>
+            {saveFailed && <Notice tone="danger" role="alert" className="mt-4">{say('The file was not saved. Try again.', 'फ़ाइल सहेजी नहीं गई। फिर से प्रयास करें।', 'फाइल जतन झाली नाही. पुन्हा प्रयत्न करा.')}</Notice>}
+            <div className="mt-4 flex flex-wrap gap-2">
+                <button type="button" onClick={() => void download()} disabled={s.reviews === 0 || source.kind === 'loading'} className="btn btn-primary">{say('Download study file (CSV)', 'अध्ययन फ़ाइल डाउनलोड करें (CSV)', 'अभ्यास फाइल डाउनलोड करा (CSV)')}</button>
+                <button type="button" onClick={() => void loadDistrict()} disabled={source.kind === 'loading'} className="btn">{say('Refresh', 'रीफ़्रेश करें', 'रीफ्रेश करा')}</button>
+            </div>
+        </Section>
     );
 }

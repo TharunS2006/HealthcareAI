@@ -1,55 +1,55 @@
 /**
- * Facility resources — beds, critical equipment, staff on duty and the
- * maintenance log for one receiving facility.
+ * Beds, equipment and the staff on duty at one centre, and its faults.
  *
- * This is the right-hand side of every capacity check. A Hospital Admin edits
- * their own facility; Super Admin can edit any; the DHO, Medical Officers and
- * Specialists read. Beds under maintenance and beds held for incoming patients
- * are never typed in — they come from open tickets and accepted referrals, so
- * resolving a ticket or releasing a reservation returns the bed by itself.
+ * Every referral is checked against these numbers before it is accepted. A
+ * hospital administrator edits their own centre; the Super Admin edits any;
+ * the others read. Beds under repair and beds held for a patient on the way
+ * are never typed in: they come from open faults and accepted referrals, so
+ * repairing the one or releasing the other gives the bed back by itself.
  */
 
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
-import Sidebar from '@/components/shared/Sidebar';
-import MobileMenu from '@/components/shared/MobileMenu';
-import GovPanel from '@/components/gov/GovPanel';
 import DevicesPanel from '@/components/shared/DevicesPanel';
+import Dialog from '@/components/ui/Dialog';
+import Field from '@/components/ui/Field';
+import { Empty, Notice, Page, PageHead, Section } from '@/components/ui/Page';
+import { PriorityTag } from '@/components/ui/Tag';
+import { can, isDistrictWide } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
-import { can, isDistrictWide, ROLE_LABELS } from '@/lib/auth/permissions';
-import { useResourceStore } from '@/stores/resourceStore';
-import { useReferralStore } from '@/stores/referralStore';
-import { useFacilityStore } from '@/stores/facilityStore';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
-import { useAvailability, useNow } from '@/lib/capacity/useAvailability';
 import { capacityCheck, holdsBed, occupancyPct } from '@/lib/capacity/availability';
 import { requirementsFor } from '@/lib/capacity/requirements';
+import { useAvailability, useNow } from '@/lib/capacity/useAvailability';
+import { equipmentWord, needLine, shiftWord, specialtyWord, wardWord } from '@/lib/capacity/words';
+import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { shortName } from '@/lib/data/levels';
+import { useSay, type Say } from '@/lib/hooks/useSay';
 import * as wf from '@/lib/referrals/workflow';
-import {
-    EQUIPMENT_KINDS,
-    EQUIPMENT_LABELS,
-    SPECIALTIES,
-    SPECIALTY_LABELS,
-    WARD_LABELS,
-    WARD_TYPES,
-    type EquipmentKind,
-    type MaintenanceTicket,
-    type WardType,
-} from '@/types/resources';
-import { CheckMark, PriorityBadge, StatusBadge } from '@/components/referrals/Badges';
-import { clockTime, dateTime, duration } from '@/lib/utils/time';
+import { centreLabel } from '@/lib/utils/facilityName';
+import { clockTime, dateTime, shortDate } from '@/lib/utils/time';
+import { useFacilityStore } from '@/stores/facilityStore';
+import { useLanguageStore, type Language } from '@/stores/languageStore';
+import { useReferralStore } from '@/stores/referralStore';
+import { useResourceStore } from '@/stores/resourceStore';
+import { EQUIPMENT_KINDS, SPECIALTIES, WARD_TYPES, type EquipmentKind, type FacilityResources, type MaintenanceTicket, type WardType } from '@/types/resources';
 
-const field = 'px-2 py-1 text-[12px] bg-white border border-slate-300 rounded focus:ring-2 focus:ring-[#1F3A6E] focus:outline-none';
-const btn = 'px-2.5 py-1 text-[11px] font-bold rounded border disabled:opacity-50';
-const primary = `${btn} bg-[#1F3A6E] text-white border-[#1F3A6E] hover:bg-[#16294E]`;
-const secondary = `${btn} bg-white text-[#1F3A6E] border-[#1F3A6E] hover:bg-slate-50`;
+const report = (e: unknown) => toast.error(e instanceof Error ? e.message : String(e));
 
-const report = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Could not save the change');
+type FaultDraft = { target: 'BEDS' | 'EQUIPMENT'; ward: WardType; equipment: EquipmentKind; units: string; severity: MaintenanceTicket['severity']; description: string; date: string };
+
+/** "Ventilator", "ICU beds": what a fault is about. */
+function faultOf(ticket: MaintenanceTicket, language: Language, say: Say): string {
+    if (ticket.target.kind === 'EQUIPMENT') return equipmentWord(ticket.target.equipment, language);
+    const ward = wardWord(ticket.target.ward, language);
+    return say(`${ward} beds`, `${ward} बिस्तर`, `${ward} खाटा`);
+}
 
 export default function FacilityResourcesPage() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
     const session = useSession();
     const resources = useResourceStore(s => s.resources);
     const tickets = useResourceStore(s => s.tickets);
@@ -69,432 +69,503 @@ export default function FacilityResourcesPage() {
     }, [pinned]);
 
     const [wardDraft, setWardDraft] = useState<Record<string, { total: string; occupied: string }>>({});
-    const [ticketForm, setTicketForm] = useState<null | { target: 'BEDS' | 'EQUIPMENT'; ward: WardType; equipment: EquipmentKind; units: string; severity: MaintenanceTicket['severity']; description: string; date: string }>(null);
-    const [assigning, setAssigning] = useState<string | null>(null);
-    const [assignee, setAssignee] = useState('');
-    const [assignDate, setAssignDate] = useState('');
-    const [resolving, setResolving] = useState<string | null>(null);
-    const [resolution, setResolution] = useState('');
+    const [fault, setFault] = useState<FaultDraft | null>(null);
+    const [assigning, setAssigning] = useState<MaintenanceTicket | null>(null);
+    const [closing, setClosing] = useState<MaintenanceTicket | null>(null);
+    const [showRepaired, setShowRepaired] = useState(false);
 
     if (!session) return null;
 
     const facility = facilities.find(f => f.id === facilityId);
+    const centre = facility ? shortName(facility, language) : facilityId;
     const res = resources.find(r => r.facilityId === facilityId);
     const a = availabilityOf(facilityId);
     const ownOrDistrict = isDistrictWide(session.role) || session.facilityId === facilityId;
     const manageBeds = can(session.role, 'capacity:manage') && ownOrDistrict;
-    const manageMaintenance = can(session.role, 'maintenance:manage') && ownOrDistrict;
-    const myTickets = tickets.filter(t => t.facilityId === facilityId);
-    const openTickets = myTickets.filter(t => t.status !== 'RESOLVED');
-    const pct = occupancyPct(a);
+    const manageFaults = can(session.role, 'maintenance:manage') && ownOrDistrict;
+    const here = tickets.filter(t => t.facilityId === facilityId);
+    const open = here.filter(t => t.status !== 'RESOLVED');
+    const repaired = here.filter(t => t.status === 'RESOLVED');
+    const full = occupancyPct(a);
+    const outOfUse = Object.values(a.wards).reduce((sum, w) => sum + (w?.maintenance ?? 0), 0);
 
-    const incoming = referrals
+    const waiting = referrals
         .filter(r => r.toFacilityId === facilityId && ['SENT', 'DELIVERED', 'ACKNOWLEDGED'].includes(r.status))
-        .sort((x, y) => (x.priority === 'EMERGENCY' ? -1 : 0) - (y.priority === 'EMERGENCY' ? -1 : 0));
+        .sort((x, y) => Number(y.priority === 'EMERGENCY') - Number(x.priority === 'EMERGENCY'));
     const held = referrals.filter(r => holdsBed(r, facilityId, now));
 
-    const saveWard = async (ward: WardType) => {
-        const draft = wardDraft[ward];
-        if (!draft) return;
+    const saveWards = async () => {
         try {
-            await store.updateWard(facilityId, ward, { total: Number(draft.total), occupied: Number(draft.occupied) }, session);
-            setWardDraft(d => {
-                const next = { ...d };
-                delete next[ward];
-                return next;
-            });
-            toast.success(`${WARD_LABELS[ward]} ward updated`);
+            for (const [ward, draft] of Object.entries(wardDraft) as [WardType, { total: string; occupied: string }][]) {
+                await store.updateWard(facilityId, ward, { total: Number(draft.total), occupied: Number(draft.occupied) }, session);
+                setWardDraft(d => {
+                    const next = { ...d };
+                    delete next[ward];
+                    return next;
+                });
+            }
+            toast.success(say('Bed position updated', 'बिस्तरों की स्थिति अद्यतन की गई', 'खाटांची स्थिती अद्ययावत केली'));
         } catch (e) {
             report(e);
         }
     };
 
-    const submitTicket = async () => {
-        if (!ticketForm) return;
-        try {
-            await store.reportIssue(
-                {
-                    facilityId,
-                    target: ticketForm.target === 'BEDS' ? { kind: 'BEDS', ward: ticketForm.ward } : { kind: 'EQUIPMENT', equipment: ticketForm.equipment },
-                    units: Number(ticketForm.units),
-                    severity: ticketForm.severity,
-                    description: ticketForm.description,
-                    expectedRepairDate: ticketForm.date || undefined,
-                },
-                session
-            );
-            toast.success('Issue logged — capacity updated everywhere');
-            setTicketForm(null);
-        } catch (e) {
-            report(e);
-        }
-    };
+    const reportFault = () => setFault({
+        target: res?.equipment.length ? 'EQUIPMENT' : 'BEDS',
+        ward: res?.wards[0]?.ward ?? 'GENERAL',
+        equipment: res?.equipment[0]?.kind ?? 'VENTILATOR',
+        units: '1',
+        severity: 'UNDER_MAINTENANCE',
+        description: '',
+        date: '',
+    });
 
-    const newTicket = (target: 'BEDS' | 'EQUIPMENT', equipment: EquipmentKind = 'VENTILATOR', ward: WardType = 'GENERAL') =>
-        setTicketForm({ target, ward, equipment, units: '1', severity: 'UNDER_MAINTENANCE', description: '', date: '' });
+    const total = (n: number) => say(`Total: ${n}`, `कुल: ${n}`, `एकूण: ${n}`);
+    const statusOf = (t: MaintenanceTicket) => t.status === 'RESOLVED'
+        ? <>{say('Repaired', 'मरम्मत पूर्ण', 'दुरुस्त')}{t.resolvedAt && <span className="block text-ink-2">{dateTime(t.resolvedAt, language)}</span>}{t.resolutionNote && <span className="block text-ink-2">{t.resolutionNote}</span>}</>
+        : t.severity === 'OUT_OF_ORDER'
+          ? <span className="whitespace-nowrap font-semibold text-red">{say('Out of order', 'ख़राब', 'नादुरुस्त')}</span>
+          : say('Under repair', 'मरम्मत में', 'दुरुस्तीत');
 
     return (
-        <div className="flex bg-bg-page min-h-screen font-sans text-txt-primary">
-            <Sidebar />
-            <main className="flex-1 p-3 md:p-5 overflow-y-auto min-w-0">
-                <MobileMenu />
-                <div className="max-w-6xl mx-auto space-y-4">
-                    <div className="bg-white border border-slate-300 p-3 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                        <div>
-                            <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                                {ROLE_LABELS[session.role]} · {manageBeds || manageMaintenance ? 'can edit' : 'read only'}
-                            </p>
-                            <h1 className="text-xl sm:text-2xl font-black text-[#1F3A6E] tracking-tight">Beds, equipment &amp; staff</h1>
-                            <p className="text-[12px] text-slate-600">
-                                Available = total − occupied − under maintenance − reserved for accepted referrals. Referral acceptance is checked against these numbers.
-                            </p>
-                        </div>
-                        {pinned ? (
-                            <strong className="text-[13px] text-[#1F3A6E]">{facility?.name}</strong>
-                        ) : (
-                            <select value={facilityId} onChange={e => setFacilityId(e.target.value)} className={`${field} text-[13px] font-semibold`} aria-label="Facility">
-                                {selectable.map(f => <option key={f.id} value={f.id}>{f.name} ({f.type})</option>)}
-                            </select>
-                        )}
-                    </div>
+        <Page>
+            <PageHead
+                title={say('Beds and equipment', 'बिस्तर व उपकरण', 'खाटा व उपकरणे')}
+                note={res
+                    ? say(
+                        `${centre}, ${shiftWord(res.shift, 'en').toLowerCase()} shift. As on ${dateTime(res.updatedAt, language)}, entered by ${res.updatedBy}.`,
+                        `${centre}, ${shiftWord(res.shift, 'hi')} की पाली। ${dateTime(res.updatedAt, language)} की स्थिति। प्रविष्टि: ${res.updatedBy}।`,
+                        `${centre}, ${shiftWord(res.shift, 'mr')}ची पाळी. ${dateTime(res.updatedAt, language)} रोजीची स्थिती. नोंद: ${res.updatedBy}.`
+                    )
+                    : centre}
+            >
+                {!pinned && (
+                    <select value={facilityId} onChange={e => { setFacilityId(e.target.value); setWardDraft({}); }} aria-label={say('Facility', 'केंद्र', 'संस्था')} className="input w-auto">
+                        {selectable.map(f => <option key={f.id} value={f.id}>{shortName(f, language)}</option>)}
+                    </select>
+                )}
+                {manageFaults && res && <button type="button" onClick={reportFault} className="btn">{say('Report a fault', 'ख़राबी दर्ज करें', 'बिघाड नोंदवा')}</button>}
+            </PageHead>
 
-                    {!loaded ? (
-                        <p className="text-[12px] text-slate-600 p-6 text-center">Loading resources…</p>
-                    ) : !res ? (
-                        <GovPanel title="Not reported">
-                            <p className="text-[12px] text-slate-700">
-                                {facility?.name ?? 'This facility'} has not reported its resources. Every capacity check against it reads
-                                &ldquo;not reported&rdquo; — never as free beds.
-                            </p>
-                        </GovPanel>
-                    ) : (
-                        <>
-                            {/* Summary */}
-                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                                {[
-                                    ['Total beds', a.totalBeds],
-                                    ['Occupied', a.occupiedBeds],
-                                    ['Reserved (incoming)', a.reservedBeds],
-                                    ['Under maintenance', Object.values(a.wards).reduce((s, w) => s + (w?.maintenance ?? 0), 0)],
-                                    ['Available now', a.availableBeds],
-                                    ['Occupancy', pct === null ? '—' : `${pct}%`],
-                                ].map(([label, value]) => (
-                                    <div key={String(label)} className="bg-white border border-[#B9C5D6] px-3 py-2">
-                                        <span className="block text-[10px] font-bold uppercase text-slate-600">{label}</span>
-                                        <strong className="block text-xl text-[#1F3A6E]">{value}</strong>
-                                    </div>
-                                ))}
-                            </div>
-                            <p className="text-[11px] text-slate-600">
-                                Shift: {res.shift.toLowerCase()} · last updated {dateTime(res.updatedAt)} by {res.updatedBy}
-                            </p>
-
-                            {/* Referrals awaiting this facility's decision */}
-                            {incoming.length > 0 && (
-                                <GovPanel title="Incoming referrals awaiting a decision" meta={`${incoming.length}`} flush>
-                                    <ul className="divide-y divide-slate-200">
-                                        {incoming.map(r => {
-                                            const check = capacityCheck(requirementsFor(wf.requirementInputOf(r)), a);
-                                            return (
-                                                <li key={r.id} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                                                    <span className="flex items-center gap-1.5 flex-wrap">
-                                                        <PriorityBadge priority={r.priority} />
-                                                        <StatusBadge status={r.status} />
-                                                        <strong>{r.patientName}</strong>
-                                                        <span className="text-slate-600">from {r.fromFacilityName}</span>
-                                                    </span>
-                                                    <span className="flex items-center gap-2">
-                                                        <CheckMark state={check.overall} />
-                                                        <Link href={`/referrals?id=${encodeURIComponent(r.id)}`} className={primary}>Open &amp; decide</Link>
-                                                    </span>
-                                                </li>
-                                            );
-                                        })}
-                                    </ul>
-                                </GovPanel>
-                            )}
-
-                            {/* Beds */}
-                            <GovPanel title="Beds by ward" meta={manageBeds ? 'Edit total and occupied; maintenance and reservations are automatic' : undefined} flush>
-                                <div className="overflow-x-auto">
-                                    <table className="gov-table w-full text-[12px]">
-                                        <thead>
-                                            <tr>
-                                                <th className="text-left">Ward</th>
-                                                <th>Total</th>
-                                                <th>Occupied</th>
-                                                <th>Under maintenance</th>
-                                                <th>Reserved</th>
-                                                <th>Available</th>
-                                                {manageBeds && <th />}
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {WARD_TYPES.filter(w => res.wards.some(x => x.ward === w) || manageBeds).map(w => {
-                                                const line = a.wards[w];
-                                                const draft = wardDraft[w];
-                                                return (
-                                                    <tr key={w}>
-                                                        <td className="font-semibold">{WARD_LABELS[w]}</td>
-                                                        <td className="text-center">
-                                                            {manageBeds ? (
-                                                                <input
-                                                                    aria-label={`${WARD_LABELS[w]} total beds`}
-                                                                    className={`${field} w-16 text-center`}
-                                                                    inputMode="numeric"
-                                                                    value={draft?.total ?? String(line?.total ?? 0)}
-                                                                    onChange={e => setWardDraft(d => ({ ...d, [w]: { total: e.target.value, occupied: d[w]?.occupied ?? String(line?.occupied ?? 0) } }))}
-                                                                />
-                                                            ) : line?.total ?? 0}
-                                                        </td>
-                                                        <td className="text-center">
-                                                            {manageBeds ? (
-                                                                <input
-                                                                    aria-label={`${WARD_LABELS[w]} occupied beds`}
-                                                                    className={`${field} w-16 text-center`}
-                                                                    inputMode="numeric"
-                                                                    value={draft?.occupied ?? String(line?.occupied ?? 0)}
-                                                                    onChange={e => setWardDraft(d => ({ ...d, [w]: { occupied: e.target.value, total: d[w]?.total ?? String(line?.total ?? 0) } }))}
-                                                                />
-                                                            ) : line?.occupied ?? 0}
-                                                        </td>
-                                                        <td className="text-center">{line?.maintenance ?? 0}</td>
-                                                        <td className="text-center">{line?.reserved ?? 0}</td>
-                                                        <td className={`text-center font-bold ${line && line.available === 0 && line.total > 0 ? 'text-red-700' : 'text-emerald-800'}`}>
-                                                            {line ? line.available : '—'}
-                                                            {line && line.overBy > 0 && <span className="block text-[10px] text-red-700">over by {line.overBy}</span>}
-                                                        </td>
-                                                        {manageBeds && (
-                                                            <td className="text-right whitespace-nowrap">
-                                                                {draft && <button type="button" className={primary} onClick={() => void saveWard(w)}>Save</button>}
-                                                                {manageMaintenance && line && line.total > 0 && (
-                                                                    <button type="button" className={`${secondary} ml-1`} onClick={() => newTicket('BEDS', 'VENTILATOR', w)}>Beds out of service…</button>
-                                                                )}
-                                                            </td>
-                                                        )}
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </GovPanel>
-
-                            {held.length > 0 && (
-                                <GovPanel title="Beds reserved for incoming patients" meta={`${held.length}`} flush>
-                                    <ul className="divide-y divide-slate-200">
-                                        {held.map(r => (
-                                            <li key={r.id} className="px-3 py-2 text-[12px] flex flex-wrap justify-between gap-2">
-                                                <span>
-                                                    <strong>{r.patientName}</strong> · {WARD_LABELS[r.reservation!.ward]} · from {r.fromFacilityName}
-                                                </span>
-                                                <span className="text-slate-600">
-                                                    {r.status === 'PATIENT_ARRIVED'
-                                                        ? 'Arrived — awaiting admission'
-                                                        : `Reserved – awaiting arrival · held until ${clockTime(r.reservation!.expiresAt)} (${duration(Date.parse(r.reservation!.expiresAt) - now)} left)`}
-                                                    {' · '}
-                                                    <Link href={`/referrals?id=${encodeURIComponent(r.id)}`} className="underline text-[#1F3A6E]">open</Link>
-                                                </span>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </GovPanel>
-                            )}
-
-                            {/* Equipment */}
-                            <GovPanel title="Critical equipment" flush>
-                                <div className="overflow-x-auto">
-                                    <table className="gov-table w-full text-[12px]">
-                                        <thead>
-                                            <tr>
-                                                <th className="text-left">Equipment</th>
-                                                <th>Units</th>
-                                                <th>Working</th>
-                                                <th>Under maintenance</th>
-                                                <th>Out of order</th>
-                                                <th className="text-left">Status</th>
-                                                <th className="text-left">Expected repair</th>
-                                                {manageMaintenance && <th />}
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {EQUIPMENT_KINDS.map(kind => {
-                                                const e = a.equipment[kind];
-                                                return (
-                                                    <tr key={kind}>
-                                                        <td className="font-semibold">{EQUIPMENT_LABELS[kind]}</td>
-                                                        {e ? (
-                                                            <>
-                                                                <td className="text-center">{e.units}</td>
-                                                                <td className="text-center font-bold">{e.working}</td>
-                                                                <td className="text-center">{e.underMaintenance}</td>
-                                                                <td className="text-center">{e.outOfOrder}</td>
-                                                                <td>
-                                                                    <span className={`text-[10px] font-bold px-1.5 py-0.5 border rounded ${
-                                                                        e.working === 0 ? 'bg-red-50 text-red-800 border-red-300'
-                                                                            : e.working < e.units ? 'bg-amber-50 text-amber-900 border-amber-300'
-                                                                            : 'bg-emerald-50 text-emerald-800 border-emerald-300'}`}>
-                                                                        {e.working === 0 ? (e.status === 'OUT_OF_ORDER' ? 'Out of order' : 'Under maintenance') : e.working < e.units ? 'Working (partial)' : 'Working'}
-                                                                    </span>
-                                                                </td>
-                                                                <td>{e.expectedRepairDate ?? '—'}</td>
-                                                            </>
-                                                        ) : (
-                                                            <td colSpan={6} className="text-slate-600">Not held at this facility</td>
-                                                        )}
-                                                        {manageMaintenance && (
-                                                            <td className="text-right">
-                                                                {e && <button type="button" className={secondary} onClick={() => newTicket('EQUIPMENT', kind)}>Report issue…</button>}
-                                                            </td>
-                                                        )}
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </GovPanel>
-
-                            {/* Staff on duty */}
-                            <GovPanel title={`Staff on duty — ${res.shift.toLowerCase()} shift`} flush>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 divide-slate-200">
-                                    {SPECIALTIES.map(sp => {
-                                        const count = a.staff[sp] ?? 0;
+            {!loaded ? (
+                <Section main title={say('Bed position', 'बिस्तरों की स्थिति', 'खाटांची स्थिती')}><Empty>{say('Loading.', 'लोड हो रहा है।', 'लोड होत आहे.')}</Empty></Section>
+            ) : !res ? (
+                <Notice tone="attention">
+                    {say(
+                        `Bed and equipment status not reported by ${centre}.`,
+                        `${centre} से बिस्तर और उपकरण की सूचना प्राप्त नहीं हुई है।`,
+                        `${centre} कडून खाटा व उपकरणांची माहिती प्राप्त झालेली नाही.`
+                    )}
+                </Notice>
+            ) : (
+                <div className="space-y-5">
+                    <Section
+                        main
+                        title={say('Bed position', 'बिस्तरों की स्थिति', 'खाटांची स्थिती')}
+                        aside={full !== null && say(`Occupancy: ${full}%`, `भराव: ${full}%`, `व्याप्ती: ${full}%`)}
+                    >
+                        <div className="table-scroll" tabIndex={0} role="region" aria-label={say('Bed position by ward', 'वार्ड के अनुसार बिस्तरों की स्थिति', 'विभागानुसार खाटांची स्थिती')}>
+                            <table className="table sm:[&_.num]:w-[15%] [&_:is(tbody,tfoot)_:is(td,th)]:align-middle">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">{say('Ward', 'वार्ड', 'विभाग')}</th>
+                                        <th scope="col" className="num">{say('Total', 'कुल', 'एकूण')}</th>
+                                        <th scope="col" className="num">{say('Occupied', 'भरे हुए', 'भरलेल्या')}</th>
+                                        <th scope="col" className="num max-sm:hidden">{say('Reserved', 'आरक्षित', 'राखीव')}</th>
+                                        <th scope="col" className="num max-sm:hidden">{say('Out of service', 'सेवा से बाहर', 'वापरात नाहीत')}</th>
+                                        <th scope="col" className="num">{say('Available', 'उपलब्ध', 'उपलब्ध')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {WARD_TYPES.filter(w => manageBeds || res.wards.some(x => x.ward === w)).map(w => {
+                                        const line = a.wards[w];
+                                        const draft = wardDraft[w];
+                                        const name = wardWord(w, language);
+                                        const box = (key: 'total' | 'occupied', label: string) => (
+                                            <input
+                                                aria-label={label}
+                                                inputMode="numeric"
+                                                value={draft?.[key] ?? String(line?.[key] ?? 0)}
+                                                onChange={e => setWardDraft(d => ({ ...d, [w]: { total: d[w]?.total ?? String(line?.total ?? 0), occupied: d[w]?.occupied ?? String(line?.occupied ?? 0), [key]: e.target.value } }))}
+                                                className="input input-sm ml-auto w-14 text-right sm:w-16"
+                                            />
+                                        );
+                                        const alsoGone = [
+                                            line && line.reserved > 0 && say(`${line.reserved} reserved`, `${line.reserved} आरक्षित`, `${line.reserved} राखीव`),
+                                            line && line.maintenance > 0 && say(`${line.maintenance} out of service`, `${line.maintenance} सेवा से बाहर`, `${line.maintenance} वापरात नाहीत`),
+                                        ].filter(Boolean).join(', ');
                                         return (
-                                            <div key={sp} className="px-3 py-2 flex items-center justify-between gap-2 text-[12px] border-b border-slate-100">
-                                                <span>{SPECIALTY_LABELS[sp]}</span>
-                                                {manageBeds ? (
-                                                    <span className="flex items-center gap-1">
-                                                        <button type="button" className={secondary} aria-label={`Fewer ${SPECIALTY_LABELS[sp]}`} disabled={count === 0}
-                                                            onClick={() => store.setStaffOnDuty(facilityId, sp, count - 1, session).catch(report)}>−</button>
-                                                        <strong className="w-6 text-center">{count}</strong>
-                                                        <button type="button" className={secondary} aria-label={`More ${SPECIALTY_LABELS[sp]}`}
-                                                            onClick={() => store.setStaffOnDuty(facilityId, sp, count + 1, session).catch(report)}>+</button>
-                                                    </span>
-                                                ) : (
-                                                    <strong className={count === 0 ? 'text-slate-400' : 'text-[#1F3A6E]'}>{count}</strong>
-                                                )}
-                                            </div>
+                                            <tr key={w}>
+                                                <th scope="row">
+                                                    {name}
+                                                    {alsoGone && <span className="block font-normal text-ink-2 sm:hidden">{alsoGone}</span>}
+                                                </th>
+                                                <td className="num">{manageBeds ? box('total', say(`${name}, total beds`, `${name}, कुल बिस्तर`, `${name}, एकूण खाटा`)) : line?.total ?? 0}</td>
+                                                <td className="num">{manageBeds ? box('occupied', say(`${name}, occupied beds`, `${name}, भरे हुए बिस्तर`, `${name}, भरलेल्या खाटा`)) : line?.occupied ?? 0}</td>
+                                                <td className="num max-sm:hidden">{line?.reserved ?? 0}</td>
+                                                <td className="num max-sm:hidden">{line?.maintenance ?? 0}</td>
+                                                <td className={`num font-semibold ${line && line.available === 0 && line.total > 0 ? 'text-red' : ''}`}>
+                                                    {line?.available ?? 0}
+                                                    {line && line.overBy > 0 && <span className="block text-xs font-normal">{say(`Excess: ${line.overBy}`, `अधिक: ${line.overBy}`, `जास्त: ${line.overBy}`)}</span>}
+                                                </td>
+                                            </tr>
                                         );
                                     })}
-                                </div>
-                            </GovPanel>
+                                </tbody>
+                                <tfoot>
+                                    <tr>
+                                        <th scope="row">{say('Total', 'कुल', 'एकूण')}</th>
+                                        <td className={`num ${manageBeds ? 'pr-[1.3125rem]' : ''}`}>{a.totalBeds}</td>
+                                        <td className={`num ${manageBeds ? 'pr-[1.3125rem]' : ''}`}>{a.occupiedBeds}</td>
+                                        <td className="num max-sm:hidden">{a.reservedBeds}</td>
+                                        <td className="num max-sm:hidden">{outOfUse}</td>
+                                        <td className={`num ${a.availableBeds === 0 ? 'text-red' : ''}`}>{a.availableBeds}</td>
+                                    </tr>
+                                </tfoot>
+                            </table>
+                        </div>
+                        {Object.keys(wardDraft).length > 0 && (
+                            <div className="mt-4 flex flex-wrap justify-end gap-2">
+                                <button type="button" onClick={() => setWardDraft({})} className="btn">{say('Cancel', 'रद्द करें', 'रद्द करा')}</button>
+                                <button type="button" onClick={() => void saveWards()} className="btn btn-primary">{say('Save bed position', 'बिस्तरों की स्थिति सहेजें', 'खाटांची स्थिती जतन करा')}</button>
+                            </div>
+                        )}
+                    </Section>
 
-                            {/* Maintenance log */}
-                            <GovPanel title="Maintenance log" meta={`${openTickets.length} open`} flush>
-                                {manageMaintenance && !ticketForm && (
-                                    <div className="px-3 pt-2">
-                                        <button type="button" className={primary} onClick={() => newTicket('EQUIPMENT')}>+ Report an issue</button>
-                                    </div>
-                                )}
-                                {ticketForm && (
-                                    <div className="m-3 p-3 border border-[#1F3A6E] bg-[#F8FAFC] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[12px]">
-                                        <label>
-                                            <span className="block text-[11px] font-bold text-slate-600">Affects</span>
-                                            <select className={`${field} w-full`} value={ticketForm.target} onChange={e => setTicketForm({ ...ticketForm, target: e.target.value as 'BEDS' | 'EQUIPMENT' })}>
-                                                <option value="EQUIPMENT">Equipment</option>
-                                                <option value="BEDS">Beds</option>
-                                            </select>
-                                        </label>
-                                        {ticketForm.target === 'EQUIPMENT' ? (
-                                            <label>
-                                                <span className="block text-[11px] font-bold text-slate-600">Equipment</span>
-                                                <select className={`${field} w-full`} value={ticketForm.equipment} onChange={e => setTicketForm({ ...ticketForm, equipment: e.target.value as EquipmentKind })}>
-                                                    {res.equipment.map(eq => <option key={eq.kind} value={eq.kind}>{EQUIPMENT_LABELS[eq.kind]}</option>)}
-                                                </select>
-                                            </label>
-                                        ) : (
-                                            <label>
-                                                <span className="block text-[11px] font-bold text-slate-600">Ward</span>
-                                                <select className={`${field} w-full`} value={ticketForm.ward} onChange={e => setTicketForm({ ...ticketForm, ward: e.target.value as WardType })}>
-                                                    {res.wards.map(w => <option key={w.ward} value={w.ward}>{WARD_LABELS[w.ward]}</option>)}
-                                                </select>
-                                            </label>
-                                        )}
-                                        <label>
-                                            <span className="block text-[11px] font-bold text-slate-600">{ticketForm.target === 'BEDS' ? 'Beds out of service' : 'Units affected'}</span>
-                                            <input className={`${field} w-full`} inputMode="numeric" value={ticketForm.units} onChange={e => setTicketForm({ ...ticketForm, units: e.target.value })} />
-                                        </label>
-                                        <label>
-                                            <span className="block text-[11px] font-bold text-slate-600">Status</span>
-                                            <select className={`${field} w-full`} value={ticketForm.severity} onChange={e => setTicketForm({ ...ticketForm, severity: e.target.value as MaintenanceTicket['severity'] })}>
-                                                <option value="UNDER_MAINTENANCE">Under maintenance</option>
-                                                <option value="OUT_OF_ORDER">Out of order</option>
-                                            </select>
-                                        </label>
-                                        <label>
-                                            <span className="block text-[11px] font-bold text-slate-600">Expected repair date</span>
-                                            <input type="date" className={`${field} w-full`} value={ticketForm.date} onChange={e => setTicketForm({ ...ticketForm, date: e.target.value })} />
-                                        </label>
-                                        <label className="sm:col-span-2 lg:col-span-3">
-                                            <span className="block text-[11px] font-bold text-slate-600">What is wrong</span>
-                                            <input className={`${field} w-full`} value={ticketForm.description} onChange={e => setTicketForm({ ...ticketForm, description: e.target.value })} placeholder="e.g. Oxygen sensor failure — alarms continuously" />
-                                        </label>
-                                        <div className="flex gap-2 sm:col-span-2 lg:col-span-3">
-                                            <button type="button" className={primary} onClick={() => void submitTicket()}>Log issue</button>
-                                            <button type="button" className={secondary} onClick={() => setTicketForm(null)}>Cancel</button>
-                                        </div>
-                                    </div>
-                                )}
-                                {myTickets.length === 0 ? (
-                                    <p className="px-3 py-3 text-[12px] text-slate-600">No issues logged.</p>
-                                ) : (
-                                    <ul className="divide-y divide-slate-200">
-                                        {[...openTickets, ...myTickets.filter(t => t.status === 'RESOLVED')].map(t => (
-                                            <li key={t.id} className="px-3 py-2 text-[12px] space-y-1">
-                                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                                    <span className="flex items-center gap-1.5 flex-wrap">
-                                                        <span className={`text-[10px] font-bold px-1.5 py-0.5 border rounded ${
-                                                            t.status === 'RESOLVED' ? 'bg-slate-100 text-slate-700 border-slate-300'
-                                                                : t.severity === 'OUT_OF_ORDER' ? 'bg-red-50 text-red-800 border-red-300'
-                                                                : 'bg-amber-50 text-amber-900 border-amber-300'}`}>
-                                                            {t.status === 'RESOLVED' ? 'Resolved' : t.status === 'ASSIGNED' ? 'Assigned' : 'Open'} · {t.severity === 'OUT_OF_ORDER' ? 'Out of order' : 'Under maintenance'}
-                                                        </span>
-                                                        <strong>
-                                                            {t.target.kind === 'BEDS' ? `${WARD_LABELS[t.target.ward]} beds` : EQUIPMENT_LABELS[t.target.equipment]} × {t.units}
-                                                        </strong>
-                                                        <span className="text-slate-600">{t.description}</span>
-                                                    </span>
-                                                    {manageMaintenance && t.status !== 'RESOLVED' && (
-                                                        <span className="flex gap-1">
-                                                            <button type="button" className={secondary} onClick={() => { setAssigning(t.id); setAssignee(t.assignedTo ?? ''); setAssignDate(t.expectedRepairDate ?? ''); }}>Assign…</button>
-                                                            <button type="button" className={primary} onClick={() => { setResolving(t.id); setResolution(''); }}>Mark resolved…</button>
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <p className="text-[11px] text-slate-600">
-                                                    Reported {dateTime(t.reportedAt)} by {t.reportedBy}
-                                                    {t.assignedTo ? ` · assigned to ${t.assignedTo}` : ''}
-                                                    {t.expectedRepairDate ? ` · repair expected ${t.expectedRepairDate}` : ''}
-                                                    {t.resolvedAt ? ` · resolved ${dateTime(t.resolvedAt)} by ${t.resolvedBy}${t.resolutionNote ? ` — ${t.resolutionNote}` : ''}` : ''}
-                                                </p>
-                                                {assigning === t.id && (
-                                                    <div className="flex flex-wrap gap-2 items-center">
-                                                        <input className={field} value={assignee} onChange={e => setAssignee(e.target.value)} placeholder="Assign to (name / agency)" />
-                                                        <input type="date" className={field} value={assignDate} onChange={e => setAssignDate(e.target.value)} aria-label="Expected repair date" />
-                                                        <button type="button" className={primary} onClick={() => store.assignIssue(t.id, assignee, assignDate || undefined, session).then(() => { setAssigning(null); toast.success('Assigned'); }).catch(report)}>Save</button>
-                                                        <button type="button" className={secondary} onClick={() => setAssigning(null)}>Cancel</button>
-                                                    </div>
-                                                )}
-                                                {resolving === t.id && (
-                                                    <div className="flex flex-wrap gap-2 items-center">
-                                                        <input className={`${field} flex-1 min-w-[12rem]`} value={resolution} onChange={e => setResolution(e.target.value)} placeholder="What was done (optional)" />
-                                                        <button type="button" className={primary} onClick={() => store.resolveIssue(t.id, resolution, session).then(() => { setResolving(null); toast.success('Resolved — capacity restored'); }).catch(report)}>Confirm resolved</button>
-                                                        <button type="button" className={secondary} onClick={() => setResolving(null)}>Cancel</button>
-                                                    </div>
-                                                )}
-                                            </li>
-                                        ))}
-                                    </ul>
-                                )}
-                            </GovPanel>
-                        </>
+                    {waiting.length > 0 && (
+                        <Section title={say('Pending referrals', 'लंबित रेफरल', 'प्रलंबित संदर्भ')} aside={total(waiting.length)}>
+                            <table className="table table-stack">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">{say('Patient', 'मरीज़', 'रुग्ण')}</th>
+                                        <th scope="col">{say('Referred by', 'रेफर करने वाला केंद्र', 'संदर्भ देणारी संस्था')}</th>
+                                        <th scope="col">{say('Beds, equipment and staff', 'बिस्तर, उपकरण और कर्मचारी', 'खाटा, उपकरणे आणि कर्मचारी')}</th>
+                                        <th scope="col" className="w-36">{say('Action', 'कार्रवाई', 'कृती')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {waiting.map(r => {
+                                        const check = capacityCheck(requirementsFor(wf.requirementInputOf(r)), a);
+                                        const short = check.items.filter(i => i.state === 'SHORT').map(i => needLine(i, a, language).need).join(', ');
+                                        return (
+                                            <tr key={r.id}>
+                                                <th scope="row"><span className="mr-2 text-base max-sm:text-lg">{r.patientName}</span><PriorityTag priority={r.priority} /></th>
+                                                <td>{centreLabel(r.fromFacilityId, r.fromFacilityName ?? '', language)}</td>
+                                                <td>
+                                                    {check.overall === 'OK' ? say('Available', 'उपलब्ध', 'उपलब्ध')
+                                                        : check.overall === 'SHORT' ? <><strong className="font-semibold text-red">{say('Not available:', 'उपलब्ध नहीं:', 'उपलब्ध नाही:')}</strong> {short}</>
+                                                        : say('Not known', 'ज्ञात नहीं', 'माहिती नाही')}
+                                                </td>
+                                                <td className="max-sm:mt-2"><Link href={`/referrals?id=${encodeURIComponent(r.id)}`} className="btn btn-sm">{say('View referral', 'रेफरल देखें', 'संदर्भ पाहा')}</Link></td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </Section>
                     )}
 
-                    {/* Which of this facility's phones are holding records back, before one is lost. */}
-                    <DevicesPanel facilityId={facilityId} title={`Devices at ${facility?.name ?? 'this facility'} and their unsent records`} />
+                    {held.length > 0 && (
+                        <Section title={say('Beds reserved for referred patients', 'रेफर मरीज़ों के लिए आरक्षित बिस्तर', 'संदर्भित रुग्णांसाठी राखीव खाटा')} aside={total(held.length)}>
+                            <table className="table table-stack">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">{say('Patient', 'मरीज़', 'रुग्ण')}</th>
+                                        <th scope="col">{say('Ward', 'वार्ड', 'विभाग')}</th>
+                                        <th scope="col">{say('Status', 'स्थिति', 'स्थिती')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {held.map(r => (
+                                        <tr key={r.id}>
+                                            <th scope="row"><Link href={`/referrals?id=${encodeURIComponent(r.id)}`} className="link">{r.patientName}</Link></th>
+                                            <td>{wardWord(r.reservation!.ward, language)}</td>
+                                            <td>
+                                                {r.status === 'PATIENT_ARRIVED'
+                                                    ? say('Arrived, admission pending', 'पहुँच गए, भर्ती लंबित', 'पोहोचले, दाखल करणे प्रलंबित')
+                                                    : say(`Reserved until ${clockTime(r.reservation!.expiresAt, 'en')}`, `${clockTime(r.reservation!.expiresAt, 'hi')} तक आरक्षित`, `${clockTime(r.reservation!.expiresAt, 'mr')} पर्यंत राखीव`)}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </Section>
+                    )}
+
+                    <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
+                        <Section title={say('Equipment', 'उपकरण', 'उपकरणे')}>
+                            <EquipmentTable res={res} />
+                        </Section>
+                        <Section title={say('Doctors on duty', 'ड्यूटी पर डॉक्टर', 'कर्तव्यावरील डॉक्टर')}>
+                            <ul className="rows text-sm">
+                                {SPECIALTIES.filter(sp => manageBeds || (a.staff[sp] ?? 0) > 0).map(sp => {
+                                    const count = a.staff[sp] ?? 0;
+                                    const name = specialtyWord(sp, language);
+                                    return (
+                                        <li key={sp} className="flex items-center justify-between gap-4">
+                                            <span>{name}</span>
+                                            {manageBeds ? (
+                                                <span className="flex items-center gap-1">
+                                                    <Step label={say(`Decrease: ${name}`, `घटाएँ: ${name}`, `कमी करा: ${name}`)} disabled={count === 0} onClick={() => store.setStaffOnDuty(facilityId, sp, count - 1, session).catch(report)}>−</Step>
+                                                    <span className="tnum w-8 text-center font-semibold">{count}</span>
+                                                    <Step label={say(`Increase: ${name}`, `बढ़ाएँ: ${name}`, `वाढवा: ${name}`)} onClick={() => store.setStaffOnDuty(facilityId, sp, count + 1, session).catch(report)}>+</Step>
+                                                </span>
+                                            ) : <span className="tnum font-semibold">{count}</span>}
+                                        </li>
+                                    );
+                                })}
+                                {!manageBeds && SPECIALTIES.every(sp => !a.staff[sp]) && <li className="text-ink-2">{say('Nil', 'शून्य', 'नाही')}</li>}
+                            </ul>
+                        </Section>
+                    </div>
+
+                    <Section
+                        title={say('Faults and repairs', 'ख़राबी और मरम्मत', 'बिघाड आणि दुरुस्ती')}
+                        aside={repaired.length > 0 && (
+                            <button type="button" onClick={() => setShowRepaired(v => !v)} aria-expanded={showRepaired} className="btn-text text-sm">
+                                {showRepaired ? say('Hide completed repairs', 'पूर्ण मरम्मत छिपाएँ', 'पूर्ण झालेल्या दुरुस्त्या लपवा') : say(`Show completed repairs (${repaired.length})`, `पूर्ण मरम्मत दिखाएँ (${repaired.length})`, `पूर्ण झालेल्या दुरुस्त्या दाखवा (${repaired.length})`)}
+                            </button>
+                        )}
+                    >
+                        {open.length === 0 && !showRepaired ? <Empty>{say('No faults reported.', 'कोई ख़राबी दर्ज नहीं।', 'बिघाडाची नोंद नाही.')}</Empty> : (
+                            <table className="table table-stack">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">{say('Item', 'उपकरण / बिस्तर', 'उपकरण / खाट')}</th>
+                                        <th scope="col">{say('Fault', 'ख़राबी', 'बिघाड')}</th>
+                                        <th scope="col">{say('Reported', 'दर्ज', 'नोंद')}</th>
+                                        <th scope="col">{say('Assigned to', 'सौंपा गया', 'सोपवले')}</th>
+                                        <th scope="col">{say('Status', 'स्थिति', 'स्थिती')}</th>
+                                        {manageFaults && <th scope="col">{say('Action', 'कार्रवाई', 'कृती')}</th>}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {[...open, ...(showRepaired ? repaired : [])].map(t => (
+                                        <tr key={t.id}>
+                                            <th scope="row" className="whitespace-nowrap">{faultOf(t, language, say)}{t.units > 1 && ` (${t.units})`}</th>
+                                            <td>{t.description}</td>
+                                            <td><span className="text-ink-2 sm:hidden">{say('Reported', 'दर्ज', 'नोंद')}: </span><span className="whitespace-nowrap">{dateTime(t.reportedAt, language)}</span><span className="block text-ink-2 max-sm:inline"><span className="sm:hidden">, </span>{t.reportedBy}</span></td>
+                                            <td>
+                                                <span className="text-ink-2 sm:hidden">{say('Assigned to', 'सौंपा गया', 'सोपवले')}: </span>
+                                                {t.assignedTo ?? <span className="text-ink-2">{say('Not assigned', 'सौंपा नहीं गया', 'सोपवलेले नाही')}</span>}
+                                                {t.expectedRepairDate && t.status !== 'RESOLVED' && <span className="block text-ink-2">{say(`Expected by ${shortDate(t.expectedRepairDate, 'en')}`, `अपेक्षित: ${shortDate(t.expectedRepairDate, 'hi')}`, `अपेक्षित: ${shortDate(t.expectedRepairDate, 'mr')}`)}</span>}
+                                            </td>
+                                            <td>{statusOf(t)}</td>
+                                            {manageFaults && (
+                                                <td className="max-sm:mt-2">
+                                                    {t.status !== 'RESOLVED' && (
+                                                        <span className="flex flex-wrap gap-2">
+                                                            <button type="button" onClick={() => setAssigning(t)} className="btn btn-sm">{t.assignedTo ? say('Reassign', 'फिर सौंपें', 'पुन्हा सोपवा') : say('Assign', 'सौंपें', 'सोपवा')}</button>
+                                                            <button type="button" onClick={() => setClosing(t)} className="btn btn-sm">{say('Repaired', 'मरम्मत पूर्ण', 'दुरुस्त')}</button>
+                                                        </span>
+                                                    )}
+                                                </td>
+                                            )}
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        )}
+                    </Section>
                 </div>
-            </main>
-        </div>
+            )}
+
+            {/* Which of this centre's phones still hold records, before one is lost. */}
+            <DevicesPanel facilityId={facilityId} title={say('Phones and computers', 'फ़ोन और कंप्यूटर', 'फोन आणि संगणक')} className="mt-5" />
+
+            {fault && res && <FaultDialog draft={fault} res={res} onChange={setFault} onClose={() => setFault(null)} facilityId={facilityId} />}
+            {assigning && <AssignDialog ticket={assigning} onClose={() => setAssigning(null)} />}
+            {closing && <RepairedDialog ticket={closing} onClose={() => setClosing(null)} />}
+        </Page>
+    );
+}
+
+function Step({ label, children, ...rest }: { label: string; children: ReactNode; disabled?: boolean; onClick: () => void }) {
+    return <button type="button" aria-label={label} className="touch-target inline-flex h-7 w-7 items-center justify-center rounded border border-line-strong text-lg leading-none text-brand hover:bg-brand-tint disabled:opacity-40" {...rest}>{children}</button>;
+}
+
+/** What the centre keeps and how much of it works. What it does not keep is one line, not a row each. */
+function EquipmentTable({ res }: { res: FacilityResources }) {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const a = useAvailability()(res.facilityId);
+    const kept = EQUIPMENT_KINDS.filter(kind => a.equipment[kind]);
+    const absent = EQUIPMENT_KINDS.filter(kind => !a.equipment[kind]).map(kind => equipmentWord(kind, language));
+    const inRepair = kept.some(kind => a.equipment[kind]!.working < a.equipment[kind]!.units);
+    return (
+        <>
+            {kept.length > 0 && (
+                <div className="table-scroll">
+                    <table className="table">
+                        <thead>
+                            <tr>
+                                <th scope="col">{say('Equipment', 'उपकरण', 'उपकरण')}</th>
+                                <th scope="col" className="num">{say('Total', 'कुल', 'एकूण')}</th>
+                                <th scope="col" className="num">{say('Working', 'चालू', 'चालू')}</th>
+                                {inRepair && <th scope="col" className="max-sm:hidden">{say('Expected date of repair', 'मरम्मत की अपेक्षित तिथि', 'दुरुस्तीची अपेक्षित तारीख')}</th>}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {kept.map(kind => {
+                                const e = a.equipment[kind]!;
+                                const back = e.working < e.units && (e.expectedRepairDate ? shortDate(e.expectedRepairDate, language) : say('Not known', 'ज्ञात नहीं', 'माहिती नाही'));
+                                return (
+                                    <tr key={kind}>
+                                        <th scope="row">
+                                            {equipmentWord(kind, language)}
+                                            {back && <span className="block font-normal text-ink-2 sm:hidden">{say('Repair expected', 'मरम्मत अपेक्षित', 'दुरुस्ती अपेक्षित')}: {back}</span>}
+                                        </th>
+                                        <td className="num">{e.units}</td>
+                                        <td className={`num font-semibold ${e.working === 0 ? 'text-red' : ''}`}>{e.working}</td>
+                                        {inRepair && <td className="max-sm:hidden">{back || <span className="text-ink-2">{say('Not applicable', 'लागू नहीं', 'लागू नाही')}</span>}</td>}
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+            {absent.length > 0 && <p className={`text-sm text-ink-2 ${kept.length > 0 ? 'mt-3' : ''}`}>{say('Not available at this facility', 'इस केंद्र पर उपलब्ध नहीं', 'या संस्थेत उपलब्ध नाही')}: {absent.join(', ')}</p>}
+        </>
+    );
+}
+
+function FaultDialog({ draft, res, onChange, onClose, facilityId }: { draft: FaultDraft; res: FacilityResources; onChange: (draft: FaultDraft) => void; onClose: () => void; facilityId: string }) {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const session = useSession();
+    const beds = draft.target === 'BEDS';
+
+    const submit = async () => {
+        if (!session) return;
+        try {
+            await useResourceStore.getState().reportIssue({
+                facilityId,
+                target: beds ? { kind: 'BEDS', ward: draft.ward } : { kind: 'EQUIPMENT', equipment: draft.equipment },
+                units: Number(draft.units),
+                severity: draft.severity,
+                description: draft.description,
+                expectedRepairDate: draft.date || undefined,
+            }, session);
+            toast.success(say('Fault reported. Availability updated.', 'ख़राबी दर्ज की गई। उपलब्धता अद्यतन हुई।', 'बिघाड नोंदवला. उपलब्धता अद्ययावत झाली.'));
+            onClose();
+        } catch (e) {
+            report(e);
+        }
+    };
+
+    return (
+        <Dialog
+            title={say('Report a fault', 'ख़राबी दर्ज करें', 'बिघाड नोंदवा')}
+            onClose={onClose}
+            footer={<>
+                <button type="button" onClick={onClose} className="btn">{say('Cancel', 'रद्द करें', 'रद्द करा')}</button>
+                <button type="button" onClick={() => void submit()} className="btn btn-primary">{say('Report fault', 'ख़राबी दर्ज करें', 'बिघाड नोंदवा')}</button>
+            </>}
+        >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field label={say('Item', 'उपकरण / बिस्तर', 'उपकरण / खाट')} htmlFor="fault-what">
+                    <select
+                        id="fault-what"
+                        value={beds ? `BEDS:${draft.ward}` : `EQUIPMENT:${draft.equipment}`}
+                        onChange={e => {
+                            const [target, key] = e.target.value.split(':');
+                            onChange(target === 'BEDS' ? { ...draft, target, ward: key as WardType } : { ...draft, target: 'EQUIPMENT', equipment: key as EquipmentKind });
+                        }}
+                        className="input"
+                    >
+                        <optgroup label={say('Equipment', 'उपकरण', 'उपकरणे')}>
+                            {res.equipment.map(e => <option key={e.kind} value={`EQUIPMENT:${e.kind}`}>{equipmentWord(e.kind, language)}</option>)}
+                        </optgroup>
+                        <optgroup label={say('Beds', 'बिस्तर', 'खाटा')}>
+                            {res.wards.map(w => <option key={w.ward} value={`BEDS:${w.ward}`}>{say(`${wardWord(w.ward, 'en')} beds`, `${wardWord(w.ward, 'hi')} बिस्तर`, `${wardWord(w.ward, 'mr')} खाटा`)}</option>)}
+                        </optgroup>
+                    </select>
+                </Field>
+                <Field label={say('Number', 'संख्या', 'संख्या')} htmlFor="fault-units">
+                    <input id="fault-units" inputMode="numeric" value={draft.units} onChange={e => onChange({ ...draft, units: e.target.value })} className="input" />
+                </Field>
+                <Field label={say('Nature of fault', 'ख़राबी का विवरण', 'बिघाडाचे स्वरूप')} htmlFor="fault-description" className="sm:col-span-2">
+                    <input id="fault-description" value={draft.description} onChange={e => onChange({ ...draft, description: e.target.value })} className="input" />
+                </Field>
+                <fieldset className="sm:col-span-2">
+                    <legend className="label">{say('Status', 'स्थिति', 'स्थिती')}</legend>
+                    <div className="flex flex-wrap gap-x-6 gap-y-2">
+                        {([['UNDER_MAINTENANCE', say('Under repair', 'मरम्मत में', 'दुरुस्तीत')], ['OUT_OF_ORDER', say('Out of order', 'ख़राब', 'नादुरुस्त')]] as const).map(([value, label]) => (
+                            <label key={value} className="flex items-center gap-2">
+                                <input type="radio" name="fault-severity" checked={draft.severity === value} onChange={() => onChange({ ...draft, severity: value })} className="h-[1.125rem] w-[1.125rem]" />{label}
+                            </label>
+                        ))}
+                    </div>
+                </fieldset>
+                <Field label={say('Expected date of repair', 'मरम्मत की अपेक्षित तिथि', 'दुरुस्तीची अपेक्षित तारीख')} optional={say('optional', 'वैकल्पिक', 'ऐच्छिक')} htmlFor="fault-date">
+                    <input id="fault-date" type="date" value={draft.date} onChange={e => onChange({ ...draft, date: e.target.value })} className="input" />
+                </Field>
+            </div>
+        </Dialog>
+    );
+}
+
+function AssignDialog({ ticket, onClose }: { ticket: MaintenanceTicket; onClose: () => void }) {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const session = useSession();
+    const [who, setWho] = useState(ticket.assignedTo ?? '');
+    const [date, setDate] = useState(ticket.expectedRepairDate ?? '');
+    const save = async () => {
+        if (!session) return;
+        try {
+            await useResourceStore.getState().assignIssue(ticket.id, who, date || undefined, session);
+            toast.success(say(`Assigned to ${who.trim()}`, `${who.trim()} को सौंपा गया`, `${who.trim()} यांना सोपवले`));
+            onClose();
+        } catch (e) {
+            report(e);
+        }
+    };
+    return (
+        <Dialog
+            title={say('Assign repair', 'मरम्मत सौंपें', 'दुरुस्ती सोपवा')}
+            note={faultOf(ticket, language, say)}
+            onClose={onClose}
+            footer={<>
+                <button type="button" onClick={onClose} className="btn">{say('Cancel', 'रद्द करें', 'रद्द करा')}</button>
+                <button type="button" onClick={() => void save()} className="btn btn-primary">{say('Save', 'सहेजें', 'जतन करा')}</button>
+            </>}
+        >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field label={say('Person or agency', 'व्यक्ति या एजेंसी', 'व्यक्ती किंवा संस्था')} htmlFor="assign-who"><input id="assign-who" value={who} onChange={e => setWho(e.target.value)} className="input" /></Field>
+                <Field label={say('Expected date of repair', 'मरम्मत की अपेक्षित तिथि', 'दुरुस्तीची अपेक्षित तारीख')} optional={say('optional', 'वैकल्पिक', 'ऐच्छिक')} htmlFor="assign-date"><input id="assign-date" type="date" value={date} onChange={e => setDate(e.target.value)} className="input" /></Field>
+            </div>
+        </Dialog>
+    );
+}
+
+function RepairedDialog({ ticket, onClose }: { ticket: MaintenanceTicket; onClose: () => void }) {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const session = useSession();
+    const [note, setNote] = useState('');
+    const save = async () => {
+        if (!session) return;
+        try {
+            await useResourceStore.getState().resolveIssue(ticket.id, note, session);
+            toast.success(say('Marked as repaired. Availability updated.', 'मरम्मत पूर्ण दर्ज की गई। उपलब्धता अद्यतन हुई।', 'दुरुस्ती पूर्ण झाल्याची नोंद केली. उपलब्धता अद्ययावत झाली.'));
+            onClose();
+        } catch (e) {
+            report(e);
+        }
+    };
+    return (
+        <Dialog
+            title={say('Mark as repaired', 'मरम्मत पूर्ण दर्ज करें', 'दुरुस्ती पूर्ण झाल्याची नोंद करा')}
+            note={faultOf(ticket, language, say)}
+            onClose={onClose}
+            footer={<>
+                <button type="button" onClick={onClose} className="btn">{say('Cancel', 'रद्द करें', 'रद्द करा')}</button>
+                <button type="button" onClick={() => void save()} className="btn btn-primary">{say('Mark as repaired', 'मरम्मत पूर्ण दर्ज करें', 'दुरुस्ती पूर्ण झाल्याची नोंद करा')}</button>
+            </>}
+        >
+            <Field label={say('Work done', 'किया गया कार्य', 'केलेले काम')} optional={say('optional', 'वैकल्पिक', 'ऐच्छिक')} htmlFor="repaired-note"><input id="repaired-note" value={note} onChange={e => setNote(e.target.value)} className="input" /></Field>
+        </Dialog>
     );
 }

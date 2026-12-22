@@ -156,7 +156,7 @@ try {
         check(where === '/' && title === home, `${platform}: an address with no screen ends on the home screen (${where}: ${title || 'no heading'})`);
         check(stayed && seen.loads === 1, `${platform}: the page loaded once and stayed (${seen.loads} load(s))`);
         const before = seen.loads;
-        await page.locator('a[href="/facilities"]').first().click({ timeout: 10_000 }).catch(() => {});
+        await page.locator('a[href="/facilities"]:visible').first().click({ timeout: 10_000 }).catch(() => {});
         const moved = await page.waitForFunction(() => window.location.pathname === '/facilities', null, { timeout: 15_000 }).then(() => true, () => false);
         await page.waitForTimeout(1000);
         check(moved && seen.loads === before, `${platform}: the next link opens its screen without loading the page again (${seen.loads - before} load(s))`);

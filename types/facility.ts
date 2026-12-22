@@ -86,7 +86,7 @@ export interface MedicineStockItem {
     facilityId: string;
     facilityName: string;
     name: string;
-    category: 'Analgesic' | 'Antibiotic' | 'Maternal/ANC' | 'Anti-diabetic' | 'Cardiovascular' | 'Rehydration' | 'Respiratory' | 'Supplement' | 'Emergency';
+    category: 'Analgesic' | 'Antibiotic' | 'Maternal/ANC' | 'Anti-diabetic' | 'Cardiovascular' | 'Rehydration' | 'Respiratory' | 'Supplement' | 'Antimalarial' | 'Emergency';
     dosageForm: 'Tablet' | 'Capsule' | 'Syrup' | 'Injection' | 'IV Fluid' | 'Ointment' | 'Packet';
     currentStock: number;
     unit: string;                    // "tabs", "vials", "bottles", "packs"

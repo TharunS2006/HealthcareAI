@@ -120,7 +120,7 @@ check('the returned user carries no PIN hash', goodBody.user !== undefined && !(
 const evaluationOnDemo = await fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: 'u-anm-kothi', pin: DEMO_PIN, build: 'evaluation' }) });
 check('an evaluation build of the app signs in to a demonstration relay', evaluationOnDemo.status === 200, String(evaluationOnDemo.status));
 const wrong = await login(BASE, 'u-anm-govindpur', '1111');
-check('a wrong PIN is refused (401) and says how many tries are left', wrong.status === 401 && /4 attempt/.test(((await wrong.json()) as { error: string }).error));
+check('a wrong PIN is refused (401) and says how many tries are left', wrong.status === 401 && /Tries left: 4/.test(((await wrong.json()) as { error: string }).error));
 for (let i = 0; i < 3; i++) await login(BASE, 'u-anm-govindpur', '1111');
 const fifth = await login(BASE, 'u-anm-govindpur', '1111');
 check('the fifth wrong PIN locks the account (423)', fifth.status === 423, String(fifth.status));

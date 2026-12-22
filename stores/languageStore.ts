@@ -1,9 +1,7 @@
 /**
- * Language Store — Official Portal Languages
- * Marathi (mr) • Hindi (hi) • English (en)
+ * The language the reader chose: Marathi, Hindi or English.
  *
- * Only languages with a complete dictionary in lib/i18n.ts may be listed here.
- * Adding a code without a dictionary makes t() silently fall back to Marathi.
+ * Only languages every screen is written in may be listed here (lib/hooks/useSay.ts).
  */
 
 import { create } from 'zustand';

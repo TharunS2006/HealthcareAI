@@ -402,7 +402,7 @@ def upload_patient_record(payload: PatientRecordIn, session: Session = Depends(g
         # This copy was accepted, so it arrived now. Only an applied update
         # moves this: a stale replay returned above without touching it, so
         # replaying old data cannot push a record back to the top of the
-        # Data Inspector as though something just happened.
+        # Data verification page as though something just happened.
         existing.received_at = datetime.now(timezone.utc)
         session.add(existing)
         session.commit()
@@ -434,7 +434,7 @@ def upload_care_referral(payload: CareReferralIn, session: Session = Depends(get
         # This copy was accepted, so it arrived now. Only an applied update
         # moves this: a stale replay returned above without touching it, so
         # replaying old data cannot push a record back to the top of the
-        # Data Inspector as though something just happened.
+        # Data verification page as though something just happened.
         existing.received_at = datetime.now(timezone.utc)
         session.add(existing)
         session.commit()
@@ -546,7 +546,7 @@ def store_records(
     """
     The device payloads in one table, ordered by id so pages hold still while
     the District Health Officer's device walks them. The pilot measures on the
-    Data Inspector (lib/pilot/metrics.ts) are computed from every record here,
+    Data verification page (lib/pilot/metrics.ts) are computed from every record here,
     merged with the device's own, so they do not depend on which records one
     device happened to receive through the relay.
 
@@ -580,7 +580,7 @@ def store_dump(
     """
     A read-only window onto patient_records and care_referrals.
 
-    This exists for the Data Inspector screen, whose job is to make the
+    This exists for the Data verification screen, whose job is to make the
     offline-to-cloud claim checkable rather than asserted: capture a patient
     with the network off, reconnect, and watch the same id appear here. A count
     on /health cannot do that — it proves a number changed, not that the record

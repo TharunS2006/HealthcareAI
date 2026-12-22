@@ -1,81 +1,93 @@
 /**
- * Pre-Arrival Preparation Board — NalamMesh
- *
- * The receiving end of the offline-first chain. A record is captured on a device
- * with no network, held there, and uploaded to the district service the moment
- * connectivity returns. This screen is what the hospital opens: who is on the
- * way, how urgent, how long until they arrive, and — from the record itself —
- * what should already be set up when the ambulance doors open.
+ * Pre-arrival board: who is on the way to this hospital, when they are due,
+ * and what to have ready before the ambulance is at the gate.
  *
  * Two things this page must never do:
  *
- *   - Show an empty board because the cloud could not be reached. An empty list
- *     and an unreachable service look identical to a nurse glancing at a screen,
- *     so the failure is stated in place of the list, with what to do instead.
- *   - Present a referral-only case as a complete one. When the patient record
- *     has not arrived yet the preparation list is thinner, and the card says so
- *     rather than letting the thinness read as "this patient is stable".
+ *   - Show an empty board because the district service could not be reached. To
+ *     a nurse glancing at a screen the two look the same, so the failure is
+ *     said in place of the list, with what to do about it, and the referrals
+ *     this device already holds are shown under their own heading.
+ *   - Present a referral on its own as a complete case. When the patient's
+ *     record has not arrived yet the list of what to prepare is shorter, and
+ *     the board says so.
  */
 
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import Sidebar from '@/components/shared/Sidebar';
-import MobileMenu from '@/components/shared/MobileMenu';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
-import { fetchIncoming, type IncomingCase } from '@/lib/sync/cloudRecords';
-import { prepareFor, type ReadinessItem, type ReadinessReport } from '@/lib/care/equipment';
-import { colourForPatient, colourForPriority, COLOUR_RANK } from '@/lib/care/priority';
-import type { TriageStatus } from '@/types/patient';
-import { useSession } from '@/lib/auth/session';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import Link from 'next/link';
+import Readings from '@/components/shared/Readings';
+import { Empty, Facts, Notice, Page, PageHead } from '@/components/ui/Page';
+import { TriageTag } from '@/components/ui/Tag';
 import { isDistrictWide } from '@/lib/auth/permissions';
+import { useSession } from '@/lib/auth/session';
+import { useAvailability } from '@/lib/capacity/useAvailability';
+import { prepareFor, type ReadinessItem } from '@/lib/care/equipment';
+import { COLOUR_RANK, colourForPatient, colourForPriority } from '@/lib/care/priority';
+import { riskName } from '@/lib/care/riskNames';
+import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { shortName } from '@/lib/data/levels';
+import { useSay, type Say } from '@/lib/hooks/useSay';
+import { transportWord } from '@/lib/referrals/words';
+import { isOpenReferral } from '@/lib/referrals/workflow';
+import { fetchIncoming, type IncomingCase, type IncomingResult } from '@/lib/sync/cloudRecords';
+import { centreLabel } from '@/lib/utils/facilityName';
+import { clockTime, duration, timeAgo } from '@/lib/utils/time';
+import { useLanguageStore } from '@/stores/languageStore';
+import { usePatientStore } from '@/stores/patientStore';
+import { useReferralStore } from '@/stores/referralStore';
+import type { Facility } from '@/types/facility';
+import type { TriageStatus } from '@/types/patient';
 
-/** How often the board re-asks the district service. */
+/** How often the board asks the district service again. */
 const POLL_MS = 20_000;
 
+type Failure = Extract<IncomingResult, { ok: false }>['reason'];
 type LoadState =
     | { kind: 'loading' }
     | { kind: 'ok'; cases: IncomingCase[]; at: number }
-    | { kind: 'error'; reason: 'offline' | 'unreachable' | 'timeout' | 'error' | 'forbidden' | 'no-session'; at: number };
+    | { kind: 'error'; reason: Failure; at: number };
 
-const REASON_TEXT: Record<'offline' | 'unreachable' | 'timeout' | 'error' | 'forbidden' | 'no-session', string> = {
-    offline: 'This device is offline, so the board cannot be refreshed.',
-    forbidden: 'The district record service refused this request for your role or facility.',
-    'no-session': 'You are signed in on this device only, so the district record service cannot confirm who is asking. Sign in again with your PIN while the relay is reachable.',
-    unreachable: 'The district record service is not responding.',
-    timeout: 'The district record service took too long to answer.',
-    error: 'The district record service returned an unexpected response.',
-};
-
-const COLOUR_STYLE: Record<TriageStatus, { bar: string; chip: string; label: string }> = {
-    RED: { bar: 'bg-gov-red', chip: 'bg-gov-red-bg text-gov-red border-gov-red', label: 'RED — Emergency' },
-    YELLOW: { bar: 'bg-gov-saffron-dark', chip: 'bg-gov-amber-bg text-gov-amber border-gov-amber', label: 'YELLOW — Urgent' },
-    GREEN: { bar: 'bg-gov-green', chip: 'bg-gov-green-bg text-gov-green border-gov-green-border', label: 'GREEN — Stable' },
-};
+function failureText(reason: Failure, say: Say): string {
+    switch (reason) {
+        case 'offline': return say('This device is offline.', 'यह डिवाइस ऑफ़लाइन है।', 'हे उपकरण ऑफलाइन आहे.');
+        case 'forbidden': return say('The district record service did not permit this request for your role or facility.', 'जिला रिकॉर्ड सेवा ने आपकी भूमिका या केंद्र के लिए अनुमति नहीं दी।', 'जिल्हा नोंद सेवेने तुमच्या भूमिकेसाठी किंवा संस्थेसाठी परवानगी दिली नाही.');
+        case 'no-session': return say('Signed in without a network. Sign in again when connected.', 'नेटवर्क के बिना साइन इन किया गया है। नेटवर्क आने पर फिर साइन इन करें।', 'नेटवर्कशिवाय साइन इन केले आहे. नेटवर्क आल्यावर पुन्हा साइन इन करा.');
+        case 'timeout': return say('The district record service did not respond in time.', 'जिला रिकॉर्ड सेवा से समय पर उत्तर नहीं मिला।', 'जिल्हा नोंद सेवेकडून वेळेत उत्तर मिळाले नाही.');
+        case 'unreachable': return say('The district record service cannot be reached.', 'जिला रिकॉर्ड सेवा से संपर्क नहीं हो रहा है।', 'जिल्हा नोंद सेवेशी संपर्क होत नाही.');
+        case 'error': return say('The district record service returned an error.', 'जिला रिकॉर्ड सेवा में त्रुटि है।', 'जिल्हा नोंद सेवेत त्रुटी आहे.');
+    }
+}
 
 export default function IncomingPage() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
     const session = useSession();
-    // A facility sees what is coming to it; only district roles pick another facility.
+    const referrals = useReferralStore(s => s.referrals);
+    const patients = usePatientStore(s => s.patients);
+
+    // A centre sees what is coming to it; only district roles pick another one.
     const pinned = session?.facilityId && !isDistrictWide(session.role) ? session.facilityId : null;
     const [facilityId, setFacilityId] = useState(pinned ?? 'dh-district');
     useEffect(() => {
         if (pinned) setFacilityId(pinned);
     }, [pinned]);
-    const [state, setState] = useState<LoadState>({ kind: 'loading' });
-    // A slow tick so "arrives in 12 min" counts down without a manual refresh.
-    const [now, setNow] = useState(() => Date.now());
+    const facility = useMemo(() => FACILITY_NETWORK.find(f => f.id === facilityId) ?? null, [facilityId]);
 
-    const facility = useMemo(
-        () => FACILITY_NETWORK.find((f) => f.id === facilityId) ?? null,
-        [facilityId]
-    );
+    const [state, setState] = useState<LoadState>({ kind: 'loading' });
+    // A slow tick, so that "12 min" counts down without anyone refreshing.
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        const t = setInterval(() => setNow(Date.now()), 30_000);
+        return () => clearInterval(t);
+    }, []);
 
     const load = useCallback(async () => {
         const result = await fetchIncoming(facilityId);
-        if (result.ok) setState({ kind: 'ok', cases: result.cases, at: Date.now() });
-        else setState({ kind: 'error', reason: result.reason, at: Date.now() });
+        setState(result.ok ? { kind: 'ok', cases: result.cases, at: Date.now() } : { kind: 'error', reason: result.reason, at: Date.now() });
+        setNow(Date.now());
     }, [facilityId]);
-
     useEffect(() => {
         setState({ kind: 'loading' });
         void load();
@@ -83,423 +95,230 @@ export default function IncomingPage() {
         return () => clearInterval(poll);
     }, [load]);
 
-    useEffect(() => {
-        const t = setInterval(() => setNow(Date.now()), 30_000);
-        return () => clearInterval(t);
-    }, []);
+    // What this device already knows, for when the service cannot be asked.
+    const held = useMemo<IncomingCase[]>(
+        () => referrals
+            .filter(r => r.toFacilityId === facilityId && isOpenReferral(r.status) && r.status !== 'CREATED')
+            .map(r => ({
+                referral: r,
+                patient: patients.find(p => p.id === r.patientId) ?? null,
+                eta_minutes: r.etaMinutes ?? null,
+                raised_at: String(r.referredAt),
+                priority: r.priority,
+                status: r.status,
+            }))
+            .sort((a, b) => COLOUR_RANK[levelFor(a)] - COLOUR_RANK[levelFor(b)] || Date.parse(a.raised_at) - Date.parse(b.raised_at)),
+        [referrals, patients, facilityId]
+    );
 
-    const cases = state.kind === 'ok' ? state.cases : [];
+    const centre = facility ? shortName(facility, language) : '';
+    const cases = state.kind === 'ok' ? state.cases : state.kind === 'error' ? held : null;
 
     return (
-        <div className="flex bg-bg-page min-h-screen font-sans text-txt-primary">
-            <Sidebar />
+        <Page>
+            <PageHead title={say('Pre-arrival board', 'आगमन-पूर्व बोर्ड', 'आगमनपूर्व फलक')} note={centre}>
+                {!pinned && (
+                    <select value={facilityId} onChange={e => setFacilityId(e.target.value)} aria-label={say('Facility', 'केंद्र', 'संस्था')} className="input w-auto">
+                        {FACILITY_NETWORK.map(f => <option key={f.id} value={f.id}>{shortName(f, language)}</option>)}
+                    </select>
+                )}
+                <p className="mr-2 text-sm text-ink-2" role="status">
+                    {state.kind === 'loading'
+                        ? say('Loading', 'लोड हो रहा है', 'लोड होत आहे')
+                        : state.kind === 'ok'
+                          ? say(`Updated at ${clockTime(state.at, language)}`, `अद्यतन: ${clockTime(state.at, language)}`, `अद्ययावत: ${clockTime(state.at, language)}`)
+                          : say(`Last attempt at ${clockTime(state.at, language)}`, `पिछला प्रयास: ${clockTime(state.at, language)}`, `शेवटचा प्रयत्न: ${clockTime(state.at, language)}`)}
+                </p>
+                <button type="button" onClick={() => void load()} className="btn">{say('Refresh', 'रीफ़्रेश करें', 'रिफ्रेश करा')}</button>
+            </PageHead>
 
-            <main className="flex-1 p-4 md:p-6 overflow-y-auto min-w-0">
-                <MobileMenu />
+            {state.kind === 'error' && (
+                <Notice tone="attention" className="mb-5">
+                    <p className="font-semibold">{say('This board is not live.', 'यह बोर्ड लाइव नहीं है।', 'हा फलक थेट नाही.')} {failureText(state.reason, say)}</p>
+                    <p>
+                        {say(
+                            'Recent referrals may not be shown. Confirm by phone with the referring facility or the 108 / 102 control room.',
+                            'हाल के रेफरल न दिखने की संभावना है। रेफर करने वाले केंद्र या 108 / 102 कंट्रोल रूम से फ़ोन पर पुष्टि करें।',
+                            'अलीकडचे संदर्भ दिसत नसण्याची शक्यता आहे. संदर्भ देणाऱ्या संस्थेकडून किंवा 108 / 102 नियंत्रण कक्षाकडून फोनवर खात्री करा.'
+                        )}
+                    </p>
+                </Notice>
+            )}
 
-                <div className="max-w-7xl mx-auto space-y-5">
-
-                    {/* Header */}
-                    <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-4">
-                        <div>
-                            <div className="flex items-center gap-2 mb-1">
-                                <span className="w-2.5 h-2.5 rounded-full bg-gov-red animate-pulse" />
-                                <span className="text-xs font-bold text-gov-red uppercase tracking-wider">
-                                    Incoming from the district record cloud
-                                </span>
-                            </div>
-                            <h1 className="text-2xl md:text-3xl font-extrabold text-emerald-deep tracking-tight">
-                                Pre-Arrival Preparation Board
-                            </h1>
-                            <p className="text-xs text-txt-secondary mt-1 max-w-3xl">
-                                Records captured offline on field devices upload as soon as connectivity returns.
-                                This board shows what each arriving patient needs so equipment, beds and teams are
-                                ready before the ambulance reaches the gate.
-                            </p>
-                        </div>
-
-                        <div className="flex items-end gap-3 w-full lg:w-auto">
-                            <label className="block min-w-0 flex-1 lg:flex-none">
-                                <span className="block text-[10px] font-bold uppercase tracking-wider text-txt-muted mb-1">
-                                    Receiving facility
-                                </span>
-                                <select
-                                    id="incoming-facility"
-                                    value={facilityId}
-                                    onChange={(e) => setFacilityId(e.target.value)}
-                                    disabled={Boolean(pinned)}
-                                    title={pinned ? 'Your own facility — other facilities are visible to district roles only' : undefined}
-                                    className="border border-border-subtle bg-white px-3 py-2 text-sm w-full lg:w-auto lg:min-w-[230px] disabled:bg-slate-50"
-                                >
-                                    {FACILITY_NETWORK.map((f) => (
-                                        <option key={f.id} value={f.id}>
-                                            {f.name} ({f.type})
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
-                            <button onClick={() => void load()} className="gov-btn gov-btn-secondary text-sm">
-                                Refresh
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Connection line — always visible, so the board is never silently stale. */}
-                    <ConnectionLine state={state} count={cases.length} />
-
-                    {state.kind === 'error' && <CloudUnavailable reason={state.reason} />}
-
-                    {state.kind === 'loading' && (
-                        <div className="surface-card p-8 text-center text-sm text-txt-secondary">
-                            Contacting the district record service…
-                        </div>
-                    )}
-
-                    {state.kind === 'ok' && cases.length === 0 && (
-                        <div className="surface-card p-8 text-center">
-                            <p className="text-sm font-bold text-emerald-deep">No patients currently en route</p>
-                            <p className="text-xs text-txt-secondary mt-1 max-w-xl mx-auto">
-                                The district service has no open referral to {facility?.name ?? 'this facility'}.
-                                Referrals raised on a device with no connectivity appear here once that device
-                                reconnects.
-                            </p>
-                        </div>
-                    )}
-
-                    {state.kind === 'ok' && cases.length > 0 && (
-                        <div className="space-y-4">
-                            {cases.map((c) => (
-                                <CaseCard key={c.referral.id} incoming={c} facility={facility} now={now} />
-                            ))}
-                        </div>
-                    )}
-                </div>
-            </main>
-        </div>
+            {cases && (
+                <>
+                    <h2 className="mb-3 text-lg text-brand">
+                        {state.kind === 'error'
+                            ? say('Referrals on this device', 'इस डिवाइस पर उपलब्ध रेफरल', 'या उपकरणावरील संदर्भ')
+                            : say('Incoming patients', 'आने वाले मरीज़', 'येणारे रुग्ण')} <span className="tnum font-normal">({cases.length})</span>
+                    </h2>
+                    {cases.length === 0
+                        ? <div className="box"><div className="box-body"><Empty>{say(`No incoming referrals for ${centre}.`, `${centre} के लिए कोई रेफरल नहीं।`, `${centre}साठी संदर्भ नाहीत.`)}</Empty></div></div>
+                        : <ul className="space-y-5">{cases.map(c => <li key={c.referral.id}><Case incoming={c} facility={facility} now={now} /></li>)}</ul>}
+                </>
+            )}
+        </Page>
     );
 }
 
-// ── header strip ─────────────────────────────────────────────────────────────
-
-function ConnectionLine({ state, count }: { state: LoadState; count: number }) {
-    const stamp = state.kind === 'loading' ? null : new Date(state.at).toLocaleTimeString();
-    const ok = state.kind === 'ok';
-
-    return (
-        <div
-            className={`flex flex-wrap items-center gap-x-4 gap-y-1 border px-3 py-2 text-xs ${
-                ok ? 'bg-gov-blue-bg border-gov-blue-border text-gov-navy' : 'bg-gov-amber-bg border-gov-amber text-gov-amber'
-            }`}
-        >
-            <span className="font-bold">
-                {state.kind === 'loading'
-                    ? 'Checking the district record service…'
-                    : ok
-                      ? `${count} patient${count === 1 ? '' : 's'} en route`
-                      : 'Board not updating'}
-            </span>
-            {stamp && <span>Last checked {stamp}</span>}
-            <span className="text-txt-muted">Auto-refreshes every 20 seconds</span>
-        </div>
-    );
+/** The more urgent of what the device triaged and what the sender put on the referral. */
+function levelFor({ referral, patient }: IncomingCase): TriageStatus {
+    const asked = colourForPriority(referral.priority);
+    const triaged = patient ? colourForPatient(patient) : asked;
+    return COLOUR_RANK[triaged] < COLOUR_RANK[asked] ? triaged : asked;
 }
 
-function CloudUnavailable({ reason }: { reason: 'offline' | 'unreachable' | 'timeout' | 'error' | 'forbidden' | 'no-session' }) {
-    return (
-        <div className="border border-gov-red bg-gov-red-bg p-4">
-            <p className="text-sm font-extrabold text-gov-red">
-                This board is not showing live data
-            </p>
-            <p className="text-xs text-txt-primary mt-1">
-                {REASON_TEXT[reason]} Any patient dispatched in the last few minutes may not appear here.
-            </p>
-            <p className="text-xs text-txt-primary mt-2">
-                <span className="font-bold">What to do:</span> treat the board as out of date, and confirm
-                incoming cases with the referring facility by phone (108 / 102 control room) until it recovers.
-                Referring devices keep their records queued, so nothing is lost — it arrives once the
-                connection is restored.
-            </p>
-        </div>
-    );
-}
-
-// ── one arriving patient ─────────────────────────────────────────────────────
-
-function CaseCard({
-    incoming,
-    facility,
-    now,
-}: {
-    incoming: IncomingCase;
-    facility: { equipment: string[]; services: string[]; name: string } | null;
-    now: number;
-}) {
+function Case({ incoming, facility, now }: { incoming: IncomingCase; facility: Facility | null; now: number }) {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const availability = useAvailability()(facility?.id ?? '');
     const { referral, patient } = incoming;
-    const colour: TriageStatus = patient
-        ? worstOf(colourForPatient(patient), colourForPriority(referral.priority))
-        : colourForPriority(referral.priority);
-    const style = COLOUR_STYLE[colour];
+    const report = prepareFor(referral, patient, facility, language, availability.reported ? availability.equipment : undefined);
+    const due = arrival(incoming, now, say, language);
+    const age = referral.patientAge ?? patient?.age;
+    const sex = referral.patientGender ?? patient?.gender;
 
-    const report = prepareFor(referral, patient, facility);
-    const eta = etaLabel(incoming, now);
+    const level = levelFor(incoming);
+    const risks = [...new Set((patient?.highRiskFlags ?? []).map(flag => riskName(flag.type, language)))];
+    // What the patient said at registration, unless the referral already says it.
+    const said = patient?.vitals?.injuryType && patient.vitals.injuryType !== 'Not recorded' ? patient.vitals.injuryType : '';
+    const complaint = said && !alreadySaid(said, `${referral.reason ?? ''} ${referral.clinicalSummary ?? ''}`) ? said : '';
+    const facts: [string, ReactNode][] = [];
+    if (referral.reason || referral.clinicalSummary) facts.push([say('Reason for referral', 'रेफर करने का कारण', 'संदर्भाचे कारण'), <>{referral.reason}{referral.clinicalSummary && <span className="block text-ink-2">{referral.clinicalSummary}</span>}</>]);
+    if (complaint) facts.push([say('Chief complaint', 'मुख्य शिकायत', 'मुख्य तक्रार'), complaint]);
+    if (risks.length > 0) facts.push([say('Risk factors', 'जोखिम कारक', 'जोखीम घटक'), risks.join(', ')]);
+    facts.push(
+        [say('Referred by', 'रेफर करने वाला केंद्र', 'संदर्भ देणारी संस्था'), (
+            <>
+                {centreLabel(referral.fromFacilityId, referral.fromFacilityName ?? referral.fromFacilityId, language)}
+                {referral.transportMode && `, ${transportWord(referral.transportMode, language).replace(/^[A-Z]/, c => c.toLowerCase())}`}
+                {referral.ambulanceVehicleNo && ` ${referral.ambulanceVehicleNo}`}
+                {'. '}
+                <Link href={`/referrals?id=${encodeURIComponent(referral.id)}`} className="link whitespace-nowrap">{say('View referral', 'रेफरल देखें', 'संदर्भ पाहा')}</Link>
+            </>
+        )],
+    );
 
     return (
-        <article className="surface-card overflow-hidden">
-            <div className={`h-1.5 w-full ${style.bar}`} />
-
-            <div className="p-4 md:p-5 space-y-4">
-                {/* Identity and urgency */}
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                            <h2 className="text-lg font-extrabold text-emerald-deep">
-                                {referral.patientName || patient?.name || 'Name not received'}
-                            </h2>
-                            <span className={`border px-2 py-0.5 text-[10px] font-extrabold ${style.chip}`}>
-                                {style.label}
-                            </span>
-                            <span className="border border-border-subtle px-2 py-0.5 text-[10px] font-bold text-txt-secondary">
-                                {referral.status}
-                            </span>
-                        </div>
-                        <p className="text-xs text-txt-secondary mt-1">
-                            {referral.patientAge ?? patient?.age ?? '—'} yrs · {genderLabel(referral.patientGender ?? patient?.gender)}
-                            {' · '}from {referral.fromFacilityName || referral.fromFacilityId}
-                            {referral.transportMode ? ` · ${referral.transportMode.replace('_', ' ')}` : ''}
-                            {referral.ambulanceVehicleNo ? ` · ${referral.ambulanceVehicleNo}` : ''}
-                        </p>
-                    </div>
-
-                    <div className="text-right">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-txt-muted">Arrival</div>
-                        <div className="text-xl font-extrabold text-emerald-deep font-mono">{eta.headline}</div>
-                        <div className="text-[10px] text-txt-muted">{eta.detail}</div>
-                    </div>
-                </div>
-
-                {/* Clinical context */}
-                {(referral.reason || referral.clinicalSummary) && (
-                    <div className="border-l-2 border-border-subtle pl-3 space-y-1">
-                        {referral.reason && (
-                            <p className="text-sm text-txt-primary">{referral.reason}</p>
+        <article className={`box ${level === 'RED' ? 'box-urgent' : 'box-pale'}`}>
+            <div className="box-head">
+                <h3 className="!text-lg">
+                    {referral.patientName || patient?.name || say('Name not received', 'नाम नहीं मिला', 'नाव मिळाले नाही')}
+                    <span className="font-normal">{[age, sex && sexWord(sex, say)].filter(Boolean).map(part => `, ${part}`).join('')}</span>
+                    <TriageTag level={level} className="ml-2.5 align-[0.125rem]" />
+                </h3>
+                <p className="flex flex-wrap items-baseline gap-x-4 text-sm">
+                    <strong className="tnum text-base font-semibold">{due.when}</strong>
+                    {due.note}
+                </p>
+            </div>
+            <div className="box-body">
+                <Facts items={facts} className="[--facts:11rem] max-sm:[--facts:7.5rem]" />
+                {patient ? <Readings vitals={patient.vitals} className="[&:is(p)]:py-3" /> : (
+                    <Notice tone="attention" className="my-4">
+                        {say(
+                            'Patient record not received. The list below is based on the referral alone and may be incomplete.',
+                            'मरीज़ का रिकॉर्ड प्राप्त नहीं हुआ। नीचे की सूची केवल रेफरल पर आधारित है और अधूरी हो सकती है।',
+                            'रुग्णाची नोंद प्राप्त झालेली नाही. खालील यादी फक्त संदर्भावर आधारित आहे आणि अपूर्ण असू शकते.'
                         )}
-                        {referral.clinicalSummary && (
-                            <p className="text-xs text-txt-secondary font-mono">{referral.clinicalSummary}</p>
-                        )}
-                    </div>
+                    </Notice>
                 )}
-
-                {/* The record itself */}
-                {patient ? (
-                    <PatientSnapshot patient={patient} />
+                {report.items.length === 0 ? (
+                    <p className="pt-3 font-semibold">{say('No special preparation required.', 'विशेष तैयारी आवश्यक नहीं।', 'विशेष तयारी आवश्यक नाही.')}</p>
                 ) : (
-                    <div className="border border-gov-amber bg-gov-amber-bg px-3 py-2 text-xs text-gov-amber">
-                        <span className="font-extrabold">Patient record not received yet.</span>{' '}
-                        The referral has arrived but the full record — vitals, history, risk flags — is still
-                        queued on the referring device. The preparation list below is derived from the referral
-                        text alone and is likely incomplete.
-                    </div>
+                    <Preparation items={report.items} />
                 )}
-
-                <ReadinessList report={report} facilityName={facility?.name} />
             </div>
         </article>
     );
 }
 
-function worstOf(a: TriageStatus, b: TriageStatus): TriageStatus {
-    return COLOUR_RANK[b] < COLOUR_RANK[a] ? b : a;
-}
-
-function genderLabel(g?: string): string {
-    if (g === 'F') return 'Female';
-    if (g === 'M') return 'Male';
-    if (g === 'O') return 'Other';
-    return 'Sex not recorded';
+/** Whether most of one sentence's words are already in the other, so the same complaint is not printed twice. */
+function alreadySaid(said: string, elsewhere: string): boolean {
+    const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word.length > 3);
+    const known = new Set(words(elsewhere));
+    const mine = words(said);
+    return mine.length > 0 && mine.filter(word => known.has(word)).length >= mine.length * 0.6;
 }
 
 /**
- * When the patient is expected.
- *
- * `eta_minutes` is a dispatcher's estimate made at the moment of dispatch, so it
- * is counted down from `raised_at` rather than shown as a constant — a card that
- * still says "35 min" an hour later is worse than one that says the estimate has
- * passed.
+ * What to have ready, under what is known of it here. What the facility lacks,
+ * or has not reported, comes first and is said once, over the list of it.
  */
-function etaLabel(incoming: IncomingCase, now: number): { headline: string; detail: string } {
-    const raisedAt = incoming.raised_at ? new Date(incoming.raised_at).getTime() : NaN;
-    const elapsedMin = Number.isFinite(raisedAt) ? Math.floor((now - raisedAt) / 60_000) : null;
-    const elapsedText = elapsedMin === null
-        ? 'referral time not recorded'
-        : elapsedMin < 60
-          ? `referred ${Math.max(0, elapsedMin)} min ago`
-          : `referred ${Math.floor(elapsedMin / 60)}h ${elapsedMin % 60}m ago`;
-
-    if (typeof incoming.eta_minutes !== 'number') {
-        return { headline: 'ETA —', detail: `no estimate given · ${elapsedText}` };
-    }
-    if (elapsedMin === null) {
-        return { headline: `${incoming.eta_minutes} min`, detail: `estimated at dispatch · ${elapsedText}` };
-    }
-    const remaining = incoming.eta_minutes - elapsedMin;
-    if (remaining <= 0) {
-        return { headline: 'Due now', detail: `estimate passed ${Math.abs(remaining)} min ago · ${elapsedText}` };
-    }
-    return { headline: `${remaining} min`, detail: `of a ${incoming.eta_minutes} min estimate · ${elapsedText}` };
-}
-
-// ── the record, at a glance ──────────────────────────────────────────────────
-
-function PatientSnapshot({ patient }: { patient: NonNullable<IncomingCase['patient']> }) {
-    const v = patient.vitals ?? ({} as NonNullable<IncomingCase['patient']>['vitals']);
-    const bp = v.bloodPressure ? `${v.bloodPressure.systolic}/${v.bloodPressure.diastolic}` : null;
-
-    const fields: Array<[string, string | null]> = [
-        // 0 is how a reading that was not taken is stored — show it as missing.
-        ['SpO₂', typeof v.spo2 === 'number' && v.spo2 > 0 ? `${v.spo2}%` : null],
-        ['Pulse', typeof v.heartRate === 'number' && v.heartRate > 0 ? `${v.heartRate}/min` : null],
-        ['BP', bp ? `${bp} mmHg` : null],
-        ['Temp', typeof v.temperature === 'number' ? `${v.temperature}°F` : null],
-        ['Resp', typeof v.respiratoryRate === 'number' ? `${v.respiratoryRate}/min` : null],
-        ['Glucose', typeof v.bloodGlucose === 'number' ? `${v.bloodGlucose} mg/dL` : null],
-        ['Consciousness', v.consciousness ?? null],
-        ['Gestation', typeof v.gestationalWeeks === 'number' ? `${v.gestationalWeeks} weeks` : null],
+function Preparation({ items }: { items: ReadinessItem[] }) {
+    const say = useSay();
+    const out = (item: ReadinessItem) => item.working?.working === 0;
+    const groups: [string, ReadinessItem[]][] = [
+        [say('Out of order', 'ख़राब', 'नादुरुस्त'), items.filter(out)],
+        [
+            say('Not in the facility’s equipment list: confirm before diverting the patient', 'केंद्र की उपकरण सूची में नहीं: मरीज़ को अन्यत्र भेजने से पहले पुष्टि करें', 'संस्थेच्या उपकरण यादीत नाही: रुग्णाला अन्यत्र पाठवण्यापूर्वी खात्री करा'),
+            items.filter(item => !out(item) && item.state === 'GAP'),
+        ],
+        [
+            say('Equipment list of the facility not received: confirm availability', 'केंद्र की उपकरण सूची प्राप्त नहीं: उपलब्धता की पुष्टि करें', 'संस्थेची उपकरण यादी प्राप्त नाही: उपलब्धतेची खात्री करा'),
+            items.filter(item => !out(item) && item.state === 'UNKNOWN'),
+        ],
+        [say('Available', 'उपलब्ध', 'उपलब्ध'), items.filter(item => !out(item) && item.state === 'READY')],
     ];
-    const recorded = fields.filter(([, value]) => value !== null);
-
     return (
-        <div className="space-y-2">
-            <div className="flex items-baseline gap-2">
-                <h3 className="text-[10px] font-extrabold uppercase tracking-wider text-txt-muted">
-                    Record received from the field device
-                </h3>
-                {patient.abhaId && (
-                    <span className="font-mono text-[10px] text-txt-muted">ABHA {patient.abhaId}</span>
-                )}
-            </div>
-
-            {recorded.length === 0 ? (
-                <p className="text-xs text-gov-amber">No vitals were recorded on this record.</p>
-            ) : (
-                <dl className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2">
-                    {recorded.map(([label, value]) => (
-                        <div key={label} className="border border-border-subtle px-2 py-1.5">
-                            <dt className="text-[10px] uppercase tracking-wider text-txt-muted">{label}</dt>
-                            <dd className="text-sm font-bold text-txt-primary font-mono">{value}</dd>
-                        </div>
-                    ))}
-                </dl>
-            )}
-
-            {(patient.highRiskFlags?.length ?? 0) > 0 && (
-                <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-txt-muted">
-                        Registered risk
-                    </span>
-                    {patient.highRiskFlags!.map((flag, i) => (
-                        <span
-                            key={`${flag.type}-${i}`}
-                            className="border border-gov-amber bg-gov-amber-bg px-2 py-0.5 text-[10px] font-bold text-gov-amber"
-                        >
-                            {flag.type.replace(/_/g, ' ')} · {flag.severity}
-                        </span>
-                    ))}
-                </div>
-            )}
-
-            {v.injuryType && (
-                <p className="text-xs text-txt-secondary">
-                    <span className="font-bold text-txt-primary">Recorded complaint: </span>
-                    {v.injuryType}
-                </p>
-            )}
-        </div>
+        <table className="table">
+            <thead>
+                <tr>
+                    <th scope="col">{say('Preparation required', 'आवश्यक तैयारी', 'आवश्यक तयारी')}</th>
+                    <th scope="col" className="w-72 max-sm:hidden">{say('Indication', 'आधार', 'आधार')}</th>
+                </tr>
+            </thead>
+            {groups.filter(([, group]) => group.length > 0).map(([title, group]) => (
+                <tbody key={title}>
+                    <tr><th scope="rowgroup" colSpan={2}>{title}</th></tr>
+                    {group.map(({ need, working }, i) => {
+                        // One reason often asks for several things: it is written once, beside the first.
+                        const first = i === 0 || group[i - 1].need.reason !== need.reason;
+                        const same = group.slice(i).findIndex(item => item.need.reason !== need.reason);
+                        return (
+                            <tr key={need.id}>
+                                <td>
+                                    {need.label}
+                                    {need.urgency === 'ON_ARRIVAL' && <span className="text-ink-2"> ({say('on arrival', 'पहुँचने पर', 'पोहोचल्यावर')})</span>}
+                                    {working && working.working > 0 && (
+                                        <span className="text-ink-2">, {say(`${working.working} of ${working.units} working`, `${working.units} में ${working.working} चालू`, `${working.units} पैकी ${working.working} चालू`)}</span>
+                                    )}
+                                    <span className="block text-ink-2 sm:hidden">{need.reason}</span>
+                                </td>
+                                {first && <td rowSpan={same === -1 ? group.length - i : same} className="text-ink-2 max-sm:hidden">{need.reason}</td>}
+                            </tr>
+                        );
+                    })}
+                </tbody>
+            ))}
+        </table>
     );
 }
 
-// ── readiness checklist ──────────────────────────────────────────────────────
+function sexWord(sex: string, say: Say): string {
+    return sex === 'F' ? say('female', 'महिला', 'स्त्री') : sex === 'M' ? say('male', 'पुरुष', 'पुरुष') : say('other', 'अन्य', 'इतर');
+}
 
-const STATE_STYLE: Record<ReadinessItem['state'], { chip: string; text: string }> = {
-    READY: { chip: 'bg-gov-green-bg text-gov-green border-gov-green-border', text: 'Available here' },
-    GAP: { chip: 'bg-gov-red-bg text-gov-red border-gov-red', text: 'Not in this facility’s list' },
-    UNKNOWN: { chip: 'bg-gov-amber-bg text-gov-amber border-gov-amber', text: 'Cannot verify' },
-};
-
-function ReadinessList({ report, facilityName }: { report: ReadinessReport; facilityName?: string }) {
-    if (report.items.length === 0) {
-        return (
-            <div className="border border-border-subtle bg-bg-surface-hover px-3 py-2 text-xs text-txt-secondary">
-                <span className="font-bold text-txt-primary">No special preparation indicated.</span>{' '}
-                Nothing in this referral or record meets a readiness threshold. Receive as a routine arrival.
-            </div>
-        );
+/**
+ * When the patient is expected. The sender's estimate is made when the
+ * ambulance leaves, so it is counted down from then: a board that still says
+ * "35 min" an hour later is worse than one that says the time has passed.
+ */
+function arrival({ referral, raised_at, eta_minutes }: IncomingCase, now: number, say: Say, language: 'en' | 'hi' | 'mr'): { when: string; note: string } {
+    const made = timeAgo(raised_at, now, language);
+    const referred = made ? say(`Referred ${made}`, `रेफर: ${made}`, `संदर्भ: ${made}`) : '';
+    if (typeof eta_minutes !== 'number') {
+        return { when: referral.inTransitAt ? say('In transit', 'रास्ते में', 'प्रवासात') : say('Not departed', 'रवाना नहीं', 'निघालेले नाही'), note: referred };
     }
-
-    const immediate = report.items.filter((i) => i.need.urgency === 'IMMEDIATE');
-    const onArrival = report.items.filter((i) => i.need.urgency === 'ON_ARRIVAL');
-
-    return (
-        <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[10px] font-extrabold uppercase tracking-wider text-txt-muted">
-                    Prepare before arrival
-                </h3>
-                <div className="flex flex-wrap gap-2 text-[10px] font-bold">
-                    {report.gaps > 0 && (
-                        <span className="border border-gov-red bg-gov-red-bg px-2 py-0.5 text-gov-red">
-                            {report.gaps} not available at {facilityName ?? 'this facility'}
-                        </span>
-                    )}
-                    {report.unknowns > 0 && (
-                        <span className="border border-gov-amber bg-gov-amber-bg px-2 py-0.5 text-gov-amber">
-                            {report.unknowns} could not be verified
-                        </span>
-                    )}
-                </div>
-            </div>
-
-            {report.fromReferralOnly && (
-                <p className="text-[11px] text-gov-amber">
-                    Derived from the referral text only — the patient record has not arrived, so this list
-                    may be shorter than what the patient actually needs.
-                </p>
-            )}
-
-            <NeedGroup title="Immediately — before the doors open" items={immediate} />
-            <NeedGroup title="On arrival" items={onArrival} />
-
-            {report.gaps > 0 && (
-                <p className="text-[11px] text-txt-secondary">
-                    Items marked not available are checked against this facility’s recorded equipment and
-                    service list. Confirm locally before diverting — the list may be out of date, and a
-                    diversion costs the patient time.
-                </p>
-            )}
-        </div>
-    );
-}
-
-function NeedGroup({ title, items }: { title: string; items: ReadinessItem[] }) {
-    if (items.length === 0) return null;
-    return (
-        <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-txt-muted mb-1">{title}</p>
-            <ul className="divide-y divide-border-subtle border border-border-subtle">
-                {items.map(({ need, state, matchedOn }) => (
-                    <li key={need.id} className="flex flex-wrap items-start justify-between gap-2 px-3 py-2">
-                        <div className="min-w-0">
-                            <p className="text-sm font-bold text-txt-primary">{need.label}</p>
-                            <p className="text-[11px] text-txt-secondary">{need.reason}</p>
-                            {matchedOn && (
-                                <p className="text-[10px] text-txt-muted font-mono mt-0.5">on record: {matchedOn}</p>
-                            )}
-                        </div>
-                        <span className={`shrink-0 border px-2 py-0.5 text-[10px] font-extrabold ${STATE_STYLE[state].chip}`}>
-                            {STATE_STYLE[state].text}
-                        </span>
-                    </li>
-                ))}
-            </ul>
-        </div>
-    );
+    const left = Date.parse(String(referral.inTransitAt ?? raised_at));
+    const remaining = Number.isFinite(left) ? eta_minutes - Math.floor((now - left) / 60_000) : eta_minutes;
+    const time = duration(Math.abs(remaining) * 60_000, language);
+    return {
+        when: remaining > 0
+            ? say(`Expected in ${time}`, `${time} में अपेक्षित`, `${time} मध्ये अपेक्षित`)
+            : remaining === 0
+              ? say('Expected now', 'अभी अपेक्षित', 'आता अपेक्षित')
+              : say(`Overdue by ${time}`, `${time} विलंब`, `${time} उशीर`),
+        note: referred,
+    };
 }

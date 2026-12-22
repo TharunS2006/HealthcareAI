@@ -10,6 +10,7 @@
  * form see a ventilator go down within seconds of it being reported.
  */
 
+import { sayNow } from '@/lib/hooks/useSay';
 import { create } from 'zustand';
 import { v4 as uuidv4 } from 'uuid';
 import {
@@ -38,9 +39,9 @@ const wire = (s: StaffSession): WireActor => wireOf(s)!;
 const STATUS_RANK: Record<MaintenanceTicket['status'], number> = { OPEN: 0, ASSIGNED: 1, RESOLVED: 2 };
 
 function assertMay(session: StaffSession, facilityId: string, permission: 'capacity:manage' | 'maintenance:manage'): void {
-    if (!can(session.role, permission)) throw new Error(`${session.role} may not change facility resources`);
+    if (!can(session.role, permission)) throw new Error(sayNow('Your role does not permit changes to beds and equipment', 'आपकी भूमिका में बिस्तर व उपकरण बदलने की अनुमति नहीं है', 'तुमच्या भूमिकेत खाटा व उपकरणे बदलण्याची परवानगी नाही'));
     if (!isDistrictWide(session.role) && session.facilityId !== facilityId) {
-        throw new Error('You can only change the resources of your own facility');
+        throw new Error(sayNow('Changes permitted for your own facility only', 'बदलाव की अनुमति केवल अपने केंद्र के लिए है', 'बदलाची परवानगी फक्त तुमच्या संस्थेसाठी आहे'));
     }
 }
 
@@ -78,7 +79,7 @@ export const useResourceStore = create<ResourceStore>((set, get) => {
         }));
     const resourcesOf = (facilityId: string) => {
         const r = get().resources.find(x => x.facilityId === facilityId);
-        if (!r) throw new Error('This facility has not reported its resources');
+        if (!r) throw new Error(sayNow('Beds and equipment not reported by this facility', 'इस केंद्र से बिस्तर और उपकरण की सूचना प्राप्त नहीं', 'या संस्थेकडून खाटा व उपकरणांची माहिती प्राप्त नाही'));
         return r;
     };
 
@@ -105,9 +106,9 @@ export const useResourceStore = create<ResourceStore>((set, get) => {
             const line = current.wards.find(w => w.ward === ward);
             const total = patch.total ?? line?.total ?? 0;
             const occupied = patch.occupied ?? line?.occupied ?? 0;
-            if (!Number.isInteger(total) || total < 0) throw new Error('Total beds must be a whole number, 0 or more');
-            if (!Number.isInteger(occupied) || occupied < 0) throw new Error('Occupied beds must be a whole number, 0 or more');
-            if (occupied > total) throw new Error(`Occupied (${occupied}) cannot exceed the ward's total (${total})`);
+            if (!Number.isInteger(total) || total < 0) throw new Error(sayNow('Total beds must be a whole number', 'कुल बिस्तर पूरी संख्या में लिखें', 'एकूण खाटा पूर्ण संख्येत लिहा'));
+            if (!Number.isInteger(occupied) || occupied < 0) throw new Error(sayNow('Occupied beds must be a whole number', 'भरे बिस्तर पूरी संख्या में लिखें', 'भरलेल्या खाटा पूर्ण संख्येत लिहा'));
+            if (occupied > total) throw new Error(sayNow(`${occupied} occupied is more than the ward’s ${total} beds`, `${occupied} भरे बिस्तर वार्ड के ${total} बिस्तरों से ज़्यादा हैं`, `${occupied} भरलेल्या खाटा विभागातील ${total} खाटांपेक्षा जास्त आहेत`));
             const next: FacilityResources = {
                 ...current,
                 wards: line
@@ -123,7 +124,7 @@ export const useResourceStore = create<ResourceStore>((set, get) => {
 
         setStaffOnDuty: async (facilityId, specialty, count, session) => {
             assertMay(session, facilityId, 'capacity:manage');
-            if (!Number.isInteger(count) || count < 0) throw new Error('Staff on duty must be a whole number, 0 or more');
+            if (!Number.isInteger(count) || count < 0) throw new Error(sayNow('Staff on duty must be a whole number', 'ड्यूटी पर स्टाफ़ पूरी संख्या में लिखें', 'कर्तव्यावरील कर्मचारी पूर्ण संख्येत लिहा'));
             const current = resourcesOf(facilityId);
             const has = current.staffOnDuty.some(s => s.specialty === specialty);
             const next: FacilityResources = {
@@ -143,13 +144,13 @@ export const useResourceStore = create<ResourceStore>((set, get) => {
             assertMay(session, input.facilityId, 'maintenance:manage');
             const current = resourcesOf(input.facilityId);
             const description = input.description.trim();
-            if (description.length < 3) throw new Error('Describe the issue');
-            if (!Number.isInteger(input.units) || input.units < 1) throw new Error('Affected units must be at least 1');
+            if (description.length < 3) throw new Error(sayNow('Enter the fault', 'ख़राबी का विवरण लिखें', 'बिघाडाचा तपशील लिहा'));
+            if (!Number.isInteger(input.units) || input.units < 1) throw new Error(sayNow('Number affected must be at least 1', 'प्रभावित संख्या कम से कम 1 होनी चाहिए', 'बाधित संख्या किमान 1 असावी'));
             const held = input.target.kind === 'BEDS'
                 ? current.wards.find(w => w.ward === (input.target as { ward: WardType }).ward)?.total
                 : current.equipment.find(e => e.kind === (input.target as { equipment: string }).equipment)?.units;
-            if (held === undefined) throw new Error('This facility does not hold that ward or equipment');
-            if (input.units > held) throw new Error(`Only ${held} ${input.target.kind === 'BEDS' ? 'beds' : 'units'} exist`);
+            if (held === undefined) throw new Error(sayNow('Ward or equipment not available at this facility', 'यह वार्ड या उपकरण इस केंद्र में उपलब्ध नहीं है', 'हा विभाग किंवा उपकरण या संस्थेत उपलब्ध नाही'));
+            if (input.units > held) throw new Error(sayNow(`Total available: ${held}`, `कुल उपलब्ध: ${held}`, `एकूण उपलब्ध: ${held}`));
             const ticket: MaintenanceTicket = {
                 id: `mt-${uuidv4().slice(0, 8)}`,
                 facilityId: input.facilityId,
@@ -170,10 +171,10 @@ export const useResourceStore = create<ResourceStore>((set, get) => {
 
         assignIssue: async (ticketId, assignee, expectedRepairDate, session) => {
             const ticket = get().tickets.find(t => t.id === ticketId);
-            if (!ticket) throw new Error('Ticket not found');
+            if (!ticket) throw new Error(sayNow('Fault record not found on this device', 'ख़राबी का रिकॉर्ड इस डिवाइस पर नहीं मिला', 'बिघाडाची नोंद या उपकरणावर आढळली नाही'));
             assertMay(session, ticket.facilityId, 'maintenance:manage');
-            if (ticket.status === 'RESOLVED') throw new Error('This issue is already resolved');
-            if (!assignee.trim()) throw new Error('Name who it is assigned to');
+            if (ticket.status === 'RESOLVED') throw new Error(sayNow('Fault already recorded as repaired', 'ख़राबी पहले ही ठीक दर्ज है', 'बिघाड दुरुस्त झाल्याची नोंद आधीच आहे'));
+            if (!assignee.trim()) throw new Error(sayNow('Enter who will repair it', 'मरम्मत करने वाले का नाम लिखें', 'दुरुस्ती करणाऱ्याचे नाव लिहा'));
             const next: MaintenanceTicket = {
                 ...ticket,
                 status: 'ASSIGNED',
@@ -188,7 +189,7 @@ export const useResourceStore = create<ResourceStore>((set, get) => {
 
         resolveIssue: async (ticketId, note, session) => {
             const ticket = get().tickets.find(t => t.id === ticketId);
-            if (!ticket) throw new Error('Ticket not found');
+            if (!ticket) throw new Error(sayNow('Fault record not found on this device', 'ख़राबी का रिकॉर्ड इस डिवाइस पर नहीं मिला', 'बिघाडाची नोंद या उपकरणावर आढळली नाही'));
             assertMay(session, ticket.facilityId, 'maintenance:manage');
             if (ticket.status === 'RESOLVED') return;
             const next: MaintenanceTicket = {

@@ -10,6 +10,7 @@
 
 import { create } from 'zustand';
 import toast from 'react-hot-toast';
+import { sayNow } from '@/lib/hooks/useSay';
 import { getUsers, saveUser, storeFromMesh } from '@/lib/db';
 import { SEED_USERS, type StaffUser } from '@/lib/auth/users';
 import { PRODUCTION } from '@/lib/config/mode';
@@ -47,7 +48,7 @@ export const useDirectoryStore = create<DirectoryStore>((set, get) => ({
             set({ users: await getUsers(), loaded: true });
         } catch (error) {
             console.error('Failed to load staff directory:', error);
-            toast.error('Could not read the staff directory on this device — showing the default roster');
+            toast.error(sayNow('User list on this device could not be read', 'इस डिवाइस की उपयोगकर्ता सूची पढ़ी नहीं जा सकी', 'या उपकरणावरील वापरकर्ता यादी वाचता आली नाही'));
             set({ loaded: true });
         }
     },

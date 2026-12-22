@@ -69,7 +69,7 @@ const SELF_REFERENCE = [
     'use this', 'using this', 'try this', 'why this', 'why should we',
     'your team', 'your approach', 'your solution', 'your work', 'your idea',
     'you built', 'you made', 'you solve', 'you handle',
-    'यह ऐप', 'इस ऐप', 'यह सिस्टम', 'इस प्रणाली', 'हे अ‍ॅप', 'या अ‍ॅप',
+    'यह ऐप', 'इस ऐप', 'यह सिस्टम', 'इस प्रणाली', 'हे ॲप', 'या ॲप',
 ];
 
 /**
@@ -186,30 +186,18 @@ export function isInScope(question: string): boolean {
  * the same one. Staff and public wordings differ because the useful examples
  * differ.
  */
-export function outOfScopeReply(
-    language: Language,
-    isStaff: boolean
-): { text: string; source: string } {
+export function outOfScopeReply(language: Language, isStaff: boolean): string {
     if (language === 'hi') {
-        return {
-            text: isStaff
-                ? 'यह सहायक केवल NalamMesh और ग्रामीण सार्वजनिक स्वास्थ्य सेवा से जुड़े प्रश्नों का उत्तर देता है। ट्राइएज सीमाएँ, रेफरल मार्ग, केंद्र की सेवाएँ, दवा स्टॉक, योजनाओं के लाभ, या यह ऐप कैसे काम करता है — यह पूछें।'
-                : 'यह सहायक केवल NalamMesh और ग्रामीण स्वास्थ्य सेवा से जुड़े प्रश्नों का उत्तर देता है। कौन सा स्वास्थ्य केंद्र क्या सेवा देता है, क्लिनिक समय, नि:शुल्क योजनाएँ, या यह पोर्टल कैसे काम करता है — यह पूछें।',
-            source: 'इस सहायक के दायरे से बाहर',
-        };
+        return isStaff
+            ? 'यह सहायक केवल NalamMesh और गाँव की सरकारी स्वास्थ्य सेवाओं के सवालों का जवाब देता है। खतरे के संकेत, कहाँ रेफर करें, केंद्र की सेवाएँ, दवा स्टॉक, योजनाओं के लाभ या इस ऐप के बारे में पूछें।'
+            : 'यह सहायक केवल NalamMesh और गाँव की सरकारी स्वास्थ्य सेवाओं के सवालों का जवाब देता है। पूछें कि कौन सा केंद्र क्या सेवा देता है, क्लिनिक कब होते हैं, या क्या मुफ़्त है।';
     }
     if (language === 'mr') {
-        return {
-            text: isStaff
-                ? 'हा सहाय्यक फक्त NalamMesh आणि ग्रामीण सार्वजनिक आरोग्य सेवेसंबंधी प्रश्नांची उत्तरे देतो. ट्राइएज मर्यादा, संदर्भ मार्ग, केंद्रातील सेवा, औषध साठा, योजनांचे लाभ, किंवा हे अ‍ॅप कसे चालते — हे विचारा.'
-                : 'हा सहाय्यक फक्त NalamMesh आणि ग्रामीण आरोग्य सेवेसंबंधी प्रश्नांची उत्तरे देतो. कोणते आरोग्य केंद्र कोणती सेवा देते, क्लिनिक वेळ, मोफत योजना, किंवा हे पोर्टल कसे चालते — हे विचारा.',
-            source: 'या सहाय्यकाच्या कार्यकक्षेबाहेर',
-        };
+        return isStaff
+            ? 'हा सहाय्यक फक्त NalamMesh आणि गावातील शासकीय आरोग्य सेवांबद्दलच्या प्रश्नांची उत्तरे देतो. धोक्याची लक्षणे, कुठे पाठवावे, केंद्रातील सेवा, औषध साठा, योजनांचे लाभ किंवा या ॲपबद्दल विचारा.'
+            : 'हा सहाय्यक फक्त NalamMesh आणि गावातील शासकीय आरोग्य सेवांबद्दलच्या प्रश्नांची उत्तरे देतो. कोणते केंद्र कोणती सेवा देते, क्लिनिक केव्हा असते किंवा काय मोफत आहे, हे विचारा.';
     }
-    return {
-        text: isStaff
-            ? 'This assistant only answers questions about NalamMesh and rural public healthcare. Ask about triage thresholds, referral routing, facility services, medicine stock, scheme entitlements, or how this platform works.'
-            : 'This assistant only answers questions about NalamMesh and rural health services. Ask which health centre offers what, clinic timings, free-scheme entitlements, or how this portal works.',
-        source: 'Outside this assistant’s scope',
-    };
+    return isStaff
+        ? 'This assistant only answers questions about NalamMesh and public health care in villages. Ask about danger signs, where to refer, what a centre offers, medicine stock, what is free, or how this app works.'
+        : 'This assistant only answers questions about NalamMesh and public health care in villages. Ask which centre offers what, when clinics run, or what is free.';
 }

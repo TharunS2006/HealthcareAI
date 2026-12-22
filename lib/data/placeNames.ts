@@ -94,14 +94,16 @@ const MOVED_FULL: [string, string][] = [
 const MOVED_WORDS: [RegExp, string][] = [
     [/\bGadchiroli\b/g, 'Ahilyanagar'], [/\bBhamragad\b/g, 'Dhandarphal'], [/\bPerimili\b/g, 'Jawale Baleshwar'],
     [/\bEtapalli\b/g, 'Sakur'], [/\bAheri\b/g, 'Sangamner'], [/\bKothi\b/g, 'Pemgiri'], [/\bGovindpur\b/g, 'Sawargaon Ghule'],
-    [/\bMH-33\b/g, 'MH-16'],
+    [/\bMH-33\b/g, 'MH-16'], [/\bNainer\b/g, 'Dhandarphal'],
     // People: Gadchiroli surnames → Sangamner-area surnames, and staff/ASHA ids that named old villages.
     ...([['Hichami', 'Gunjal'], ['Atram', 'Thorat'], ['Madavi', 'Wakchaure'], ['Netam', 'Kale'], ['Pendam', 'Rahane'],
         ['Kowase', 'Dighe'], ['Wadde', 'Varpe'], ['Dhurve', 'Deshmukh'], ['Kodape', 'Kolhe'], ['Uike', 'Navale'],
         ['Gedam', 'Khemnar'], ['Wanjari', 'Gholap'], ['Khandate', 'Shinde'], ['Borkar', 'Kanawade'], ['Narote', 'Pawar'],
-        ['Meshram', 'Jadhav'], ['Gawde', 'Bhalerao']] as const).map(([from, to]): [RegExp, string] => [new RegExp(`\\b${from}\\b`, 'g'), to]),
+        ['Meshram', 'Jadhav'], ['Gawde', 'Bhalerao'], ['Usendi', 'Gaikwad']] as const).map(([from, to]): [RegExp, string] => [new RegExp(`\\b${from}\\b`, 'g'), to]),
     [/\bANM-KOT-1021\b/g, 'ANM-PEM-1021'], [/\bANM-GOV-1022\b/g, 'ANM-SAW-1022'], [/\bMO-GAD-4412\b/g, 'MO-DHA-4412'],
-    [/\bMO-PER-4413\b/g, 'MO-JAW-4413'], [/\bASHA-KOTHI-01\b/g, 'ASHA-PEM-01'], [/\bASHA-GOV-02\b/g, 'ASHA-SAW-02'],
+    [/\bMO-PER-4413\b/g, 'MO-JAW-4413'], [/\bASHA-KOTHI-01\b/g, 'ASHA-PEM-01'], [/\bASHA-GOV-02\b/g, 'ASHA-SAW-02'], [/\bASHA-PER-01\b/g, 'ASHA-JAW-01'],
+    // Her account says ANM; some records called her the centre's CHO.
+    [/\bSunita Gunjal \(CHO(?: \/ Community Health Officer)?\)/g, 'Sunita Gunjal (ANM)'],
     [/\bNK-MH-GAD-29402\b/g, 'NK-MH-ANR-29402'],
 ];
 /** Old facility labels, as whole values — safe to map even in records made on a device. */

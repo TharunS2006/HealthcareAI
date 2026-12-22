@@ -9,9 +9,13 @@
  *   1. ROUND TRIP   every kind of patient id decodes to exactly itself
  *   2. MARKUP       the SVG carries no caller text, and a bad colour or size
  *                   falls back to a safe default
+ *   3. NUMBER       the registration number printed under the name is short,
+ *                   and typed in the OPD search it finds one record
  */
 
 const { qrMatrix, qrSvg } = await import('../lib/qr');
+const { recordNumber } = await import('../lib/utils/recordNumber');
+const { SEED_PATIENTS } = await import('../lib/data/facilities');
 const jsQR = (await import('jsqr')).default;
 
 let failures = 0;
@@ -62,6 +66,14 @@ check('a size that is not a positive number falls back', qrSvg('x', Number.NaN).
 const d = qrSvg('p-gad-1001').match(/<path d="([^"]*)"/)?.[1] ?? '';
 check('the drawn path is well-formed SVG (only "Mx yh1v1h-1z" squares)', /^(M\d+ \d+h1v1h-1z)+$/.test(d), d.slice(0, 60));
 check('the quiet zone is there (4 modules each side)', /viewBox="0 0 (\d+) \1"/.test(svg) && Number(svg.match(/viewBox="0 0 (\d+)/)![1]) === qrMatrix(hostile).length + 8);
+
+console.log('\n3. NUMBER');
+check('"p-gad-1001" is 1001', recordNumber('p-gad-1001') === '1001', recordNumber('p-gad-1001'));
+check('"PAT-1A2B3C4D" is 1A2B3C4D', recordNumber('PAT-1A2B3C4D') === '1A2B3C4D', recordNumber('PAT-1A2B3C4D'));
+check('an id with no dash is itself', recordNumber('8f14e45f') === '8F14E45F', recordNumber('8f14e45f'));
+const numbers = SEED_PATIENTS.map(p => recordNumber(p.id));
+check('no two sample patients share a number', new Set(numbers).size === numbers.length, numbers.join(' '));
+check('every number is part of its id, which the search looks through', SEED_PATIENTS.every(p => p.id.toUpperCase().includes(recordNumber(p.id))));
 
 console.log('');
 if (failures) {
