@@ -80,8 +80,8 @@ export default function ReferralRuntime() {
         const unsubscribe = onSyncMessage(message => {
             switch (message.kind) {
                 case 'referral':
-                    void useReferralStore.getState().ingest(message.referral, message.notifications);
-                    break;
+                    // Returned, not dropped: a catch-up moves its point only once this is stored.
+                    return useReferralStore.getState().ingest(message.referral, message.notifications);
                 case 'resources':
                     void useResourceStore.getState().ingestResources(message.resources);
                     break;

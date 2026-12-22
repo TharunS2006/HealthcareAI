@@ -14,6 +14,8 @@ import type {
     EmergencyEscalation,
 } from './referral';
 import type { WardType } from './resources';
+import type { DataConsent } from '../lib/consent/dataConsent';
+import type { TriageReview } from '../lib/pilot/triageReview';
 
 export type TriageStatus = 'RED' | 'YELLOW' | 'GREEN';
 export type TriagePriority = 'EMERGENCY' | 'URGENT' | 'SEMI_URGENT' | 'ROUTINE';
@@ -36,6 +38,8 @@ export interface Vitals {
     isPregnant?: boolean;
     gestationalWeeks?: number;
     childAgeMonths?: number;
+    /** Danger signs the worker ticked (lib/triage/dangerSigns.ts). */
+    dangerSigns?: import('@/lib/triage/dangerSigns').DangerSignId[];
 }
 
 export interface GPSLocation {
@@ -163,6 +167,8 @@ export interface Patient {
     vitals: Vitals;
     triageStatus: TriageStatus;
     triagePriority?: TriagePriority;
+    /** The clinician's own acuity beside the tool's, one per triage reviewed (lib/pilot/triageReview.ts). */
+    triageReviews?: TriageReview[];
     transportStatus?: 'PENDING' | 'IN_TRANSIT' | 'COMPLETED';
 
     // Longitudinal History
@@ -173,11 +179,22 @@ export interface Patient {
     // Sync & Audit
     gps: GPSLocation;
     isSynced: boolean;
+    /**
+     * When the patient was registered, or last registered again: OPD, the
+     * referral form and the Emergency screen reset it when a returning patient
+     * is seen for a new episode. Other edits (consent, a clinician's triage, a
+     * follow-up visit) leave it alone. Which copy is newer is decided by
+     * `updatedAt`, never by this.
+     */
     timestamp: Date | string;
+    /** When the record last changed on any device (lib/sync/patientVersion.ts). Absent on records from older builds. */
+    updatedAt?: string;
     chw_id?: string;         // ASHA / ANM Worker ID
     chw_name?: string;
     /** The facility whose worker registered this patient — the basis of facility scoping. */
     registeredAtFacilityId?: string;
+    /** The data notice given and the basis for processing (lib/consent/dataConsent.ts). Absent on records made before this step. */
+    dataConsent?: DataConsent;
     notes?: string;
     arScanUrl?: string;
 }

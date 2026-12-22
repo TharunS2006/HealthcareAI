@@ -107,7 +107,8 @@ interface ReferralStore {
     /** `actor`: who publishes the "sent" step — the creator whose publish was acknowledged; the tab's user by default. */
     confirmDelivery: (referralId: string, via: 'RELAY' | 'LOCAL_PEER', receivedBy?: string, actor?: WireActor | null) => Promise<void>;
     markRead: (ids: string[]) => Promise<void>;
-    ingest: (referral: ReferralRecord, notifications: NotificationRecord[]) => Promise<void>;
+    /** Merge a copy from the mesh. Resolves false when it could not be stored, so a catch-up asks for it again. */
+    ingest: (referral: ReferralRecord, notifications: NotificationRecord[]) => Promise<boolean>;
     /** Run the escalation / reservation clock. Returns how many referrals it changed. */
     sweep: (
         now?: number,
@@ -356,7 +357,7 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                 } catch (error) {
                     console.error('Failed to store a referral from the mesh:', error);
                     toast.error(`A referral update for ${referral.patientName} could not be saved on this device`);
-                    return;
+                    return false;
                 }
             }
             if (notifications.length) {
@@ -369,8 +370,10 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                     set({ notifications: await getNotifications() });
                 } catch (error) {
                     console.error('Failed to store notifications from the mesh:', error);
+                    return false;
                 }
             }
+            return true;
         },
 
         sweep: async (now = Date.now(), options) => {

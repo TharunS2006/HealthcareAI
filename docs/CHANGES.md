@@ -4,6 +4,42 @@ This lists everything changed on branch `claude/exciting-goodall-3vpqgq`, compar
 
 **Where this leaves the project.** The software side is done and tested end to end in production mode, but NalamMesh is **not yet cleared for real patients**. That needs approvals only the team and the health department can obtain: a licence, clinical validation, CDSCO, a CERT-In audit, government hosting and ABDM certification. See [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md). The licence file was **not** changed. It still reserves all rights, and changing it is the team's decision.
 
+## Update, 12 December 2026 — fixes from a review of the November changes
+
+- **Triage missed ongoing danger signs in Hindi word order.** Hindi puts the negator before the verb, so "खून नहीं रुक रहा" and "khoon nahi ruk raha" (bleeding not stopping) or "sir dard nahi ja raha" (headache not going away) read as "no bleeding" and "no headache": a pregnant woman with normal vitals reporting either came out GREEN, while the English "bleeding not stopping" came out RED. A negator followed by a verb of stopping, going away, easing or getting better (रुक, थम, जा, कम, ठीक, बंद, सुधर and their romanised forms) now leaves the sign standing; "खून नहीं", "रक्तस्त्राव नाही" and "khoon nahi aaya" are still read as no bleeding. Code: `lib/triage/dangerSigns.ts`.
+- **"Fit" in its everyday sense read as a convulsion.** "Otherwise fit", "fit and well" and "she is fit now" made a well adult RED, while "child fitting since 10 minutes" was missed. Both fixed in the same file. `verify:danger-signs` has 12 new checks (45 in all): 9 fail without these fixes, and 3 make sure plain negations are still read as negations.
+- **A referral could be lost on the receiving phone.** On catching up from the relay, a device moved its catch-up point before the referrals in that batch were saved. A page closed or reloaded in between (in `check:production`, the MO's new phone opening another screen straight after signing in) left the point past a referral that was never stored, and the relay was never asked for it again. The point now moves only once every referral in the batch is stored, and a referral that could not be saved keeps it where it was. Code: `lib/referrals/transport.ts`, `stores/referralStore.ts`, `components/referrals/ReferralRuntime.tsx`; new suite `verify:referral-catchup`.
+- **A flaky check in `check:production`.** The replacement-phone step left the old phone's page open, so when the relay restarted that page sent its record through the relay and the replacement sometimes had nothing left to restore from the district service. The old phone is now closed first, as a lost phone would be.
+
+## Update, 26 October 2026 — what the trial found
+
+A structured review put the proposal *"NalamMesh should be adopted by Maharashtra's health department for a district-wide rollout next year"* on trial. It came back **guilty, 3 to 0**: the proposal skips the pilot the project's own readiness document requires, the triage is untested on real patients, and nobody owns it. These changes act on its conditions. Unlike the sections below, they are not split by commit.
+
+**In the software**
+
+- **Data notice and consent at registration (DPDP Act 2023).** OPD, a new patient on the referral form, and the Emergency screen now record the basis for processing each patient's data: the patient's consent; a parent's or guardian's for a child under 18 (named, with the relationship); or a medical emergency, recorded as pending so care never waits. The worker reads a five-point notice in Marathi, Hindi or English. The record stores the basis, notice language, notice version, worker and time, and travels with the patient record to the district service. A pending or missing consent is completed from the patient's record. A patient who declines is not registered in the app, and the screen says to treat them and record the visit on paper. The notice text is a draft for the department's legal adviser and language cell. Code: `lib/consent/dataConsent.ts`, `components/shared/DataConsentFields.tsx`, `components/shared/PatientConsentPanel.tsx`.
+- **The clinician's own triage, beside the tool's.** On the OPD slip, the worker or Medical Officer who examined the patient records their RED / YELLOW / GREEN. A more urgent rating raises the patient's priority and their queue token. A less urgent one is kept for the study but never lowers anything, the same rule as the danger signs. Code: `lib/pilot/triageReview.ts`.
+- **Pilot measures for the DHO.** The Data Inspector shows clinician reviews, under-triage, over-triage, RED caught, and median minutes from referral to acknowledgement and to arrival. Every figure comes from recorded data, or reads "not recorded". It also downloads a de-identified CSV (no name, ID, phone, ABHA number, village or exact age) for the study team. Code: `lib/pilot/metrics.ts`, `components/dashboard/PilotStudyPanel.tsx`.
+- **Fixed: edits never reached other devices.** Devices and the relay compared copies of a patient record by its registration time, so any later change was ignored by every other device: a follow-up visit, and now a consent or a clinician's triage. Records now carry `updatedAt`, a last-changed time. Devices keep the newer copy, and the relay ignores an older copy from an offline phone and does not pass it on. The relay also stamps patients with its own clock for catch-up, as it already did for referrals. Code: `lib/sync/patientVersion.ts`, `stores/patientStore.ts`, `server/relay/app.ts`.
+- **Security updates.** `body-parser` 1.20.8 → 1.20.9 (used by the relay through Express) and `zod` 4.3.6 → 4.6.7, for two new high-severity advisories that would have failed CI's audit. Only these two lockfile entries changed. The earlier critical Next.js advisory was already fixed on this branch by the upgrade to 15.5.28.
+- **Found by an independent code review of this update, and fixed:**
+  - **A newborn missed the paediatric danger signs.** A child entered as 0 months failed the "is a child" test, because 0 is falsy, so a newborn with SpO₂ 91% came out YELLOW instead of RED. Fixed in `lib/triage/model.ts`, with a newborn case added to `verify:triage` (now 21 cases).
+  - **A returning patient lost their history at OPD.** Registering a returning patient again rebuilt the record from the form, dropping earlier visits, high-risk flags and clinician reviews. It now keeps them, with today's details on top.
+  - **Re-running triage left the last review on the new slip**, so the new result could not be reviewed. The review is now cleared for each triage.
+  - **Live sync wrote refused copies to disk.** It kept the newer copy on screen but saved the older one, so a reload brought it back. Devices now save only a copy they accept, judged against the stored copy too.
+  - **The pilot figures depended on one device.** They now come from every record the district service holds, through a new paged, access-logged `GET /api/v1/store/records` (DHO and Super Admin only), merged with the device's own. The panel says when it could only use the device's records.
+  - The relay locks each patient while it checks and stores a copy, as it does for referrals. A malformed review from another device is now left out rather than crashing the panel. Exported values that a spreadsheet would run as formulas are neutralised. Review dates are in IST. The number of referral times excluded as clock errors is shown. After a clinician records a review, focus moves to the result and it is announced.
+- **Tests.** New suites: `verify:consent` and `verify:pilot-metrics`. `verify:relay` now checks that an edit reaches a device catching up, and that an older copy neither replaces the newer one nor is passed on. `check:production` now records consent and the worker's triage, checks that both reach the district service and the DHO's device, and runs axe-core on the triage slip. `check:a11y` adds the patient record page, making 29 pages.
+
+**Documents** — new folder [`docs/pilot/`](./pilot/)
+
+- `PILOT_PROPOSAL.md`: one supervised chain instead of a district-wide rollout. It sets out the gates before the first patient, the phases, what would justify going further (set before measurement starts), who owns what, and the stopping rules.
+- `VALIDATION_PROTOCOL.md`: under-triage and sensitivity for RED as primary measures, with the clinician's triage as the reference standard and its anchoring bias stated. The sample size is 139 clinician-RED patients for ±5 points. It covers the de-identified data, the analysis, safety monitoring, and every danger-sign rule listed for the clinical committee.
+- `SPONSOR_AND_BUDGET_REQUEST.md`: a letter to a department sponsor and the budget lines for one chain. Amounts are left for department rates, not guessed.
+- `LICENCE_GRANT_DRAFT.md`: a **draft** pilot licence from the six copyright holders to the department. It is **not in force**, and `LICENSE` is unchanged.
+
+**Still not possible in code:** a named sponsor and budget, signatures on the licence, clinical committee and ethics approval, CDSCO's view, the CERT-In audit, government hosting, and the department's confirmation of the legal basis and notice text.
+
 ## At a glance
 
 | | Before | After |
@@ -232,7 +268,7 @@ District service (`backend/.env.example`):
   - CDSCO's view on whether triage is a medical device;
   - a CERT-In-empanelled security audit;
   - State Data Centre or MeitY-empanelled hosting;
-  - DPDP Act decisions (the app does not yet record consent per patient);
+  - DPDP Act decisions (the app records per-patient notice and consent since the 26 October update; the department confirms the legal basis and notice text);
   - ABDM certification (ABHA works only in the sandbox);
   - translation of the English-only staff screens;
   - device management for lost phones;

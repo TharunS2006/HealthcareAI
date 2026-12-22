@@ -31,13 +31,41 @@ export default function RestoreRecords() {
     const [missing, setMissing] = useState<{ count: number; total: number } | null>(null);
     const [busy, setBusy] = useState(false);
 
+    // Asked until it gets an answer: a replacement phone signs in on whatever
+    // signal there is, often while the relay or the district service is a moment
+    // away (just restarted, a weak link). One failed request used to mean the
+    // offer never appeared at all. Retries back off to a minute, and coming back
+    // online asks again at once.
     useEffect(() => {
         if (!eligible || !facilityId) return;
         let alive = true;
-        countMissing(facilityId).then(result => {
-            if (alive && result.ok && result.missing > 0) setMissing({ count: result.missing, total: result.total });
-        });
-        return () => { alive = false; };
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let attempt = 0;
+        const ask = async () => {
+            if (timer) clearTimeout(timer);
+            timer = undefined;
+            const result = await countMissing(facilityId).catch(() => null);
+            if (!alive) return;
+            if (result?.ok) {
+                if (result.missing > 0) setMissing({ count: result.missing, total: result.total });
+                return;
+            }
+            // Every failure is retried, 'no-session' and 'forbidden' included: just
+            // after sign-in the token may not be in place yet, and a district
+            // service that checks revocation with a relay that has just restarted
+            // can refuse once. A session that is really revoked is signed out by
+            // the relay, which unmounts this component and stops the asking.
+            attempt += 1;
+            timer = setTimeout(() => void ask(), Math.min(60_000, 2_000 * 2 ** Math.min(attempt, 5)));
+        };
+        const onOnline = () => { attempt = 0; void ask(); };
+        void ask();
+        window.addEventListener('online', onOnline);
+        return () => {
+            alive = false;
+            if (timer) clearTimeout(timer);
+            window.removeEventListener('online', onOnline);
+        };
     }, [eligible, facilityId]);
 
     if (!eligible || !facilityId || !missing) return null;
