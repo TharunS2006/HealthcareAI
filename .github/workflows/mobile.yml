@@ -171,21 +171,23 @@ jobs:
       # version, such as 37.2 or 36.1. The emulator then takes it for a very
       # old Android and leaves out graphics features the image needs: on
       # android-37.2 the display server crashed every 20 seconds, and the APK
-      # never installed. Version 20 and newer write the image's version; the
-      # emulator step checks what its AVD says before starting it.
+      # never installed. Version 20 writes the image's version. Later versions
+      # (24.0 in December 2026) hand sdkmanager over to the new Android CLI,
+      # which once failed to download the emulator here and whose list the
+      # image step cannot read, so the jobs use 20.0. The emulator step checks
+      # what the AVD says before starting it.
       - name: Android command-line tools
+        env:
+          VERSION: '20.0'
         run: |
           TOOLS="${ANDROID_HOME:?}/cmdline-tools"
-          # The package's version (sdkmanager --version has its own numbering).
           version() { sed -n 's/^Pkg\.Revision=//p' "$TOOLS/latest/source.properties" 2>/dev/null; }
           echo "The runner's Android command-line tools: $(version)"
-          "$TOOLS/latest/bin/sdkmanager" --install 'cmdline-tools;latest' > /dev/null
-          # sdkmanager does not replace the copy it runs from: a newer one lands
-          # beside it, and the runner's moves out of the SDK.
-          if [ -d "$TOOLS/latest-2" ]; then
-            mv "$TOOLS/latest" "${RUNNER_TEMP:?}/runner-cmdline-tools"
-            mv "$TOOLS/latest-2" "$TOOLS/latest"
-          fi
+          "$TOOLS/latest/bin/sdkmanager" --install "cmdline-tools;$VERSION" > /dev/null
+          # The runner action runs the tools in cmdline-tools/latest: the
+          # runner's move out of the SDK, and these take their place.
+          mv "$TOOLS/latest" "${RUNNER_TEMP:?}/runner-cmdline-tools"
+          mv "$TOOLS/$VERSION" "$TOOLS/latest"
           echo "Android command-line tools now: $(version)"
 
       - name: Run on the ${{ matrix.name }} emulator
