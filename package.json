@@ -22,6 +22,7 @@
     "verify:danger-signs": "tsx scripts/verify-danger-signs.mts",
     "verify:metrics": "tsx scripts/verify-metrics.mts",
     "verify:services": "tsx scripts/verify-services.mts",
+    "verify:dates": "tsx scripts/verify-dates.mts",
     "verify:chat-thresholds": "tsx scripts/verify-chat-thresholds.mts",
     "verify:chat-safety": "tsx scripts/verify-chat-safety.mts",
     "verify:chat-retrieval": "tsx scripts/verify-chat-retrieval.mts",

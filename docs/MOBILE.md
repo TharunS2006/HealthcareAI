@@ -218,6 +218,8 @@ saved at that moment could be lost.
   the runner's Android command-line tools with version 20: older ones name the
   wrong Android version in an emulator made from an image with a minor
   version, such as 37.2, and that image's display then crashes in a loop.
+  The test opens the app only once the system has heard of the installation:
+  heard later, it starts an open app anew and the test loses its page.
 - **iOS**: builds for the simulator and, unsigned, for devices, then opens the
   app on an iPhone and an iPad simulator at four screens, each at its own
   address as when iOS reloads the page, at a screen behind sign-in, which must

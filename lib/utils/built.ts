@@ -4,13 +4,11 @@
  */
 
 import type { Language } from '@/stores/languageStore';
+import { longDate } from './time';
 
-const built = process.env.NEXT_PUBLIC_BUILD_DATE ? new Date(`${process.env.NEXT_PUBLIC_BUILD_DATE}T00:00:00Z`) : null;
+const BUILD_DATE = process.env.NEXT_PUBLIC_BUILD_DATE;
 
-const LOCALE: Record<Language, string> = { en: 'en-IN', hi: 'hi-IN-u-nu-latn', mr: 'mr-IN-u-nu-latn' };
+/** "22 December 2026". */
+export const lastUpdated = (language: Language) => (BUILD_DATE ? longDate(`${BUILD_DATE}T12:00`, language) : '');
 
-export function lastUpdated(language: Language): string {
-    return built?.toLocaleDateString(LOCALE[language], { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) ?? '';
-}
-
-export const BUILD_YEAR = built ? String(built.getUTCFullYear()) : '';
+export const BUILD_YEAR = BUILD_DATE?.slice(0, 4) ?? '';

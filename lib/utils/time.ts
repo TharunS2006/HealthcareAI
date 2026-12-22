@@ -3,18 +3,41 @@
  * writes it the same way: "2:05 pm", "22 Dec", "22 Dec 2026". Hindi and Marathi
  * say the part of the day before the hour. Digits stay 0 to 9 in every
  * language, as on the instruments and the registers.
+ *
+ * The names of the months and days are the app's own. A browser's differ by
+ * maker and version ("11 Sep" on an iPhone, "11 Sept" in Chrome), and a page
+ * built with one and opened in the other does not hydrate.
  */
 
 import type { Language } from '@/stores/languageStore';
 
 type Moment = string | number | Date | undefined | null;
 
-const LOCALE: Record<Language, string> = { en: 'en-IN', hi: 'hi-IN-u-nu-latn', mr: 'mr-IN-u-nu-latn' };
+const names = (list: string) => list.split(' ');
 
-function format(moment: Moment, language: Language, options: Intl.DateTimeFormatOptions): string {
+const MONTHS: Record<Language, string[]> = {
+    en: names('January February March April May June July August September October November December'),
+    hi: names('जनवरी फ़रवरी मार्च अप्रैल मई जून जुलाई अगस्त सितंबर अक्टूबर नवंबर दिसंबर'),
+    mr: names('जानेवारी फेब्रुवारी मार्च एप्रिल मे जून जुलै ऑगस्ट सप्टेंबर ऑक्टोबर नोव्हेंबर डिसेंबर'),
+};
+
+const MONTHS_SHORT: Record<Language, string[]> = {
+    en: names('Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'),
+    hi: names('जन॰ फ़र॰ मार्च अप्रैल मई जून जुल॰ अग॰ सित॰ अक्टू॰ नव॰ दिस॰'),
+    mr: names('जाने फेब्रु मार्च एप्रि मे जून जुलै ऑग सप्टें ऑक्टो नोव्हें डिसें'),
+};
+
+const WEEKDAYS: Record<Language, string[]> = {
+    en: names('Sunday Monday Tuesday Wednesday Thursday Friday Saturday'),
+    hi: names('रविवार सोमवार मंगलवार बुधवार गुरुवार शुक्रवार शनिवार'),
+    mr: names('रविवार सोमवार मंगळवार बुधवार गुरुवार शुक्रवार शनिवार'),
+};
+
+/** The moment in words, in the device's time zone; nothing for a missing or unreadable one. */
+function write(moment: Moment, words: (d: Date) => string): string {
     if (moment === undefined || moment === null || moment === '') return '';
     const d = new Date(moment);
-    return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(LOCALE[language], options);
+    return Number.isNaN(d.getTime()) ? '' : words(d);
 }
 
 /** "just now", "4 min ago", "2 h ago", "3 days ago". */
@@ -38,35 +61,38 @@ function partOfDay(hour: number, language: 'hi' | 'mr'): string {
     return hour < 4 || hour >= 19 ? 'रात्री' : hour < 6 ? 'पहाटे' : hour < 12 ? 'सकाळी' : hour < 16 ? 'दुपारी' : 'संध्याकाळी';
 }
 
-/** "2:05 pm", "दोपहर 2:05" or "दुपारी 2:05", in the device's time zone. The space does not break at a line end. */
-export function clockTime(moment: Moment, language: Language = 'en'): string {
-    if (language === 'en') return format(moment, language, { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, '\u00A0');
-    if (moment === undefined || moment === null || moment === '') return '';
-    const d = new Date(moment);
-    if (Number.isNaN(d.getTime())) return '';
-    return `${partOfDay(d.getHours(), language)}\u00A0${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
+/** "2:05 pm", "दोपहर 2:05" or "दुपारी 2:05". The space does not break at a line end. */
+export const clockTime = (moment: Moment, language: Language = 'en') => write(moment, d => {
+    const time = `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}`;
+    return language === 'en' ? `${time}\u00A0${d.getHours() < 12 ? 'am' : 'pm'}` : `${partOfDay(d.getHours(), language)}\u00A0${time}`;
+});
 
 /** "22 Dec, 2:05 pm". */
 export const dateTime = (moment: Moment, language: Language = 'en') => [shortDate(moment, language), clockTime(moment, language)].filter(Boolean).join(', ');
 
+/** The year after a date; Marathi puts a comma before it. */
+const withYear = (date: string, d: Date, language: Language) => `${date}${language === 'mr' ? ',' : ''} ${d.getFullYear()}`;
+
 /** "22 Dec 2026". */
-export const fullDate = (moment: Moment, language: Language = 'en') => format(moment, language, { day: 'numeric', month: 'short', year: 'numeric' });
+export const fullDate = (moment: Moment, language: Language = 'en') => write(moment, d => withYear(shortDate(d, language), d, language));
+
+/** "22 December 2026". */
+export const longDate = (moment: Moment, language: Language = 'en') => write(moment, d => withYear(dayMonth(d, language), d, language));
 
 /** "22 Dec". */
-export const shortDate = (moment: Moment, language: Language = 'en') => format(moment, language, { day: 'numeric', month: 'short' });
+export const shortDate = (moment: Moment, language: Language = 'en') => write(moment, d => `${d.getDate()} ${MONTHS_SHORT[language][d.getMonth()]}`);
 
 /** "Dec". */
-export const monthShort = (moment: Moment, language: Language = 'en') => format(moment, language, { month: 'short' });
+export const monthShort = (moment: Moment, language: Language = 'en') => write(moment, d => MONTHS_SHORT[language][d.getMonth()]);
 
 /** "Tuesday". */
-export const dayName = (moment: Moment, language: Language = 'en') => format(moment, language, { weekday: 'long' });
+export const dayName = (moment: Moment, language: Language = 'en') => write(moment, d => WEEKDAYS[language][d.getDay()]);
 
 /** "22 December". */
-export const dayMonth = (moment: Moment, language: Language = 'en') => format(moment, language, { day: 'numeric', month: 'long' });
+export const dayMonth = (moment: Moment, language: Language = 'en') => write(moment, d => `${d.getDate()} ${MONTHS[language][d.getMonth()]}`);
 
 /** "Tuesday, 22 December". */
-export const weekday = (moment: Moment, language: Language = 'en') => format(moment, language, { weekday: 'long', day: 'numeric', month: 'long' });
+export const weekday = (moment: Moment, language: Language = 'en') => write(moment, d => `${dayName(d, language)}, ${dayMonth(d, language)}`);
 
 /** "12 min", "1 h 12 min", "4 h" or "3 days": a duration, not a distance from now. */
 export function duration(ms: number, language: Language = 'en'): string {

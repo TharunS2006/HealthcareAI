@@ -37,6 +37,7 @@ import type { WardType } from '../../types/resources';
 import { WARD_LABELS } from '../../types/resources';
 import { requirementsFor } from '../capacity/requirements';
 import { shortFacilityName as short } from '../utils/shortFacilityName';
+import { clockTime } from '../utils/time';
 import { remapRetiredFacilityIds } from '../data/facilityIds';
 import { REFERRAL_TIMING } from './config';
 
@@ -637,9 +638,6 @@ export function usersAt(directory: readonly StaffUser[], facilityId: string, per
     return directory.filter(u => u.active && u.facilityId === facilityId && can(u.role, permission));
 }
 
-const clock = (iso: string) =>
-    new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
-
 /** "12 min", or "20 s" under a minute, because the simulation's fast clock escalates in seconds. */
 export function formatElapsed(ms: number): string {
     const seconds = Math.max(0, Math.round(ms / 1000));
@@ -692,13 +690,13 @@ export function notificationsFor(ref: ReferralRecord, event: ReferralEvent, dire
                 `${who}, from ${from}${rerouted ? ', rejected by another facility' : ''}. ${clip(ref.reason)}`, me);
         }
         case 'OPEN':
-            return notify(senders, event, ref, 'REFERRAL_SEEN', `${who}. Seen by ${to} at ${clock(event.at)}`, me);
+            return notify(senders, event, ref, 'REFERRAL_SEEN', `${who}. Seen by ${to} at ${clockTime(event.at)}`, me);
         case 'ACKNOWLEDGE':
             return notify(senders, event, ref, 'REFERRAL_ACKNOWLEDGED', `${who}. Acknowledged by ${to}`, me);
         case 'ACCEPT': {
             const r = ref.reservation;
             const bed = r && r.state === 'HELD'
-                ? `${r.label} reserved until ${clock(r.expiresAt)}. Instructions: ${r.handoverInstructions}`
+                ? `${r.label} reserved until ${clockTime(r.expiresAt)}. Instructions: ${r.handoverInstructions}`
                 : ref.capacityOverride
                 ? 'No bed reserved.'
                 : 'Bed not required.';
@@ -719,7 +717,7 @@ export function notificationsFor(ref: ReferralRecord, event: ReferralEvent, dire
         case 'RESERVE_BED':
             return notify(senders, event, ref, 'BED_RESERVED', `${who}. Bed reserved at ${to}: ${ref.reservation?.label ?? ''}`, me);
         case 'MARK_ARRIVED':
-            return notify(senders, event, ref, 'PATIENT_ARRIVED', `${who}. Arrived at ${to} at ${clock(event.at)}`, me);
+            return notify(senders, event, ref, 'PATIENT_ARRIVED', `${who}. Arrived at ${to} at ${clockTime(event.at)}`, me);
         case 'ADMIT':
             return notify(senders, event, ref, 'PATIENT_ADMITTED',
                 `${who}. Admitted at ${to}, ${WARD_LABELS[ref.admittedWard ?? 'GENERAL']} ward`, me);
