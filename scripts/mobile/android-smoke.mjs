@@ -89,12 +89,11 @@ try {
     await diagnose();
     process.exit(1);
 }
-const webview = await device.webView({ pkg: PKG }, { timeout: 120_000 });
-const page = await webview.page();
+let page = null;
 
 /** What the page and the device showed when a step failed: the page's state, the screen, the focus and the logs. */
 async function explain() {
-    const facts = await withTimeout(page.evaluate(() => {
+    const facts = !page ? 'no page: the app\'s web view never appeared' : await withTimeout(page.evaluate(() => {
         const header = document.querySelector('header');
         const style = header && getComputedStyle(header);
         return {
@@ -135,6 +134,9 @@ async function failWith(error) {
 }
 process.on('uncaughtException', failWith);
 process.on('unhandledRejection', failWith);
+
+const webview = await device.webView({ pkg: PKG }, { timeout: 120_000 });
+page = await webview.page();
 
 const pageErrors = [];
 page.on('pageerror', error => pageErrors.push(`${new URL(page.url()).pathname}: ${error.message}`));
@@ -232,14 +234,27 @@ await shot('home');
 const workers = await page.evaluate(async () => (await navigator.serviceWorker?.getRegistrations())?.length ?? 0);
 check(workers === 0, `no service worker in the app (${workers})`);
 
-const relay = await page.evaluate(async url => {
-    try {
-        const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(10_000) });
-        return `${response.status}`;
-    } catch (error) {
-        return String(error);
-    }
-}, RELAY);
+// An emulator's network can come up after the app has started: on one tablet
+// run the page logged net::ERR_ADDRESS_UNREACHABLE (no route to the host yet)
+// for its first 10 s, and this check failed then; under a minute later the
+// host answered (net::ERR_CONNECTION_REFUSED on a port nothing listens on).
+// No passing run logged ERR_ADDRESS_UNREACHABLE at all. So keep trying for up
+// to 90 s. A web view that refuses plain HTTP fails every try
+// (net::ERR_CLEARTEXT_NOT_PERMITTED), so the check still catches that.
+let relay = '';
+let tries = 0;
+for (const started = Date.now(); relay !== '200' && Date.now() - started < 90_000; tries++) {
+    if (tries > 0) await page.waitForTimeout(3000);
+    relay = await page.evaluate(async url => {
+        try {
+            const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(10_000) });
+            return `${response.status}`;
+        } catch (error) {
+            return String(error);
+        }
+    }, RELAY);
+}
+if (tries > 1) console.log(`  the relay check took ${tries} tries`);
 check(relay === '200', `the relay answers over plain HTTP on the LAN (${RELAY}/health: ${relay})`);
 
 // An address with no screen: the app must find it has no such screen and stay
