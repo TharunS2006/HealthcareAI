@@ -3,11 +3,17 @@
  * Administrative View for District Health Officer (DHO) & Medical Superintendents
  * Full Trilingual Localization: English, Marathi (मराठी), and Hindi (हिन्दी)
  *
- * Every figure is computed from the records on this device. The facility tree
- * and the high-risk list were partly drawn by hand — fixed bed counts, and a
- * clinical description chosen by the patient's first name — and are now built
- * from the facility and patient records (components/dashboard/FacilityTree.tsx,
- * lib/analytics/patientSummary.ts). A rate with nothing to measure shows a dash.
+ * The district figures come from the district service, computed from every
+ * record the devices uploaded (GET /api/v1/district/overview). They used to be
+ * counted from the records on this device, so they depended on which device
+ * was looking, and the officer's phone had to hold every patient in the
+ * district; it now holds only the patients the district acts on. When the
+ * service cannot be reached the page keeps its last answer, or falls back to
+ * the same rules over this device's records (lib/analytics/districtFigures.ts)
+ * and says so. The facility tree and the high-risk list are built from the
+ * facility and patient records on this device (components/dashboard/
+ * FacilityTree.tsx, lib/analytics/patientSummary.ts). A rate with nothing to
+ * measure shows "awaiting data".
  */
 
 'use client';
@@ -26,7 +32,6 @@ import { useLanguageStore } from '@/stores/languageStore';
 import { useMeshStatus } from '@/lib/hooks/useMeshStatus';
 import {
     scoreAllFacilities,
-    computeDangerSignTelemetry,
     computeTravelSavings,
 } from '@/lib/analytics/facilityMetrics';
 import Link from 'next/link';
@@ -36,9 +41,12 @@ import { clinicalSummary } from '@/lib/analytics/patientSummary';
 import { districtSuffix } from '@/lib/config/deployment';
 import { PRODUCTION } from '@/lib/config/mode';
 import OfficialHealthContext from '@/components/dashboard/OfficialHealthContext';
-import { isOpenReferral } from '@/lib/referrals/workflow';
 import { useSession } from '@/lib/auth/session';
 import { isDistrictWide, ROLE_LABELS } from '@/lib/auth/permissions';
+import { useDistrictOverview } from '@/lib/hooks/useDistrictOverview';
+import { districtFigures, figuresFromOverview } from '@/lib/analytics/districtFigures';
+import DevicesPanel from '@/components/shared/DevicesPanel';
+import { clockTime, dateTime } from '@/lib/utils/time';
 
 export default function DashboardPage() {
     const session = useSession();
@@ -62,91 +70,105 @@ export default function DashboardPage() {
         loadAll();
     }, [loadPatients, loadReferrals, loadQueue, loadAll]);
 
-    // Aggregate District Metrics
-    const redCount = patients.filter(p => p.triageStatus === 'RED').length;
-    const yellowCount = patients.filter(p => p.triageStatus === 'YELLOW').length;
-    const greenCount = patients.filter(p => p.triageStatus === 'GREEN').length;
+    // District figures: the district service's, over every uploaded record; its
+    // last answer if it cannot be reached now; else the same rules over the
+    // records on this device — and the page says which.
+    const overviewState = useDistrictOverview(districtWide, session?.userId ?? null);
+    const serviceAnswer = overviewState.status === 'ok' ? overviewState : overviewState.status === 'failed' ? overviewState.last : null;
+    const deviceFigures = useMemo(() => districtFigures(patients, referrals, queue, medicines), [patients, referrals, queue, medicines]);
+    const fig = serviceAnswer ? figuresFromOverview(serviceAnswer.overview) : deviceFigures;
+    // 'local': the district service was never asked (no session yet, or a role it does not answer).
+    const source: 'service' | 'stale' | 'device' | 'loading' | 'local' =
+        overviewState.status === 'ok' ? 'service'
+            : serviceAnswer ? 'stale'
+            : overviewState.status === 'loading' ? 'loading'
+            : overviewState.status === 'off' ? 'local'
+            : 'device';
 
-    const pendingRefs = referrals.filter(r => isOpenReferral(r.status)).length;
-    const inTransitCount = referrals.filter(r => r.status === 'ACCEPTED' && Boolean(r.inTransitAt)).length;
-    const waitingQueue = queue.filter(q => q.status === 'WAITING').length;
+    const redCount = fig.triage.red;
+    const pendingRefs = fig.openReferrals;
+    const inTransitCount = fig.inTransit;
+    const waitingQueue = fig.queue.waiting;
 
-    // Collect High Risk Flagged Patients
+    // The action list: the high-risk patients whose records are on this device.
     const highRiskPatients = patients.filter(p => (p.highRiskFlags && p.highRiskFlags.length > 0) || p.triageStatus === 'RED');
 
-    // Derived district analytics — every figure below is computed from the records
-    // actually held on this device, so they move with the data instead of being fixed
-    // display numbers a judge or a DHO could not reconcile against the record list.
     const scorecards = useMemo(() => scoreAllFacilities(facilities), [facilities]);
-    const dangerSigns = useMemo(
-        () => computeDangerSignTelemetry(patients, referrals),
-        [patients, referrals]
-    );
+    const dangerSigns = fig.dangerSigns;
+    // Needs each facility's distance, which only the device has: always from its records.
     const travel = useMemo(
         () => computeTravelSavings(patients, referrals, facilities),
         [patients, referrals, facilities]
     );
 
-    // IPHS quality indicators, measured rather than asserted.
-    // Completion: of referrals that have reached a decision, the share whose
-    // patient was admitted. Still-open referrals are left out of the
-    // denominator rather than counted as failures.
-    const decided = referrals.filter(r => !isOpenReferral(r.status) && r.status !== 'CREATED');
-    const completedRefs = decided.filter(r => ['PATIENT_ARRIVED', 'ADMITTED', 'DISCHARGED'].includes(r.status)).length;
-    const referralCompletionRate = decided.length === 0
-        ? 0
-        : Math.round((completedRefs / decided.length) * 100);
-
-    // Measured from the clock — registration to call — over tokens that were seen.
-    // (Tokens once carried a fixed "estimated wait" by triage colour; nothing measured it.)
-    const consultedQueue = queue.filter(q => q.status === 'COMPLETED' && q.registeredAt && q.calledAt);
-    const waitSamples = consultedQueue
-        .map(q => (new Date(q.calledAt!).getTime() - new Date(q.registeredAt).getTime()) / 60000)
-        .filter(mins => Number.isFinite(mins) && mins >= 0);
-    const avgWaitMinutes = waitSamples.length === 0
-        ? 0
-        : Math.round(waitSamples.reduce((sum, m) => sum + m, 0) / waitSamples.length);
+    // IPHS quality indicators, measured rather than asserted (rules in lib/analytics/districtFigures.ts).
+    const decidedCount = fig.referralsDecided;
+    const completedRefs = fig.referralsCompleted;
+    const referralCompletionRate = fig.referralCompletionPct ?? 0;
+    const avgWaitMinutes = fig.queue.avgWaitMinutes ?? 0;
+    const waitMeasured = fig.queue.avgWaitMinutes !== null;
     // IPHS benchmark for OPD waiting is 30 minutes; score against that, floored at 0.
-    const waitTimeScore = waitSamples.length === 0
+    const waitTimeScore = !waitMeasured
         ? 0
         : Math.max(0, Math.min(100, Math.round(((30 - avgWaitMinutes) / 30) * 100)));
+    const medicineAvailability = fig.medicines.availabilityPct ?? 0;
+    const maternalFollowUpRate = fig.maternal.pct ?? 0;
 
-    const essentialMeds = medicines.filter(m => m.isEssentialIPHS);
-    const medicineAvailability = essentialMeds.length === 0
-        ? 0
-        : Math.round(
-            (essentialMeds.filter(m => m.status === 'ADEQUATE').length / essentialMeds.length) * 100
-        );
+    const through = serviceAnswer?.overview.records_through ?? null;
+    const fetchedAt = serviceAnswer ? new Date(serviceAnswer.fetchedAt) : null;
 
-    const maternalFlagged = patients.filter(p => p.highRiskFlags?.some(f => f.type === 'MATERNAL'));
-    const maternalOnSchedule = maternalFlagged.filter(p =>
-        p.highRiskFlags?.some(f => f.type === 'MATERNAL' && (f.overdueDays ?? 0) <= 0)
-    ).length;
-    const maternalFollowUpRate = maternalFlagged.length === 0
-        ? 0
-        : Math.round((maternalOnSchedule / maternalFlagged.length) * 100);
+    const sourceShort = serviceAnswer
+        ? (isEn ? 'from the district service' : isHi ? 'ज़िला सेवा से' : 'जिल्हा सेवेकडून')
+        : (isEn ? 'from the records on this device' : isHi ? 'इस डिवाइस के अभिलेखों से' : 'या उपकरणावरील नोंदींवरून');
 
     // Localization Dictionary for Dashboard
     const txt = {
         deptTag: isEn ? 'Government of Maharashtra • Public Health Dept' : isHi ? 'महाराष्ट्र सरकार • लोक स्वास्थ्य विभाग' : 'महाराष्ट्र शासन • सार्वजनिक आरोग्य विभाग',
         title: isEn ? `District Health Command${districtSuffix(language)}` : isHi ? `जिला स्वास्थ्य कमांड केंद्र${districtSuffix(language)}` : `जिल्हा आरोग्य कमांड केंद्र${districtSuffix(language)}`,
         subTitle: isEn
-            ? 'Sub-Centres, PHCs, CHCs and the District Hospital — from the records on this device and the referral network'
+            ? 'Sub-Centres, PHCs, CHCs and the District Hospital — district totals from the district service, and the referral network'
             : isHi
-            ? 'उप-केंद्र, प्राथमिक स्वास्थ्य केंद्र (PHC), सामुदायिक स्वास्थ्य केंद्र (CHC) और जिला अस्पताल — इस डिवाइस के अभिलेखों व रेफरल नेटवर्क से'
-            : 'उप-केंद्रे, प्राथमिक आरोग्य केंद्रे (PHC), ग्रामीण रुग्णालये (CHC) आणि जिल्हा रुग्णालय — या उपकरणावरील नोंदी व संदर्भ नेटवर्कमधून',
+            ? 'उप-केंद्र, प्राथमिक स्वास्थ्य केंद्र (PHC), सामुदायिक स्वास्थ्य केंद्र (CHC) और जिला अस्पताल — ज़िला सेवा से ज़िले के आँकड़े, व रेफरल नेटवर्क'
+            : 'उप-केंद्रे, प्राथमिक आरोग्य केंद्रे (PHC), ग्रामीण रुग्णालये (CHC) आणि जिल्हा रुग्णालय — जिल्हा सेवेकडून जिल्ह्याचे आकडे, व संदर्भ नेटवर्क',
         meshOnline: isEn ? 'Mesh Relay Online' : isHi ? 'मेश रिले ऑनलाइन' : 'मेश रिले ऑनलाइन',
         meshStandalone: isEn ? 'Mesh Relay Standalone' : isHi ? 'मेश रिले स्वतंत्र' : 'मेश रिले स्वतंत्र',
         meshConnecting: isEn ? 'Mesh Relay Connecting' : isHi ? 'मेश रिले जुड़ रहा है' : 'मेश रिले जोडत आहे',
 
         // Metrics
         patientsToday: isEn ? 'Patients in System' : isHi ? 'सिस्टम में कुल मरीज' : 'प्रणालीतील एकूण रुग्ण',
-        registeredInSystem: isEn ? 'counted from the records on this device' : isHi ? 'इस डिवाइस के अभिलेखों से गिना गया' : 'या उपकरणावरील नोंदींवरून मोजले',
+        // Where the district figures come from — always said, never assumed.
+        // The newest record the service has received: when it last heard anything, not a promise that nothing is missing.
+        figuresMeta: source === 'service'
+            ? (isEn ? `District service${through ? ` · newest record ${dateTime(through)}` : ''}`
+                : isHi ? `ज़िला सेवा${through ? ` · नवीनतम अभिलेख ${dateTime(through)}` : ''}`
+                : `जिल्हा सेवा${through ? ` · नवीनतम नोंद ${dateTime(through)}` : ''}`)
+            : source === 'stale'
+            ? (isEn ? `District service, at ${clockTime(fetchedAt ?? undefined)}` : isHi ? `ज़िला सेवा, ${clockTime(fetchedAt ?? undefined)} पर` : `जिल्हा सेवा, ${clockTime(fetchedAt ?? undefined)} वाजता`)
+            : source === 'loading'
+            ? (isEn ? 'Asking the district service… (this device meanwhile)' : isHi ? 'ज़िला सेवा से पूछा जा रहा है… (तब तक यह डिवाइस)' : 'जिल्हा सेवेकडे विचारणा सुरू आहे… (तोपर्यंत हे उपकरण)')
+            : (isEn ? 'Records on this device' : isHi ? 'इस डिवाइस के अभिलेख' : 'या उपकरणावरील नोंदी'),
+        figuresNotice: source === 'stale'
+            ? (isEn ? `The district service cannot be reached now: these are its figures from ${clockTime(fetchedAt ?? undefined)}.`
+                : isHi ? `अभी ज़िला सेवा से संपर्क नहीं हो पा रहा: ये ${clockTime(fetchedAt ?? undefined)} के उसके आँकड़े हैं।`
+                : `सध्या जिल्हा सेवेशी संपर्क होत नाही: हे ${clockTime(fetchedAt ?? undefined)} वाजताचे तिचे आकडे आहेत.`)
+            : source === 'device' || source === 'loading'
+            ? (isEn ? `${source === 'loading' ? 'Until the district service answers' : 'The district service could not be reached, so'} these are counted from the records on this device. A district officer's device usually holds only the patients the district acts on (ever RED, high-risk or referred), so the counts may be low and the mix may lean towards urgent cases.`
+                : isHi ? `${source === 'loading' ? 'ज़िला सेवा के उत्तर तक' : 'ज़िला सेवा से संपर्क नहीं हो सका, इसलिए'} ये इस डिवाइस के अभिलेखों से गिने गए हैं। ज़िला अधिकारी के डिवाइस पर आम तौर पर केवल वे मरीज़ रहते हैं जिन पर ज़िले को कार्रवाई करनी है (कभी RED, उच्च जोखिम या रेफर किए गए), इसलिए संख्याएँ कम हो सकती हैं और अनुपात गंभीर मामलों की ओर झुका हो सकता है।`
+                : `${source === 'loading' ? 'जिल्हा सेवेचे उत्तर येईपर्यंत' : 'जिल्हा सेवेशी संपर्क झाला नाही, म्हणून'} हे या उपकरणावरील नोंदींवरून मोजले आहेत. जिल्हा अधिकाऱ्याच्या उपकरणावर सहसा फक्त ज्या रुग्णांवर जिल्ह्याला कारवाई करायची आहे तेच असतात (कधी RED, उच्च जोखमीचे किंवा संदर्भित), त्यामुळे संख्या कमी असू शकतात आणि प्रमाण गंभीर रुग्णांकडे झुकलेले असू शकते.`)
+            : source === 'local'
+            ? (isEn ? 'Counted from the records on this device.' : isHi ? 'इस डिवाइस के अभिलेखों से गिने गए।' : 'या उपकरणावरील नोंदींवरून मोजले.')
+            : null,
+        triageMix: isEn
+            ? `${fig.triage.red} red · ${fig.triage.yellow} yellow · ${fig.triage.green} green`
+            : isHi
+            ? `${fig.triage.red} लाल · ${fig.triage.yellow} पीला · ${fig.triage.green} हरा`
+            : `${fig.triage.red} लाल · ${fig.triage.yellow} पिवळा · ${fig.triage.green} हिरवा`,
+        onThisDevice: isEn ? 'From the records on this device' : isHi ? 'इस डिवाइस के अभिलेखों से' : 'या उपकरणावरील नोंदींवरून',
         pendingReferrals: isEn ? 'Pending Referrals' : isHi ? 'प्रलंबित रेफरल' : 'प्रलंबित संदर्भ सेवा (रेफरल)',
         inTransit: isEn ? `${inTransitCount} In-Transit (102/108)` : isHi ? `${inTransitCount} मार्ग में (१०२/१०८)` : `${inTransitCount} मार्गावर (१०२/१०८)`,
         viewLink: isEn ? 'View →' : isHi ? 'देखें →' : 'पहा →',
         queueLength: isEn ? 'Queue Length (PHC)' : isHi ? 'ओपीडी कतार (PHC)' : 'ओपीडी रांग (PHC)',
-        avgWait: waitSamples.length === 0
+        avgWait: !waitMeasured
             ? (isEn ? 'Avg. Wait Time: no data yet' : isHi ? 'औसत प्रतीक्षा समय: अभी कोई डेटा नहीं' : 'सरासरी प्रतीक्षा वेळ: अद्याप डेटा नाही')
             : (isEn ? `Avg. Wait Time: ${avgWaitMinutes} mins` : isHi ? `औसत प्रतीक्षा समय: ${avgWaitMinutes} मिनट` : `सरासरी प्रतीक्षा वेळ: ${avgWaitMinutes} मिनिटे`),
         highRiskAlerts: isEn ? 'High-Risk Alerts' : isHi ? 'उच्च जोखिम अलर्ट' : 'उच्च जोखीम सूचना',
@@ -238,7 +260,7 @@ export default function DashboardPage() {
 
         // IPHS Quality Indicators
         iphsTitle: isEn ? 'Indian Public Health Standards (IPHS) Quality Indicators' : isHi ? 'भारतीय सार्वजनिक स्वास्थ्य मानक (IPHS) गुणवत्ता सूचकांक' : 'भारतीय सार्वजनिक आरोग्य मानक (IPHS) गुणवत्ता निर्देशांक',
-        iphsSub: isEn ? 'Quality, continuity and accountability, measured from the records on this device' : isHi ? 'गुणवत्ता, निरंतरता व जवाबदेही — इस डिवाइस के अभिलेखों से मापी गई' : 'गुणवत्ता, सातत्य व उत्तरदायित्व — या उपकरणावरील नोंदींवरून मोजलेले',
+        iphsSub: isEn ? `Quality, continuity and accountability, measured ${sourceShort}` : isHi ? `गुणवत्ता, निरंतरता व जवाबदेही — ${sourceShort} मापी गई` : `गुणवत्ता, सातत्य व उत्तरदायित्व — ${sourceShort} मोजलेले`,
         quarterlyTarget: isEn ? 'Quarterly Target: 85%+' : isHi ? 'त्रैमासिक लक्ष्य: ८५%+' : 'त्रैमासिक उद्दिष्ट: ८५%+',
 
         ind1Title: isEn ? 'Referral Completion Rate' : isHi ? 'रेफरल पूर्णता दर' : 'रेफरल पूर्णता दर',
@@ -326,9 +348,12 @@ export default function DashboardPage() {
                         a department portal states the same figures in a table. */}
                     <GovPanel
                         title={isEn ? 'District Health Indicators' : isHi ? 'जिला स्वास्थ्य संकेतक' : 'जिल्हा आरोग्य निर्देशांक'}
-                        meta={txt.registeredInSystem}
+                        meta={txt.figuresMeta}
                         flush
                     >
+                        {txt.figuresNotice && (
+                            <p className="px-3 py-2 text-[12px] bg-amber-50 text-amber-900 border-b border-amber-200" role="status">{txt.figuresNotice}</p>
+                        )}
                         <table className="w-full text-left border-collapse">
                             <thead>
                                 <tr className="bg-[#EDF1F7] text-[#1F3A6E]">
@@ -345,10 +370,10 @@ export default function DashboardPage() {
                             </thead>
                             <tbody className="text-[12.5px]">
                                 {([
-                                    [txt.patientsToday, patients.length, txt.registeredInSystem, null],
+                                    [txt.patientsToday, fig.patients, txt.triageMix, null],
                                     [txt.pendingReferrals, pendingRefs, txt.inTransit, '/referrals'],
                                     [txt.queueLength, waitingQueue, txt.avgWait, '/queue'],
-                                    [txt.highRiskAlerts, highRiskPatients.length,
+                                    [txt.highRiskAlerts, fig.highRiskPatients,
                                         `${redCount} ${isEn ? 'critical' : isHi ? 'गंभीर' : 'गंभीर'}`, '/followup'],
                                 ] as Array<[string, number, string, string | null]>).map((row, i) => (
                                     <tr key={row[0]} className={`border-b border-[#E2E8F1] ${i % 2 === 1 ? 'bg-[#F6F8FB]' : 'bg-white'}`}>
@@ -364,6 +389,56 @@ export default function DashboardPage() {
                             </tbody>
                         </table>
                     </GovPanel>
+
+                    {/* Per facility, from the district service: where the district's figures come from. */}
+                    {serviceAnswer && serviceAnswer.overview.facilities.length > 0 && (
+                        <GovPanel
+                            title={isEn ? 'Facility totals at the district service' : isHi ? 'ज़िला सेवा पर केंद्रवार आँकड़े' : 'जिल्हा सेवेवरील संस्थानिहाय आकडे'}
+                            meta={txt.figuresMeta}
+                            tone="plain"
+                            flush
+                        >
+                            <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={isEn ? 'Facility totals at the district service' : isHi ? 'ज़िला सेवा पर केंद्रवार आँकड़े' : 'जिल्हा सेवेवरील संस्थानिहाय आकडे'}>
+                                <table className="gov-table">
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">{txt.colFacility}</th>
+                                            <th scope="col" className="text-right">{isEn ? 'Patients' : isHi ? 'मरीज़' : 'रुग्ण'}</th>
+                                            <th scope="col" className="text-right">{isEn ? 'Red' : 'लाल'}</th>
+                                            <th scope="col" className="text-right">{isEn ? 'High-risk' : isHi ? 'उच्च जोखिम' : 'उच्च जोखीम'}</th>
+                                            <th scope="col" className="text-right">{isEn ? 'Referred out / in' : isHi ? 'रेफर बाहर / अंदर' : 'संदर्भ बाहेर / आत'}</th>
+                                            <th scope="col" className="text-right">{isEn ? 'Open, incoming' : isHi ? 'खुले, आने वाले' : 'खुले, येणारे'}</th>
+                                            <th scope="col" className="text-right">{isEn ? 'Queue waiting' : isHi ? 'कतार में' : 'रांगेत'}</th>
+                                            <th scope="col" className="text-right">{isEn ? 'Essential drugs' : isHi ? 'आवश्यक दवाएँ' : 'अत्यावश्यक औषधे'}</th>
+                                            <th scope="col" className="text-right">{isEn ? 'Devices (quiet)' : isHi ? 'डिवाइस (शांत)' : 'उपकरणे (शांत)'}</th>
+                                            <th scope="col" className="text-right">{isEn ? 'Not yet sent' : isHi ? 'अभी नहीं भेजे' : 'अद्याप न पाठवलेले'}</th>
+                                            <th scope="col">{isEn ? 'Newest record' : isHi ? 'नवीनतम अभिलेख' : 'नवीनतम नोंद'}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {serviceAnswer.overview.facilities.map(row => (
+                                            <tr key={row.facility_id}>
+                                                <td className="font-semibold text-[#1F3A6E]">{facilities.find(f => f.id === row.facility_id)?.name ?? row.facility_id}</td>
+                                                <td className="text-right tabular-nums">{row.patients}</td>
+                                                <td className="text-right tabular-nums">{row.red}</td>
+                                                <td className="text-right tabular-nums">{row.high_risk}</td>
+                                                <td className="text-right tabular-nums">{row.referrals_out} / {row.referrals_in}</td>
+                                                <td className="text-right tabular-nums">{row.open_referrals_in}</td>
+                                                <td className="text-right tabular-nums">{row.queue_waiting}</td>
+                                                <td className="text-right tabular-nums">{row.essential_medicines_pct === null ? '—' : `${row.essential_medicines_pct}%`}</td>
+                                                <td className="text-right tabular-nums">{row.devices}{row.quiet_devices > 0 ? ` (${row.quiet_devices})` : ''}</td>
+                                                <td className={`text-right tabular-nums ${row.unsent_records > 0 && row.quiet_devices > 0 ? 'font-bold text-red-800' : ''}`}>{row.unsent_records}</td>
+                                                <td className="text-[11px]">{row.last_received_at ? dateTime(row.last_received_at) : '—'}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </GovPanel>
+                    )}
+
+                    {/* Which phones are holding records back, before one is lost. */}
+                    <DevicesPanel />
 
                     {/* Row 2: Facility Hierarchy Tree (Left) & High-Risk Alerts (Right) */}
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -474,13 +549,13 @@ export default function DashboardPage() {
                             <div className="space-y-2">
                                 <div className="flex justify-between text-xs font-bold">
                                     <span className="text-[#1F3A6E]">{txt.ind1Title}</span>
-                                    <span className="text-amber-700">{decided.length === 0 ? txt.awaitingData : `${referralCompletionRate}%`}</span>
+                                    <span className="text-amber-700">{decidedCount === 0 ? txt.awaitingData : `${referralCompletionRate}%`}</span>
                                 </div>
                                 <div className="w-full bg-slate-200 h-2 rounded overflow-hidden">
                                     <div className="bg-[#B45309] h-full rounded" style={{ width: `${referralCompletionRate}%` }} />
                                 </div>
                                 <span className="text-[10px] text-txt-muted">
-                                    {completedRefs} of {decided.length} decided referrals reached the receiving facility ({referrals.length - decided.length} still open)
+                                    {completedRefs} of {decidedCount} decided referrals reached the receiving facility ({pendingRefs} still open)
                                 </span>
                             </div>
 
@@ -489,16 +564,16 @@ export default function DashboardPage() {
                                 <div className="flex justify-between text-xs font-bold">
                                     <span className="text-[#1F3A6E]">{txt.ind2Title}</span>
                                     <span className="text-emerald-700">
-                                        {waitSamples.length === 0 ? txt.awaitingData : `${avgWaitMinutes} mins (${waitTimeScore}%)`}
+                                        {!waitMeasured ? txt.awaitingData : `${avgWaitMinutes} mins (${waitTimeScore}%)`}
                                     </span>
                                 </div>
                                 <div className="w-full bg-slate-200 h-2 rounded overflow-hidden">
                                     <div className="bg-[#15803D] h-full rounded" style={{ width: `${waitTimeScore}%` }} />
                                 </div>
                                 <span className="text-[10px] text-txt-muted">
-                                    {waitSamples.length === 0
+                                    {!waitMeasured
                                         ? txt.noCompletedConsults
-                                        : `${waitSamples.length} consultations vs 30-min IPHS norm`}
+                                        : `${fig.queue.consulted} consultations vs 30-min IPHS norm`}
                                 </span>
                             </div>
 
@@ -506,13 +581,13 @@ export default function DashboardPage() {
                             <div className="space-y-2">
                                 <div className="flex justify-between text-xs font-bold">
                                     <span className="text-[#1F3A6E]">{txt.ind3Title}</span>
-                                    <span className="text-[#1F3A6E]">{essentialMeds.length === 0 ? txt.awaitingData : `${medicineAvailability}%`}</span>
+                                    <span className="text-[#1F3A6E]">{fig.medicines.essentialLines === 0 ? txt.awaitingData : `${medicineAvailability}%`}</span>
                                 </div>
                                 <div className="w-full bg-slate-200 h-2 rounded overflow-hidden">
                                     <div className="bg-[#1F3A6E] h-full rounded" style={{ width: `${medicineAvailability}%` }} />
                                 </div>
                                 <span className="text-[10px] text-txt-muted">
-                                    {essentialMeds.filter(m => m.status === 'ADEQUATE').length} of {essentialMeds.length} IPHS drugs adequate
+                                    {fig.medicines.adequate} of {fig.medicines.essentialLines} IPHS drugs adequate
                                 </span>
                             </div>
 
@@ -520,13 +595,13 @@ export default function DashboardPage() {
                             <div className="space-y-2">
                                 <div className="flex justify-between text-xs font-bold">
                                     <span className="text-[#1F3A6E]">{txt.ind4Title}</span>
-                                    <span className="text-[#1F3A6E]">{maternalFlagged.length === 0 ? txt.awaitingData : `${maternalFollowUpRate}%`}</span>
+                                    <span className="text-[#1F3A6E]">{fig.maternal.flagged === 0 ? txt.awaitingData : `${maternalFollowUpRate}%`}</span>
                                 </div>
                                 <div className="w-full bg-slate-200 h-2 rounded overflow-hidden">
                                     <div className="bg-[#1F3A6E] h-full rounded" style={{ width: `${maternalFollowUpRate}%` }} />
                                 </div>
                                 <span className="text-[10px] text-txt-muted">
-                                    {maternalOnSchedule} of {maternalFlagged.length} ANC recalls on schedule
+                                    {fig.maternal.onSchedule} of {fig.maternal.flagged} ANC recalls on schedule
                                 </span>
                             </div>
                         </div>
@@ -551,7 +626,7 @@ export default function DashboardPage() {
                                 <div className="grid grid-cols-3 gap-3 text-center">
                                     <div className="p-3 bg-slate-50 border border-slate-200 rounded">
                                         <span className="text-[10px] font-bold text-slate-600 uppercase block">{txt.detected}</span>
-                                        <strong className="text-2xl font-black text-[#1F3A6E]">{dangerSigns.dangerSignsDetected}</strong>
+                                        <strong className="text-2xl font-black text-[#1F3A6E]">{dangerSigns.detected}</strong>
                                     </div>
                                     <div className="p-3 bg-slate-50 border border-slate-200 rounded">
                                         <span className="text-[10px] font-bold text-slate-600 uppercase block">{txt.escalated}</span>
@@ -566,7 +641,7 @@ export default function DashboardPage() {
                                 <div className="space-y-2">
                                     <div className="flex justify-between text-xs font-bold">
                                         <span className="text-[#1F3A6E]">{txt.escalationRate}</span>
-                                        <span className="text-[#1F3A6E]">{dangerSigns.dangerSignsDetected === 0 ? txt.awaitingData : `${dangerSigns.escalationRate}%`}</span>
+                                        <span className="text-[#1F3A6E]">{dangerSigns.detected === 0 ? txt.awaitingData : `${dangerSigns.escalationRate}%`}</span>
                                     </div>
                                     <div className="w-full bg-slate-200 h-2 rounded overflow-hidden">
                                         <div className="bg-[#1F3A6E] h-full rounded" style={{ width: `${dangerSigns.escalationRate}%` }} />
@@ -596,7 +671,10 @@ export default function DashboardPage() {
 
                         {/* Travel burden avoided */}
                         <div className="bg-white rounded border border-slate-300 shadow-sm">
-                            <div className="gov-card-header">{txt.travelTitle}</div>
+                            <div className="gov-card-header flex items-center justify-between">
+                                <span>{txt.travelTitle}</span>
+                                <span className="text-[10px] font-normal normal-case text-slate-600">{txt.onThisDevice}</span>
+                            </div>
                             <div className="p-4 space-y-3">
                                 <p className="text-[11px] text-txt-muted leading-relaxed">
                                     {txt.travelSub}

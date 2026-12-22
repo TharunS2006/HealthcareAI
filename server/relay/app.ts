@@ -30,9 +30,10 @@ import type { ReferralRecord } from '../../types/patient';
 import type { NotificationRecord } from '../../types/referral';
 import type { FacilityResources, MaintenanceTicket } from '../../types/resources';
 import { bearer, LOCKOUT_SECONDS, MAX_PIN_FAILURES, signToken, verifyToken } from './auth';
-import type { CachedReferral, RelayStore } from './store';
+import type { CachedPatient, CachedReferral, RelayStore } from './store';
 import { AbdmError, normaliseAbhaNumber, type createAbdmClient } from './abha';
 import { BhashiniError, isBhashiniLanguage, type createBhashiniClient } from './bhashini';
+import { createEscrowKeys, isEscrowBlob, type EscrowKeys } from './escrow';
 
 export interface Identity {
     userId: string;
@@ -64,6 +65,37 @@ export interface RelayOptions {
      * a public PIN. Ignored once any active Super Admin exists.
      */
     bootstrapAdmin?: { pin: string; name?: string } | null;
+    /**
+     * What the device-key escrow pair is derived from (./escrow.ts):
+     * NALAMMESH_VAULT_ESCROW_SECRET, falling back to the token secret (an
+     * evaluation relay only: a production relay will not start without its own).
+     */
+    escrowSecret?: string | null;
+    /**
+     * Secrets the escrow pair was derived from before (NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS,
+     * comma-separated, so a secret may not itself contain a comma): a recovery
+     * copy sealed to an earlier pair still opens, and the device seals a new
+     * one to the current pair once it next opens.
+     */
+    escrowPreviousSecrets?: string[];
+    /**
+     * Which patient records a district officer's or the Super Admin's device
+     * holds (NALAMMESH_DISTRICT_DEVICE_RECORDS, read by districtDeviceRecordsFromEnv):
+     *   'action' (default)  patients ever RED, ever flagged high-risk, or ever
+     *                       referred — the ones the district acts on
+     *   'all'               every patient in the district, as before
+     * District totals no longer need every record on the officer's phone: the
+     * district service computes them (GET /api/v1/district/overview). So a lost
+     * officer's phone no longer carries every identified patient in the district.
+     */
+    districtDeviceRecords?: DistrictDeviceRecords;
+}
+
+export type DistrictDeviceRecords = 'action' | 'all';
+
+/** NALAMMESH_DISTRICT_DEVICE_RECORDS: 'all' keeps the old behaviour; anything else is 'action'. */
+export function districtDeviceRecordsFromEnv(raw: string | undefined): DistrictDeviceRecords {
+    return raw?.trim().toLowerCase() === 'all' ? 'all' : 'action';
 }
 
 /** The account a production relay creates for its first Super Admin. */
@@ -92,7 +124,29 @@ const ABHA_OTP_REQUESTS = 5;
 const ABHA_OTP_WINDOW_SECONDS = 15 * 60;
 const ABHA_VERIFY_ATTEMPTS = 5;
 
-export function createRelay({ store, secret, io, abdm = null, bhashini = null, log = () => undefined, demoAccounts = true, bootstrapAdmin = null }: RelayOptions) {
+/** Recovery requests one user may make in an hour: enough for a facility's phones, not for a sweep. */
+const VAULT_RECOVERIES_PER_HOUR = 20;
+
+export function createRelay({ store, secret, io, abdm = null, bhashini = null, log = () => undefined, demoAccounts = true, bootstrapAdmin = null, escrowSecret = null, escrowPreviousSecrets = [], districtDeviceRecords = 'action' }: RelayOptions) {
+    const escrowFrom = escrowSecret?.trim() || secret;
+    const escrow = escrowFrom ? createEscrowKeys(escrowFrom) : null;
+    // Earlier pairs, by key id: those named as previous and, on an evaluation
+    // relay, the sign-in secret's own once a separate recovery secret is set —
+    // what every device sealed to before it was. Rotating the secret must not
+    // strand a device's only way back into records that may never have reached
+    // the district. A production relay never used the sign-in secret's pair
+    // (it will not start without its own recovery secret), and the district
+    // service can make that pair, so it opens such a copy only if the secret is
+    // named as previous on purpose.
+    const earlierEscrow = new Map<string, EscrowKeys>();
+    const signInPair = demoAccounts && escrowSecret?.trim() && secret ? [secret] : [];
+    for (const old of [...escrowPreviousSecrets, ...signInPair]) {
+        const value = old.trim();
+        if (!value) continue;
+        const keys = createEscrowKeys(value);
+        if (keys.kid !== escrow?.kid) earlierEscrow.set(keys.kid, keys);
+    }
+
     // ── identity ─────────────────────────────────────────────────────────────
 
     /**
@@ -248,6 +302,10 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
             const entry: CachedReferral = { referral: merged, notifications: [...(known?.notifications ?? []), ...fresh].slice(-60), ts: Date.now() };
             await store.putReferral(entry);
             return { ok: true, value: { entry, fresh } } as const;
+        }).then(async result => {
+            // A referred patient is one the district acts on, from now on.
+            if (result.ok) await markDistrictScope(result.value.entry.referral.patientId);
+            return result;
         });
     }
 
@@ -350,7 +408,7 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
 
     // ── patient records: who holds them ──────────────────────────────────────
 
-    type PatientLike = { id: string; registeredAtFacilityId?: unknown };
+    type PatientLike = { id: string; registeredAtFacilityId?: unknown; triageStatus?: unknown; highRiskFlags?: unknown };
 
     /** For each patient, the facilities their referrals came from or went to. */
     async function referralFacilities(): Promise<Map<string, Set<string>>> {
@@ -378,6 +436,35 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
         return patient.registeredAtFacilityId === who.facilityId || Boolean(facilities?.has(who.facilityId));
     }
 
+    /** RED, or flagged high-risk: a patient the district must be able to act on. */
+    function needsDistrictAction(patient: PatientLike): boolean {
+        return patient.triageStatus === 'RED' || (Array.isArray(patient.highRiskFlags) && patient.highRiskFlags.length > 0);
+    }
+
+    /**
+     * Is this record sent to this user's devices? Facility staff: whenever they
+     * may hold it. A district role may read any record, but by default its
+     * devices are sent only those the district acts on — ever RED, ever flagged
+     * high-risk, ever referred — not every patient in the district: totals come
+     * from the district service, and an officer's lost phone would otherwise
+     * carry everyone. NALAMMESH_DISTRICT_DEVICE_RECORDS=all sends them all.
+     */
+    function sentToDevicesOf(who: Identity, entry: Pick<CachedPatient, 'patient' | 'districtScopeAt'>, facilities: Set<string> | undefined): boolean {
+        if (!mayHoldPatient(who, entry.patient, facilities)) return false;
+        if (!isDistrictWide(who.role) || districtDeviceRecords === 'all') return true;
+        return entry.districtScopeAt !== undefined || Boolean(facilities?.size) || needsDistrictAction(entry.patient);
+    }
+
+    /** A patient became one the district acts on (a referral): sticky, under the patient's own lock. */
+    async function markDistrictScope(patientId: string): Promise<void> {
+        if (typeof patientId !== 'string' || !patientId) return;
+        await store.withLock(`patient:${patientId}`, async () => {
+            const entry = (await store.listPatients()).find(e => e.patient.id === patientId);
+            if (!entry || entry.districtScopeAt !== undefined) return;
+            await store.putPatient({ ...entry, districtScopeAt: Date.now() });
+        });
+    }
+
     async function publishPatient(patient: unknown, who: Identity | null): Promise<Result<{ id: string; stale: boolean }>> {
         const p = patient as (PatientLike & { timestamp?: string; updatedAt?: string }) | undefined;
         if (!who) return refuse(who, 'Sign in to share patient records');
@@ -393,20 +480,29 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
         // already has, so a record cannot be moved to another facility by re-sending
         // it with a different one. A record that names no facility (an older build)
         // and is new here is taken as sent.
-        const known = (await store.listPatients()).find(e => e.patient.id === p.id)?.patient as (PatientLike & { timestamp?: string; updatedAt?: string }) | undefined;
+        const knownEntry = (await store.listPatients()).find(e => e.patient.id === p.id);
+        const known = knownEntry?.patient as (PatientLike & { timestamp?: string; updatedAt?: string }) | undefined;
         const subject = known ?? p;
-        if (subject.registeredAtFacilityId !== undefined && !mayHoldPatient(who, subject, (await referralFacilities()).get(p.id))) {
+        const facilities = (await referralFacilities()).get(p.id);
+        if (subject.registeredAtFacilityId !== undefined && !mayHoldPatient(who, subject, facilities)) {
             return refuse(who, 'This patient is registered at another facility, with no referral to yours');
         }
+        const now = Date.now();
+        // Once the district acts on a patient, it keeps their record — even if
+        // this copy, or the newer one kept instead of it, is no longer RED.
+        const districtScopeAt = knownEntry?.districtScopeAt ?? (needsDistrictAction(p) || facilities?.size ? now : undefined);
         // Keep the newer copy: a device that was offline must not replace a
         // record changed elsewhere since with its older one. Accepted, not an
         // error — the sender's outbox has nothing to retry.
         const version = (r: { timestamp?: string; updatedAt?: string }) => patientVersion({ timestamp: r.timestamp ?? '', updatedAt: r.updatedAt });
-        if (known && version(known) > version(p)) return { ok: true, value: { id: p.id, stale: true } };
+        if (knownEntry && known && version(known) > version(p)) {
+            if (districtScopeAt !== undefined && knownEntry.districtScopeAt === undefined) await store.putPatient({ ...knownEntry, districtScopeAt });
+            return { ok: true, value: { id: p.id, stale: true } };
+        }
         // `ts` is when the relay received this change, on the relay's clock like
         // the referral cache and the catch-up cursor, so a device catching up
         // after an edit gets the edit, not only records registered since.
-        await store.putPatient({ patient: p as { id: string }, ts: Date.now() });
+        await store.putPatient({ patient: p as { id: string }, ts: now, ...(districtScopeAt !== undefined ? { districtScopeAt } : {}) });
         return { ok: true, value: { id: p.id, stale: false } };
     }
 
@@ -422,8 +518,11 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
                 .filter(e => e.ts > since && who.facilityId !== null && (e.referral.toFacilityId === who.facilityId || e.referral.fromFacilityId === who.facilityId))
                 .map(e => e.referral.patientId)
         );
+        // A district device's cursor may be past the record's last change when the
+        // patient becomes one the district acts on (referred today, registered last week).
+        const becameTheirs = (e: CachedPatient) => isDistrictWide(who.role) && (e.districtScopeAt ?? 0) > since;
         return (await store.listPatients())
-            .filter(e => (e.ts > since || referredSince.has(e.patient.id)) && mayHoldPatient(who, e.patient as PatientLike, facilities.get(e.patient.id)))
+            .filter(e => (e.ts > since || referredSince.has(e.patient.id) || becameTheirs(e)) && sentToDevicesOf(who, e as CachedPatient & { patient: PatientLike }, facilities.get(e.patient.id)))
             .sort((a, b) => a.ts - b.ts)
             .map(e => e.patient);
     }
@@ -432,10 +531,12 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
     async function emitPatient(patient: PatientLike, exceptSocketId?: string): Promise<void> {
         if (!io) return;
         const facilities = (await referralFacilities()).get(patient.id);
+        const stored = (await store.listPatients()).find(e => e.patient.id === patient.id);
+        const entry = { patient, districtScopeAt: stored?.districtScopeAt };
         for (const peer of io.sockets.sockets.values()) {
             if (peer.id === exceptSocketId) continue;
             const who = peer.data.identity as Identity | null | undefined;
-            if (who && mayHoldPatient(who, patient, facilities)) peer.emit('patient:sync', patient);
+            if (who && sentToDevicesOf(who, entry, facilities)) peer.emit('patient:sync', patient);
         }
     }
 
@@ -483,6 +584,15 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
         result.ok ? res.status(status).json(ok(result.value)) : res.status(result.status).json({ error: result.reason, ...(result.retry ? { retry: true } : {}) });
 
     app.post('/api/auth/login', route(async (req, res) => {
+        // An evaluation build keeps each device's records key under a public
+        // demonstration secret too (lib/security/vault.ts), so it must never
+        // sign real staff in. A production relay signs in only an app that
+        // says it is a production build: an evaluation build says otherwise,
+        // and one from before builds said anything says nothing.
+        if (!demoAccounts && (req.body ?? {}).build !== 'production') {
+            log('Sign-in refused: not a production build of the app', { build: String((req.body ?? {}).build ?? 'unstated') });
+            return res.status(403).json({ error: 'This relay holds real records and signs in only the production build of the app — install the production build' });
+        }
         const result = await signIn(req.body);
         send(res, result, v => v, 200);
     }));
@@ -640,6 +750,45 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
         }
     }));
 
+    // ── device-key recovery (lib/security/vault.ts) ──────────────────────────
+    // The public half of the escrow pair: devices seal a recovery copy of their
+    // records key to it. Public by nature; a device pins it if it must.
+    app.get('/api/vault/escrow-key', (_req, res) => {
+        if (!escrow) return res.status(503).json({ error: 'Device key recovery is not configured on this relay (no secret)' });
+        res.json({ kid: escrow.kid, publicKey: escrow.publicKey });
+    });
+
+    // Open a device's recovery copy for a signed-in member of the device's
+    // facility, or a district role — the same people who may read its records.
+    app.post('/api/vault/recover', route(async (req, res) => {
+        if (!escrow) return res.status(503).json({ error: 'Device key recovery is not configured on this relay (no secret)' });
+        const who = await fromRequest(req);
+        if (!who) return res.status(401).json({ error: 'Sign in to recover this device\'s records' });
+        if (!can(who.role, 'patient:view')) return res.status(403).json({ error: `${who.role} may not open patient records` });
+        const blob = (req.body as { escrow?: unknown } | undefined)?.escrow;
+        if (!isEscrowBlob(blob)) return res.status(400).json({ error: 'Send { escrow } exactly as the device stored it' });
+        if (!isDistrictWide(who.role) && who.facilityId !== blob.facilityId) {
+            log('Device key recovery refused: another facility\'s device', { userId: who.userId, role: who.role, facilityId: who.facilityId, deviceFacility: blob.facilityId, deviceId: blob.deviceId });
+            return res.status(403).json({ error: 'This device holds another facility\'s records' });
+        }
+        const requests = await store.recordPinFailure(`vault-recover:${who.userId}`, 60 * 60);
+        if (requests > VAULT_RECOVERIES_PER_HOUR) return res.status(429).json({ error: 'Too many recovery requests — try again in an hour' });
+        const keys = blob.kid === escrow.kid ? escrow : earlierEscrow.get(blob.kid);
+        if (!keys) {
+            return res.status(409).json({ error: 'This device\'s recovery copy was made for a relay key this relay no longer has (set NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS) — a colleague who has used this device can open it' });
+        }
+        let key: Buffer;
+        try {
+            key = keys.open(blob);
+        } catch {
+            log('Device key recovery refused: the copy does not open', { userId: who.userId, deviceId: blob.deviceId });
+            return res.status(400).json({ error: 'The recovery copy does not open — it was altered, or names another facility' });
+        }
+        log('Device records key recovered', { userId: who.userId, role: who.role, facilityId: blob.facilityId, deviceId: blob.deviceId, ...(keys !== escrow ? { earlierKey: blob.kid } : {}) });
+        res.json({ key: key.toString('base64') });
+        key.fill(0);
+    }));
+
     app.get('/health', (_req, res) => {
         res.json({ status: 'healthy', mode: demoAccounts ? 'evaluation' : 'production', store: store.kind, signIn: secret ? 'enabled' : 'not configured', abha: abdm ? 'configured' : 'not configured', bhashini: bhashini ? 'configured' : 'not configured', sockets: io ? io.sockets.sockets.size : null, uptime: process.uptime() });
     });
@@ -669,6 +818,8 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
                 'POST /api/abha/verify': 'Citizen: { txnId, otp } → { verified, account } (public, throttled)',
                 'POST /api/bhashini/asr': 'Staff: { audio: base64 WAV, language: en|hi|mr, samplingRate } → { text }',
                 'POST /api/bhashini/translate': 'Staff: { text, source, target } → { text }',
+                'GET  /api/vault/escrow-key': 'The public key devices seal a recovery copy of their records key to',
+                'POST /api/vault/recover': 'Staff of the device\'s facility (or a district role): { escrow } → { key } — logged, throttled',
             },
             websocket: io ? 'Socket.IO on this port: referral:publish / referral:catchup / resources|ticket|user:publish, pushes referral:update and friends' : 'Not on this deployment — clients poll /api/referrals/since every 10 s',
         });
@@ -776,5 +927,8 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
         });
     }
 
-    return { app, attachSockets, identify, signIn };
+    /** The recovery key devices seal to, for a build to pin (NEXT_PUBLIC_VAULT_ESCROW_KEY); null with no secret. */
+    const escrowPublicKey = escrow ? { kid: escrow.kid, publicKey: escrow.publicKey } : null;
+
+    return { app, attachSockets, identify, signIn, escrowPublicKey };
 }

@@ -17,6 +17,7 @@ import toast from 'react-hot-toast';
 import Sidebar from '@/components/shared/Sidebar';
 import MobileMenu from '@/components/shared/MobileMenu';
 import GovPanel from '@/components/gov/GovPanel';
+import DevicesPanel from '@/components/shared/DevicesPanel';
 import { useSession } from '@/lib/auth/session';
 import { can, isDistrictWide, ROLE_LABELS } from '@/lib/auth/permissions';
 import { useResourceStore } from '@/stores/resourceStore';
@@ -489,6 +490,9 @@ export default function FacilityResourcesPage() {
                             </GovPanel>
                         </>
                     )}
+
+                    {/* Which of this facility's phones are holding records back, before one is lost. */}
+                    <DevicesPanel facilityId={facilityId} title={`Devices at ${facility?.name ?? 'this facility'} and their unsent records`} />
                 </div>
             </main>
         </div>

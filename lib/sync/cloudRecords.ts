@@ -494,3 +494,208 @@ export async function fetchAllStoreRecords<T>(table: 'patient_records' | 'care_r
     // More than MAX_STORE_PAGES pages: say so rather than pretend this is all.
     return { ok: false, reason: 'error' };
 }
+
+// ── a facility's queue, stock and appointments ──────────────────────────────
+
+/** The facility records a replacement device restores besides its patients. */
+export type FacilityRecordKind = 'queue' | 'stock' | 'appointments';
+
+/** What the three kinds have in common on the wire: an id, the facility that holds it, and a status. */
+export interface FacilityRecordLike {
+    id: string;
+    facilityId: string;
+    status: string;
+}
+
+/**
+ * Upload one OPD queue token, stock line or appointment. Same contract as
+ * uploadPatientRecord: the record goes verbatim, `changedAt` is when the change
+ * was made on this device, and the service keeps the newest copy by it.
+ */
+export function uploadFacilityRecord(kind: FacilityRecordKind, record: FacilityRecordLike, changedAt: string): Promise<UploadOutcome> {
+    return post(`/api/v1/records/${kind}`, {
+        id: record.id,
+        facility_id: record.facilityId,
+        status: record.status,
+        updated_at: changedAt,
+        payload: record,
+    });
+}
+
+type ReadFailure = { ok: false; reason: 'offline' | 'unreachable' | 'timeout' | 'error' | 'forbidden' | 'no-session' };
+
+/** GET a JSON body from the district service, with the same failure reasons as every reader above. */
+async function getJson(path: string): Promise<{ ok: true; data: unknown } | ReadFailure> {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return { ok: false, reason: 'offline' };
+    if (!hasCloudIdentity()) return { ok: false, reason: 'no-session' };
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+        const response = await fetch(reachable(`${reportingBaseUrl()}${path}`), { signal: controller.signal, headers: identityProvider() });
+        if (response.status === 401 || response.status === 403) return { ok: false, reason: 'forbidden' };
+        if (!response.ok) return { ok: false, reason: 'error' };
+        return { ok: true, data: await response.json() };
+    } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return { ok: false, reason: 'timeout' };
+        return { ok: false, reason: 'unreachable' };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+export type FacilityRecordsResult<T> =
+    /** `versions[i]` is when `ids[i]` last changed on a device (ISO). */
+    | { ok: true; total: number; ids: string[]; versions: string[]; records: T[] }
+    | ReadFailure;
+
+/**
+ * One page of a facility's queue tokens, stock lines or appointments at the
+ * district service — only their ids with `idsOnly`. Open to that facility's
+ * staff who manage them (queue:manage, stock:manage, appointments:manage).
+ */
+export async function fetchFacilityRecords<T>(
+    kind: FacilityRecordKind,
+    facilityId: string,
+    { idsOnly = false, offset = 0, limit = 500 }: { idsOnly?: boolean; offset?: number; limit?: number } = {},
+): Promise<FacilityRecordsResult<T>> {
+    const query = new URLSearchParams({ facility_id: facilityId, ids_only: String(idsOnly), offset: String(offset), limit: String(limit) });
+    const got = await getJson(`/api/v1/records/${kind}?${query}`);
+    if (!got.ok) return got;
+    const data = got.data as { total?: unknown; ids?: unknown; updated_at?: unknown; records?: unknown };
+    if (typeof data.total !== 'number' || !Array.isArray(data.ids) || !Array.isArray(data.records)) {
+        return { ok: false, reason: 'error' };
+    }
+    const versions = Array.isArray(data.updated_at) && data.updated_at.length === data.ids.length ? (data.updated_at as string[]) : data.ids.map(() => '');
+    return { ok: true, total: data.total, ids: data.ids as string[], versions, records: data.records as T[] };
+}
+
+// ── device check-ins ─────────────────────────────────────────────────────────
+
+/** What a device says about itself: counts and times, never a record. */
+export interface DeviceReport {
+    device_id: string;
+    pending: number;
+    blocked: number;
+    oldest_pending_at: string | null;
+    last_upload_at: string | null;
+    encrypted: boolean | null;
+    /** The relay holds a recovery copy of this device's records key (null: no vault). */
+    recoverable: boolean | null;
+    app_version: string | null;
+    /** Proves this check-in comes from the device that first used this id (lib/device/deviceId.ts). */
+    device_secret: string;
+}
+
+/** Report this device's backlog to the district service. Never throws; the outcome says whether to try again. */
+export function sendHeartbeat(report: DeviceReport): Promise<UploadOutcome> {
+    return post('/api/v1/devices/heartbeat', report);
+}
+
+/** One device's last check-in, as GET /api/v1/devices returns it. */
+export interface DeviceCheckIn {
+    device_id: string;
+    facility_id: string | null;
+    user_id: string | null;
+    role: string | null;
+    pending: number;
+    blocked: number;
+    oldest_pending_at: string | null;
+    last_upload_at: string | null;
+    encrypted: boolean | null;
+    /** The relay holds a recovery copy of the device's records key (null: no vault, or an older build). */
+    recoverable?: boolean | null;
+    app_version: string | null;
+    reported_at: string;
+    /** Not heard from within quietHours: lost, broken, switched off or out of signal. */
+    quiet: boolean;
+}
+
+export type DevicesResult = { ok: true; quietHours: number; devices: DeviceCheckIn[] } | ReadFailure;
+
+/**
+ * Every device's last check-in, quietest first. A facility's staff see their
+ * own facility's devices; the district roles see all, or one facility's.
+ */
+export async function fetchDevices(facilityId?: string): Promise<DevicesResult> {
+    const got = await getJson(`/api/v1/devices${facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : ''}`);
+    if (!got.ok) return got;
+    const data = got.data as { quiet_hours?: unknown; devices?: unknown };
+    if (typeof data.quiet_hours !== 'number' || !Array.isArray(data.devices)) return { ok: false, reason: 'error' };
+    return { ok: true, quietHours: data.quiet_hours, devices: data.devices as DeviceCheckIn[] };
+}
+
+// ── district totals ──────────────────────────────────────────────────────────
+
+export interface FacilityOverviewRow {
+    facility_id: string;
+    patients: number;
+    red: number;
+    high_risk: number;
+    referrals_out: number;
+    referrals_in: number;
+    open_referrals_in: number;
+    queue_waiting: number;
+    avg_wait_minutes: number | null;
+    essential_medicines_pct: number | null;
+    devices: number;
+    quiet_devices: number;
+    unsent_records: number;
+    last_received_at: string | null;
+}
+
+/**
+ * The command centre's figures, computed by the district service from every
+ * record the devices uploaded (GET /api/v1/district/overview). Counts only:
+ * no name or record is in it.
+ */
+export interface DistrictOverview {
+    generated_at: string;
+    window_days: number;
+    /** When the newest record at the service arrived: how current these figures can be. */
+    records_through: string | null;
+    records: { patients: number; referrals: number; queue_tokens: number; stock_lines: number; appointments: number };
+    triage: { red: number; yellow: number; green: number; unrecorded: number };
+    high_risk_patients: number;
+    maternal_high_risk: number;
+    maternal_followup_on_schedule: number;
+    maternal_followup_on_schedule_pct: number | null;
+    open_referrals: number;
+    in_transit: number;
+    referrals_decided: number;
+    referrals_completed: number;
+    referral_completion_pct: number | null;
+    danger_signs: {
+        detected: number;
+        escalated: number;
+        reached_definitive_care: number;
+        awaiting_escalation: number;
+        in_transit: number;
+        escalation_rate: number;
+        completion_rate: number;
+    };
+    queue: { waiting: number; consulted: number; avg_wait_minutes: number | null };
+    medicines: { essential_lines: number; adequate: number; availability_pct: number | null };
+    activity: { registrations: number; visits: number; referrals_raised: number };
+    devices: {
+        reporting: number;
+        quiet: number;
+        unsent_records: number;
+        unsent_on_quiet_devices: number;
+        oldest_unsent_at: string | null;
+        unencrypted: number;
+    };
+    facilities: FacilityOverviewRow[];
+}
+
+export type DistrictOverviewResult = { ok: true; overview: DistrictOverview } | ReadFailure;
+
+/** District totals from the district service. DHO and Super Admin only (analytics:view). */
+export async function fetchDistrictOverview(days = 7): Promise<DistrictOverviewResult> {
+    const got = await getJson(`/api/v1/district/overview?days=${encodeURIComponent(String(days))}`);
+    if (!got.ok) return got;
+    const data = got.data as Partial<DistrictOverview>;
+    // A malformed body must not render as a district with nothing in it.
+    if (!data.records || !data.triage || !data.danger_signs || !Array.isArray(data.facilities)) return { ok: false, reason: 'error' };
+    return { ok: true, overview: data as DistrictOverview };
+}

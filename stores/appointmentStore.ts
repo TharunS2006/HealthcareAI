@@ -14,6 +14,7 @@ import { getAppointments, saveAppointment, updateAppointmentStatus, saveQueueEnt
 import { v4 as uuidv4 } from 'uuid';
 import { nextTokenNumber } from '@/lib/queue/token';
 import { useQueueStore } from '@/stores/queueStore';
+import { queueAppointment, queueQueueEntry } from '@/lib/sync/outbox';
 
 interface AppointmentStore {
     appointments: Appointment[];
@@ -43,10 +44,13 @@ export const useAppointmentStore = create<AppointmentStore>((set, get) => ({
         }
     },
 
-    addAppointment: async (appt) => {
+    addAppointment: async (booked) => {
+        // Stamped, so the district service and a restoring device keep the newest copy.
+        const appt: Appointment = { ...booked, updatedAt: new Date().toISOString() };
         set(state => ({ appointments: [appt, ...state.appointments.filter(a => a.id !== appt.id)] }));
         try {
             await saveAppointment(appt);
+            void queueAppointment(appt);
             toast.success(`Appointment booked — ${appt.requestedDate}, ${appt.slot}`);
         } catch (error) {
             console.error('Failed to save appointment:', error);
@@ -61,7 +65,7 @@ export const useAppointmentStore = create<AppointmentStore>((set, get) => ({
             appointments: state.appointments.map(a => (a.id === id ? { ...a, status } : a)),
         }));
         try {
-            await updateAppointmentStatus(id, status);
+            void queueAppointment(await updateAppointmentStatus(id, status));
             toast.success(`Appointment ${status.toLowerCase()}`);
         } catch (error) {
             console.error('Failed to update appointment:', error);
@@ -90,6 +94,7 @@ export const useAppointmentStore = create<AppointmentStore>((set, get) => ({
             priority: 'ROUTINE',
             chiefComplaint: `Confirmed appointment — ${appt.department}`,
             status: 'WAITING',
+            updatedAt: new Date().toISOString(),
         };
 
         const previous = get().appointments;
@@ -101,7 +106,8 @@ export const useAppointmentStore = create<AppointmentStore>((set, get) => ({
 
         try {
             await saveQueueEntry(token);
-            await updateAppointmentStatus(appt.id, 'CONVERTED_TO_TOKEN', { tokenId: token.id });
+            void queueQueueEntry(token);
+            void queueAppointment(await updateAppointmentStatus(appt.id, 'CONVERTED_TO_TOKEN', { tokenId: token.id }));
             toast.success(`Checked in — token ${token.tokenNumber} added to the OPD queue`);
             return token.tokenNumber;
         } catch (error) {

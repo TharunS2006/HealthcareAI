@@ -17,6 +17,9 @@
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
+import { requirePinnedEscrowKey } from './vault-escrow-pin.mjs';
+
+requirePinnedEscrowKey('iOS');
 
 const PLIST = new URL('../ios/App/App/Info.plist', import.meta.url);
 

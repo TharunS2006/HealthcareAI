@@ -13,6 +13,8 @@
 #   NEXT_PUBLIC_CHAT_URL        assistant (optional)
 #   NEXT_PUBLIC_MESH_TRANSPORT  "http" for a hosted relay (no websockets)
 #   NEXT_PUBLIC_DEPLOYMENT_MODE "production" for a production app
+#   NEXT_PUBLIC_VAULT_ESCROW_KEY the relay's recovery key; required by a production
+#                               build whose relay is on plain HTTP
 #   NALAMMESH_VERSION_CODE      build number, raised for every App Store or
 #                               TestFlight upload (default 1); the version
 #                               people see is package.json's

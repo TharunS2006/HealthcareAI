@@ -9,7 +9,7 @@
 
 import { createServer } from 'http';
 import { Server as SocketIO } from 'socket.io';
-import { createRelay } from './relay/app';
+import { createRelay, districtDeviceRecordsFromEnv } from './relay/app';
 import { resolveAuthSecret } from './relay/auth';
 import { storeFromEnv } from './relay/store';
 import { abdmConfigFromEnv, createAbdmClient } from './relay/abha';
@@ -54,6 +54,9 @@ const relay = createRelay({
     bootstrapAdmin: mode.bootstrapAdmin,
     abdm: abdmConfig ? createAbdmClient(abdmConfig) : null,
     bhashini: bhashiniConfig ? createBhashiniClient(bhashiniConfig) : null,
+    escrowSecret: process.env.NALAMMESH_VAULT_ESCROW_SECRET ?? null,
+    escrowPreviousSecrets: (process.env.NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS ?? '').split(',').filter(Boolean),
+    districtDeviceRecords: districtDeviceRecordsFromEnv(process.env.NALAMMESH_DISTRICT_DEVICE_RECORDS),
 });
 const httpServer = createServer(relay.app);
 io.attach(httpServer);
@@ -82,4 +85,6 @@ httpServer.on('error', (err: NodeJS.ErrnoException) => {
 
 httpServer.listen(PORT, () => {
     log(`Mesh relay running on port ${PORT}`, { store: store.kind, ...(store.kind === 'file' ? { storeFile: process.env.NALAMMESH_RELAY_STORE_FILE?.trim() } : {}), signIn: secret ? 'enabled' : 'disabled', mode: mode.production ? 'production' : 'evaluation' });
+    // Public by nature: what an APK reaching this relay over plain HTTP pins as NEXT_PUBLIC_VAULT_ESCROW_KEY.
+    if (relay.escrowPublicKey) log('Device recovery key (pin it as NEXT_PUBLIC_VAULT_ESCROW_KEY)', relay.escrowPublicKey);
 });

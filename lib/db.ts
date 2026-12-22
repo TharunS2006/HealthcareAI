@@ -4,9 +4,16 @@
  * directory, facility resources and maintenance log, queue, stock and diagnostics.
  * v6 adds no stores: it re-keys records that name a retired facility id, and
  * repairs databases an abandoned development build left at version 5.
+ *
+ * Records that identify patients are sealed with this device's key when its
+ * vault is open (lib/security/vault.ts): every read and write of those stores
+ * goes through readOne / readAll / writeOne / updateRows below, never straight
+ * to IndexedDB. Reference data (facilities, stock, the staff directory, beds,
+ * maintenance, the audit trail) stays in the clear: the public pages read it
+ * without a sign-in, and it names no patient.
  * @module lib/db */
 
-import { openDB, IDBPDatabase, IDBPTransaction, StoreNames } from 'idb';
+import { openDB, IDBPDatabase, IDBPTransaction, StoreNames, StoreValue } from 'idb';
 import toast from 'react-hot-toast';
 import { Patient, SyncQueueItem, ReferralRecord, VisitRecord } from '@/types/patient';
 import { QueueEntry, MedicineStockItem, DiagnosticOrder, Facility, AuditLogEntry } from '@/types/facility';
@@ -19,6 +26,23 @@ import { SEED_REFERRALS, SEED_NOTIFICATIONS } from '@/lib/data/referralSeed';
 import { SEED_RESOURCES, SEED_MAINTENANCE } from '@/lib/data/resources';
 import { RETIRED_FACILITY_IDS, remapRetiredFacilityIds } from '@/lib/data/facilityIds';
 import { PLACE_NAME_STORES, restorePlaceNames } from '@/lib/data/placeNames';
+import {
+    holdsDemonstrationRecords,
+    isSealedRow,
+    keyIsCurrent,
+    onVaultChange,
+    openRow,
+    replaceVaultFor,
+    sealRow,
+    vaultOwner,
+    vaultState,
+    vaultSummary,
+    VaultLockedError,
+    whileNoOtherTabHoldsTheKey,
+    type VaultUser,
+} from '@/lib/security/vault';
+import { isDistrictWide, type StaffRole } from '@/lib/auth/permissions';
+import { forgetSyncPoints } from '@/lib/sync/syncPoints';
 
 /** Seeded accounts as they were before the demo moved to Sangamner (2026-10-22). */
 const OLD_SEED_STAFF: Record<string, { staffId: string; name: string }> = {
@@ -165,6 +189,9 @@ const DB_NAME = 'nalammesh-rural-db';
  * finds, not from the version number alone.
  */
 const DB_VERSION = 6;
+// A future version whose upgrade rewrites records in an encrypted store must do
+// that after the vault opens, not in the upgrade transaction: the transaction
+// cannot wait for decryption, and sealed rows are skipped there (see below).
 
 type UpgradeTransaction = IDBPTransaction<NalamMeshDB, StoreNames<NalamMeshDB>[], 'versionchange'>;
 
@@ -450,7 +477,8 @@ async function retireFacilityIds(tx: UpgradeTransaction, replaceFacilityList: bo
     for (const name of FACILITY_REFERENCING_STORES) {
         let cursor = await tx.objectStore(name).openCursor();
         while (cursor) {
-            const remapped = remapRetiredFacilityIds(cursor.value);
+            // A sealed row cannot be read here (see DB_VERSION); none exists below v6.
+            const remapped = isSealedRow(cursor.value) ? cursor.value : remapRetiredFacilityIds(cursor.value);
             if (remapped !== cursor.value) await cursor.update(remapped);
             cursor = await cursor.continue();
         }
@@ -476,6 +504,20 @@ async function seedDatabase(db: IDBPDatabase<NalamMeshDB>): Promise<void> {
         if ((await db.count('facilities')) === 0) {
             const tx = db.transaction('facilities', 'readwrite');
             await Promise.all(FACILITY_NETWORK.map(f => tx.store.put(f)));
+            await tx.done;
+        }
+        // An evaluation build served at this address before seeded its demo
+        // roster here, with the public PIN's hash, beside any account made on
+        // the evaluation relay, with whatever PIN someone chose there. A
+        // production build keeps none of them, or anyone could sign in offline
+        // as one. A seeded account is the sign (a production build never makes
+        // one: its accounts' ids come from the Super Admin's screen, or are the
+        // bootstrap admin's): the whole directory goes, once, and the
+        // production relay sends the real one at the next sign-in.
+        const demo = new Set(SEED_USERS.map(u => u.id));
+        if ((await db.getAllKeys('users')).some(id => demo.has(String(id)))) {
+            const tx = db.transaction('users', 'readwrite');
+            await tx.store.clear();
             await tx.done;
         }
         return;
@@ -552,7 +594,8 @@ async function restoreSeededPlaceNames(db: IDBPDatabase<NalamMeshDB>): Promise<v
     for (const name of PLACE_NAME_STORES) {
         let cursor = await tx.objectStore(name).openCursor();
         while (cursor) {
-            const next = restorePlaceNames(name, cursor.value);
+            // A sealed record was written by this build, which never used the generic names.
+            const next = isSealedRow(cursor.value) ? cursor.value : restorePlaceNames(name, cursor.value);
             if (next !== cursor.value) {
                 await cursor.update(next);
                 restored += 1;
@@ -568,15 +611,280 @@ async function restoreSeededPlaceNames(db: IDBPDatabase<NalamMeshDB>): Promise<v
 // Patient Operations
 // -------------------------------------------------------------
 
-export async function savePatient(patient: Patient): Promise<void> {
+// -------------------------------------------------------------
+// Sealed stores
+// -------------------------------------------------------------
+
+/** The stores whose records identify a patient: sealed whenever this device's vault is open. */
+export const SEALED_STORES = ['patients', 'referrals', 'queue', 'diagnostics', 'appointments', 'notifications', 'syncQueue'] as const;
+type SealedStore = (typeof SEALED_STORES)[number];
+type Store = StoreNames<NalamMeshDB>;
+type Value<S extends Store> = StoreValue<NalamMeshDB, S>;
+
+const isSealedStore = (store: string): store is SealedStore => (SEALED_STORES as readonly string[]).includes(store);
+
+/**
+ * Fields kept readable beside a sealed row. The outbox compares a queued
+ * change's id and time inside one transaction (settleSyncItem), where nothing
+ * can be decrypted; a random id and when a change was made name no patient.
+ */
+const CLEAR_FIELDS: Partial<Record<SealedStore, readonly string[]>> = { syncQueue: ['createdAt', 'changeId', 'waitingSince', 'blocked'] };
+
+/** The row to store for `value`: sealed in an encrypted store when the vault is open. */
+async function seal<S extends Store>(store: S, value: Value<S>): Promise<Value<S>> {
+    if (!isSealedStore(store)) return value;
+    return (await sealRow(store, value as Value<S> & { id: string }, CLEAR_FIELDS[store])) as Value<S>;
+}
+
+/** The record a stored row holds. */
+async function unseal<S extends Store>(store: S, raw: Value<S>): Promise<Value<S>> {
+    return isSealedStore(store) ? openRow<Value<S>>(store, raw) : raw;
+}
+
+async function readOne<S extends Store>(store: S, key: string): Promise<Value<S> | undefined> {
     const db = await getDB();
-    await db.put('patients', patient);
+    const raw = await db.get(store, key);
+    return raw === undefined ? undefined : unseal(store, raw);
+}
+
+// ── records that will not open ───────────────────────────────────────────────
+// A row that does not decrypt (damaged, or sealed with a key this device no
+// longer has) is left as it is and out of what is read, so one bad row never
+// makes a whole store look empty or stops the outbox sending the rest. They
+// are counted, by store, for the screen to say so (components/shared/UnsentWarning.tsx).
+
+const unreadable = new Map<string, Set<string>>();
+type UnreadableListener = (count: number) => void;
+const unreadableListeners = new Set<UnreadableListener>();
+
+/** How many stored records this device could not open, as of the last read of each store. */
+export function unreadableRecordCount(): number {
+    let count = 0;
+    unreadable.forEach(ids => (count += ids.size));
+    return count;
+}
+
+export function onUnreadableChange(listener: UnreadableListener): () => void {
+    unreadableListeners.add(listener);
+    return () => unreadableListeners.delete(listener);
+}
+
+function noteUnreadable(store: string, ids: string[]): void {
+    const before = unreadableRecordCount();
+    if (ids.length > 0) unreadable.set(store, new Set(ids));
+    else unreadable.delete(store);
+    const after = unreadableRecordCount();
+    if (after !== before) unreadableListeners.forEach(l => l(after));
+}
+
+async function readAll<S extends Store>(store: S): Promise<Value<S>[]> {
+    const db = await getDB();
+    const rows = await db.getAll(store);
+    if (!isSealedStore(store)) return rows;
+    const opened = await Promise.allSettled(rows.map(row => unseal(store, row)));
+    const records: Value<S>[] = [];
+    const bad: string[] = [];
+    for (let i = 0; i < opened.length; i++) {
+        const result = opened[i];
+        if (result.status === 'fulfilled') records.push(result.value);
+        else if (result.reason instanceof VaultLockedError) throw result.reason;
+        else {
+            bad.push(String((rows[i] as { id?: unknown }).id ?? i));
+            console.error(`[db] ${store}: a record could not be opened and is left out`, result.reason);
+        }
+    }
+    noteUnreadable(store, bad);
+    if (store === 'syncQueue' && bad.length > 0) void markUnreadableQueued(rows.filter((_, i) => opened[i].status === 'rejected'));
+    return records;
+}
+
+/**
+ * A queued change that will not open can never be uploaded. Its row says so
+ * in the clear (`unreadable`), so it is not counted as waiting — it would
+ * otherwise hold the unsent warning up and stop the device being started over
+ * for good. The ciphertext is kept as it is. Only marked by a tab whose key is
+ * the vault's current one: a tab that missed another's start-over cannot open
+ * the new rows either, and that is no proof they are damaged.
+ */
+async function markUnreadableQueued(rows: Value<'syncQueue'>[]): Promise<void> {
+    try {
+        if (!(await keyIsCurrent())) return;
+        const db = await getDB();
+        const tx = db.transaction('syncQueue', 'readwrite');
+        for (const raw of rows) {
+            const now = await tx.store.get(raw.id);
+            if (now && sameRow(now, raw) && !(now as { unreadable?: boolean }).unreadable) await tx.store.put({ ...now, unreadable: true } as never);
+        }
+        await tx.done;
+    } catch (error) {
+        console.warn('[db] could not mark unreadable queued changes:', error);
+    }
+}
+
+/** Sealed first, then written: nothing may be awaited inside an IndexedDB transaction but IndexedDB. */
+async function writeOne<S extends Store>(store: S, value: Value<S>): Promise<void> {
+    const sealed = await seal(store, value);
+    const db = await getDB();
+    await db.put(store, sealed);
+}
+
+/** The same stored row: the same seal (each seal has its own random IV), or the same plain record. */
+function sameRow(a: unknown, b: unknown): boolean {
+    if (a === undefined || b === undefined) return a === b;
+    if (isSealedRow(a) || isSealedRow(b)) return isSealedRow(a) && isSealedRow(b) && a._iv === b._iv && a._ct === b._ct;
+    return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * Read, change and write records in an encrypted store without losing a
+ * change made meanwhile. Decrypting and sealing cannot happen inside a
+ * transaction, so each row is read and changed outside one, then written in
+ * one only if it is still exactly the row that was read; otherwise it is read
+ * again and the change re-applied (three tries). `change` returns the new
+ * record, or null to leave it as it is.
+ *
+ * Resolves to the records as written, by id; a missing id is left out.
+ */
+async function updateRows<S extends Store>(
+    store: S,
+    ids: readonly string[],
+    change: (current: Value<S>) => Value<S> | null,
+): Promise<Map<string, Value<S>>> {
+    const written = new Map<string, Value<S>>();
+    let left = [...new Set(ids)];
+    for (let attempt = 0; attempt < 3 && left.length > 0; attempt++) {
+        const db = await getDB();
+        const plans: { id: string; raw: Value<S>; next: Value<S>; row: Value<S> }[] = [];
+        for (const id of left) {
+            const raw = await db.get(store, id);
+            if (raw === undefined) continue;
+            const next = change(await unseal(store, raw));
+            if (next) plans.push({ id, raw, next, row: await seal(store, next) });
+        }
+        const tx = db.transaction(store, 'readwrite');
+        const raced: string[] = [];
+        for (const plan of plans) {
+            const now = await tx.store.get(plan.id);
+            if (sameRow(now, plan.raw)) {
+                await tx.store.put(plan.row);
+                written.set(plan.id, plan.next);
+            } else if (now !== undefined) {
+                raced.push(plan.id);
+            }
+        }
+        await tx.done;
+        left = raced;
+    }
+    if (left.length > 0) throw new DatabaseError(`${store} ${left.join(', ')} kept changing — not updated`);
+    return written;
+}
+
+/**
+ * Store a record restored from the district service, but only while what this
+ * device holds is still what `wanted` judged: the stored copy is read, judged,
+ * and the new one written only if the stored row has not changed meanwhile
+ * (three tries), like updateRows. A token called or a stock line counted at
+ * the moment of restoring is never put back to the district's older copy.
+ * Resolves to the copy it replaced (undefined: there was none), or null when
+ * it left the record as it is.
+ */
+async function restoreIfStill<S extends 'queue' | 'appointments' | 'medicineStock'>(
+    store: S,
+    record: Value<S>,
+    wanted: (current: Value<S> | undefined) => Promise<boolean>,
+): Promise<{ replaced: Value<S> | undefined } | null> {
+    const id = (record as { id: string }).id;
+    for (let attempt = 0; attempt < 3; attempt++) {
+        const db = await getDB();
+        const raw = await db.get(store, id);
+        let current: Value<S> | undefined;
+        try {
+            current = raw === undefined ? undefined : await unseal(store, raw);
+        } catch (error) {
+            if (error instanceof VaultLockedError) throw error;
+            return null; // held here but will not open: kept as it is, never overwritten
+        }
+        if (!(await wanted(current))) return null;
+        const row = await seal(store, record);
+        const tx = db.transaction(store, 'readwrite');
+        const now = await tx.store.get(id);
+        const same = sameRow(now, raw);
+        if (same) await tx.store.put(row);
+        await tx.done;
+        if (same) return { replaced: current };
+    }
+    return null; // it kept changing here: left as it is, and the next restore looks again
+}
+
+let sealing: Promise<number> | null = null;
+
+/**
+ * Seal every record still stored in the clear: those from before this device
+ * had a vault, and demonstration data seeded since. Runs whenever the vault
+ * opens, in batches, each row only if it is unchanged since it was read — a
+ * record edited meanwhile was written sealed already. Resolves to how many
+ * rows it sealed.
+ */
+export function sealPlaintextRows(): Promise<number> {
+    sealing ??= (async () => {
+        let count = 0;
+        if (vaultState() !== 'unlocked') return count;
+        const db = await getDB();
+        for (const store of SEALED_STORES) {
+            const keys = (await db.getAllKeys(store)) as string[];
+            for (let i = 0; i < keys.length; i += 100) {
+                if (vaultState() !== 'unlocked') return count;
+                const plans: { key: string; raw: unknown; row: unknown }[] = [];
+                for (const key of keys.slice(i, i + 100)) {
+                    const raw = await db.get(store, key);
+                    if (raw === undefined || isSealedRow(raw)) continue;
+                    const row = await sealRow(store, raw as { id: string }, CLEAR_FIELDS[store]);
+                    if (!isSealedRow(row)) return count; // the vault closed or went away meanwhile
+                    plans.push({ key, raw, row });
+                }
+                if (plans.length === 0) continue;
+                const tx = db.transaction(store, 'readwrite');
+                for (const plan of plans) {
+                    const now = await tx.store.get(plan.key);
+                    if (now !== undefined && !isSealedRow(now) && sameRow(now, plan.raw)) {
+                        await tx.store.put(plan.row as never);
+                        count += 1;
+                    }
+                }
+                await tx.done;
+            }
+        }
+        if (count > 0) logger.info('Sealed records stored in the clear on this device', { records: count });
+        return count;
+    })()
+        .catch(error => {
+            logger.error('Sealing records stored in the clear stopped part-way; it resumes at the next unlock', {
+                error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+            });
+            return 0;
+        })
+        .finally(() => {
+            sealing = null;
+        });
+    return sealing;
+}
+
+// The moment the vault opens, what is still in the clear is sealed.
+onVaultChange(state => {
+    if (state === 'unlocked') void sealPlaintextRows();
+});
+
+// -------------------------------------------------------------
+// Patient Operations
+// -------------------------------------------------------------
+
+export async function savePatient(patient: Patient): Promise<void> {
+    await writeOne('patients', patient);
 }
 
 /** Fetch one patient by id. Returns undefined if no such record exists on this device. */
 export async function getPatient(id: string): Promise<Patient | undefined> {
-    const db = await getDB();
-    return await db.get('patients', id);
+    return readOne('patients', id);
 }
 
 /**
@@ -585,19 +893,18 @@ export async function getPatient(id: string): Promise<Patient | undefined> {
  * as empty, never filled in with fictional patients.
  */
 export async function getAllPatients(): Promise<Patient[]> {
-    const db = await getDB();
-    const patients = await db.getAll('patients');
-    return patients;
+    return readAll('patients');
 }
 
 /**
- * Patients not yet acknowledged by a peer, read from the `by-sync` index.
+ * Patients not yet acknowledged by a peer.
  *
- * This is the backlog a device replays once the mesh relay becomes reachable.
+ * Filtered after reading, not from the `by-sync` index: a sealed record has no
+ * readable field to index, and a boolean is not a valid IndexedDB key anyway
+ * (the index query this replaced threw in browsers).
  */
 export async function getUnsyncedPatients(): Promise<Patient[]> {
-    const db = await getDB();
-    return await db.getAllFromIndex('patients', 'by-sync', false as unknown as IDBValidKey);
+    return (await readAll('patients')).filter(p => !p.isSynced);
 }
 
 /** Remove one patient from this device. Does not propagate to peers. */
@@ -611,16 +918,14 @@ export async function deletePatient(id: string): Promise<void> {
 // -------------------------------------------------------------
 
 export async function getAllReferrals(): Promise<ReferralRecord[]> {
-    const db = await getDB();
-    const refs = await db.getAll('referrals');
+    const refs = await readAll('referrals');
     // Normalised on read as well as on migration: a record that arrived from
     // an older device on the mesh must not reach a screen in the old shape.
     return refs.map(normalizeReferral);
 }
 
 export async function getReferral(id: string): Promise<ReferralRecord | undefined> {
-    const db = await getDB();
-    const ref = await db.get('referrals', id);
+    const ref = await readOne('referrals', id);
     return ref ? normalizeReferral(ref) : undefined;
 }
 
@@ -742,9 +1047,8 @@ function auditReferralEvent(ref: ReferralRecord, event: ReferralEvent): Promise<
  * so re-saving the same referral never duplicates one.
  */
 export async function saveReferral(referral: ReferralRecord): Promise<void> {
-    const db = await getDB();
-    const previous: ReferralRecord | undefined = await db.get('referrals', referral.id);
-    await db.put('referrals', referral);
+    const previous: ReferralRecord | undefined = await readOne('referrals', referral.id);
+    await writeOne('referrals', referral);
     const known = new Set((previous?.timeline ?? []).map((e: ReferralEvent) => e.id));
     for (const event of referral.timeline) {
         if (!known.has(event.id)) await auditReferralEvent(referral, event);
@@ -773,33 +1077,28 @@ export async function saveReferral(referral: ReferralRecord): Promise<void> {
  */
 export async function saveNotifications(rows: readonly NotificationRecord[]): Promise<NotificationRecord[]> {
     if (rows.length === 0) return [];
+    // Sealed before the transaction; whether a row exists needs no decrypting.
+    const sealed = await Promise.all(rows.map(row => seal('notifications', row)));
     const db = await getDB();
     const tx = db.transaction('notifications', 'readwrite');
     const added: NotificationRecord[] = [];
-    for (const row of rows) {
-        if (await tx.store.get(row.id)) continue;
-        await tx.store.put(row);
-        added.push(row);
+    for (let i = 0; i < rows.length; i++) {
+        if (await tx.store.get(rows[i].id)) continue;
+        await tx.store.put(sealed[i]);
+        added.push(rows[i]);
     }
     await tx.done;
     return added;
 }
 
 export async function getNotifications(): Promise<NotificationRecord[]> {
-    const db = await getDB();
-    const all = await db.getAll('notifications');
+    const all = await readAll('notifications');
     return all.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
 }
 
 export async function markNotificationsRead(ids: readonly string[]): Promise<void> {
     if (ids.length === 0) return;
-    const db = await getDB();
-    const tx = db.transaction('notifications', 'readwrite');
-    for (const id of ids) {
-        const row = await tx.store.get(id);
-        if (row && !row.is_read) await tx.store.put({ ...row, is_read: true });
-    }
-    await tx.done;
+    await updateRows('notifications', ids, row => (row.is_read ? null : { ...row, is_read: true }));
 }
 
 // -------------------------------------------------------------
@@ -927,15 +1226,29 @@ export async function saveMaintenanceTicket(ticket: MaintenanceTicket, change: s
 // -------------------------------------------------------------
 
 export async function getAppointments(facilityId?: string): Promise<Appointment[]> {
-    const db = await getDB();
-    const all = await db.getAll('appointments');
+    const all = await readAll('appointments');
     return facilityId ? all.filter(a => a.facilityId === facilityId) : all;
+}
+
+export async function getAppointment(id: string): Promise<Appointment | undefined> {
+    return readOne('appointments', id);
+}
+
+/**
+ * Store an appointment restored from the district service — audited as a
+ * restore, not a booking — if `wanted` still holds for the copy stored here.
+ * Resolves to whether it was stored.
+ */
+export async function restoreAppointment(appt: Appointment, wanted: (current: Appointment | undefined) => Promise<boolean> = async () => true): Promise<boolean> {
+    const done = await restoreIfStill('appointments', appt, wanted);
+    if (!done) return false;
+    await logAudit('APPOINTMENT', appt.id, 'RESTORED FROM DISTRICT', { after: { status: appt.status } });
+    return true;
 }
 
 /** Persist a citizen booking and record it in the audit trail. */
 export async function saveAppointment(appt: Appointment): Promise<void> {
-    const db = await getDB();
-    await db.put('appointments', appt);
+    await writeOne('appointments', appt);
     await logAudit('APPOINTMENT', appt.id, 'BOOK', {
         after: { facility: appt.facilityName, date: appt.requestedDate, slot: appt.slot, dept: appt.department },
     });
@@ -944,27 +1257,30 @@ export async function saveAppointment(appt: Appointment): Promise<void> {
 /**
  * Move an appointment through its lifecycle, optionally linking the queue token
  * created when the patient arrives. Throws if the appointment is not found.
+ * Resolves to the appointment as stored, for the upload outbox.
  */
 export async function updateAppointmentStatus(
     id: string,
     status: Appointment['status'],
     patch?: { tokenId?: string }
-): Promise<void> {
-    const db = await getDB();
-    const appt = await db.get('appointments', id);
+): Promise<Appointment> {
+    let previousStatus: Appointment['status'] | undefined;
+    const at = new Date().toISOString();
+    const written = await updateRows('appointments', [id], appt => {
+        previousStatus = appt.status;
+        return { ...appt, status, ...(patch?.tokenId ? { tokenId: patch.tokenId } : {}), updatedAt: at };
+    });
+    const appt = written.get(id);
     // Throw on missing, like the referral/queue mutations: a booking that silently fails
     // to change must not read as confirmed/checked-in on screen while stored otherwise.
     if (!appt) {
         throw new DatabaseError(`Appointment ${id} not found — status not updated to ${status}`);
     }
-    const previousStatus = appt.status;
-    appt.status = status;
-    if (patch?.tokenId) appt.tokenId = patch.tokenId;
-    await db.put('appointments', appt);
     await logAudit('APPOINTMENT', id, `STATUS → ${status}`, {
         before: { status: previousStatus },
         after: { status, ...(patch?.tokenId ? { token: patch.tokenId } : {}) },
     });
+    return appt;
 }
 
 // -------------------------------------------------------------
@@ -972,17 +1288,23 @@ export async function updateAppointmentStatus(
 // -------------------------------------------------------------
 
 export async function getQueueEntries(facilityId?: string): Promise<QueueEntry[]> {
-    const db = await getDB();
-    const entries = await db.getAll('queue');
-    const source = entries;
-    if (!facilityId) return source;
-    return source.filter(q => q.facilityId === facilityId);
+    const entries = await readAll('queue');
+    if (!facilityId) return entries;
+    return entries.filter(q => q.facilityId === facilityId);
+}
+
+export async function getQueueEntry(id: string): Promise<QueueEntry | undefined> {
+    return readOne('queue', id);
 }
 
 /** Persist one OPD queue token. */
 export async function saveQueueEntry(entry: QueueEntry): Promise<void> {
-    const db = await getDB();
-    await db.put('queue', entry);
+    await writeOne('queue', entry);
+}
+
+/** Store a queue token restored from the district service, if `wanted` still holds for the copy stored here. */
+export async function restoreQueueEntry(entry: QueueEntry, wanted: (current: QueueEntry | undefined) => Promise<boolean> = async () => true): Promise<boolean> {
+    return Boolean(await restoreIfStill('queue', entry, wanted));
 }
 
 /**
@@ -996,20 +1318,26 @@ export async function updateQueueStatus(
     id: string,
     status: QueueEntry['status'],
     doctor?: string
-): Promise<void> {
-    const db = await getDB();
-    const q = await db.get('queue', id);
+): Promise<QueueEntry> {
+    let previousStatus: QueueEntry['status'] | undefined;
+    const at = new Date().toISOString();
+    const written = await updateRows('queue', [id], current => {
+        previousStatus = current.status;
+        return {
+            ...current,
+            status,
+            ...(doctor ? { consultingDoctor: doctor } : {}),
+            ...(status === 'IN_CONSULTATION' ? { calledAt: at } : {}),
+            ...(status === 'COMPLETED' ? { completedAt: at } : {}),
+            updatedAt: at,
+        };
+    });
+    const q = written.get(id);
     // Throw rather than return quietly: a token silently failing to move means the board and
     // the stored queue disagree about who has been seen.
     if (!q) {
         throw new DatabaseError(`Queue entry ${id} not found — status not updated to ${status}`);
     }
-    const previousStatus = q.status;
-    q.status = status;
-    if (doctor) q.consultingDoctor = doctor;
-    if (status === 'IN_CONSULTATION') q.calledAt = new Date().toISOString();
-    if (status === 'COMPLETED') q.completedAt = new Date().toISOString();
-    await db.put('queue', q);
     // Token number only, never the patient's name: the audit store is a separate,
     // DHO-readable surface, and entityId already resolves to the queue record that
     // holds the identity. Copying PII across widens exposure for no added traceability.
@@ -1017,6 +1345,7 @@ export async function updateQueueStatus(
         before: { status: previousStatus },
         after: { status, token: q.tokenNumber },
     });
+    return q;
 }
 
 // -------------------------------------------------------------
@@ -1027,6 +1356,26 @@ export async function getAllMedicines(): Promise<MedicineStockItem[]> {
     const db = await getDB();
     const meds = await db.getAll('medicineStock');
     return meds;
+}
+
+export async function getMedicine(id: string): Promise<MedicineStockItem | undefined> {
+    const db = await getDB();
+    return db.get('medicineStock', id);
+}
+
+/**
+ * Store a stock line restored from the district service. Audited as a restore,
+ * not as a count: nobody counted anything on this device.
+ */
+export async function restoreMedicine(medicine: MedicineStockItem, wanted: (current: MedicineStockItem | undefined) => Promise<boolean> = async () => true): Promise<boolean> {
+    const done = await restoreIfStill('medicineStock', medicine, wanted);
+    if (!done) return false;
+    const existing = done.replaced;
+    await logAudit('MEDICINE', medicine.id, 'RESTORED FROM DISTRICT', {
+        ...(existing ? { before: { stock: existing.currentStock, status: existing.status } } : {}),
+        after: { name: medicine.name, stock: medicine.currentStock, status: medicine.status },
+    });
+    return true;
 }
 
 /**
@@ -1047,15 +1396,12 @@ export async function saveMedicine(medicine: MedicineStockItem): Promise<void> {
 
 /** Every diagnostic order on this device. */
 export async function getAllDiagnostics(): Promise<DiagnosticOrder[]> {
-    const db = await getDB();
-    const diags = await db.getAll('diagnostics');
-    return diags;
+    return readAll('diagnostics');
 }
 
 /** Persist a diagnostic order or its result. */
 export async function saveDiagnostic(diagnostic: DiagnosticOrder): Promise<void> {
-    const db = await getDB();
-    await db.put('diagnostics', diagnostic);
+    await writeOne('diagnostics', diagnostic);
 }
 
 // -------------------------------------------------------------
@@ -1084,8 +1430,85 @@ export async function saveFacility(facility: Facility): Promise<void> {
 // -------------------------------------------------------------
 
 export async function addToSyncQueue(item: SyncQueueItem): Promise<void> {
+    // A later change to a record still waiting replaces the queued one, but the
+    // record has been on this device only since the first: keep that time, or
+    // editing a never-sent record would hide how long it has waited.
     const db = await getDB();
-    await db.put('syncQueue', item);
+    const before = await db.get('syncQueue', item.id);
+    const since = [before?.waitingSince, before?.createdAt, item.waitingSince, item.createdAt]
+        .map(t => (t === undefined ? NaN : new Date(t).getTime()))
+        .filter(Number.isFinite);
+    const waitingSince = since.length > 0 ? new Date(Math.min(...since)).toISOString() : undefined;
+    await writeOne('syncQueue', { ...item, ...(waitingSince ? { waitingSince } : {}) });
+}
+
+/**
+ * What the outbox holds, from the fields kept readable beside each sealed
+ * row: counts and times only, so the device check-in and the unsent warning
+ * work while this device's records are locked.
+ */
+export async function syncQueueOverview(): Promise<{ pending: number; blocked: number; unreadable: number; oldestWaitingAt: string | null }> {
+    const db = await getDB();
+    const rows = (await db.getAll('syncQueue')) as Array<Partial<SyncQueueItem> & { unreadable?: boolean }>;
+    let pending = 0;
+    let blocked = 0;
+    let unreadable = 0;
+    let oldest = Infinity;
+    for (const row of rows) {
+        if (row.unreadable) {
+            unreadable += 1;
+            continue;
+        }
+        if (row.blocked || row.blockedReason) blocked += 1;
+        else pending += 1;
+        const t = new Date((row.waitingSince ?? row.createdAt) as string).getTime();
+        if (Number.isFinite(t) && t < oldest) oldest = t;
+    }
+    return { pending, blocked, unreadable, oldestWaitingAt: Number.isFinite(oldest) ? new Date(oldest).toISOString() : null };
+}
+
+/**
+ * The outbox row under `key`, as far as can be told without needing the key:
+ * none, waiting, refused, or one this device cannot open (never uploaded).
+ */
+export async function syncQueueRowState(key: string): Promise<'none' | 'waiting' | 'refused' | 'unreadable'> {
+    const db = await getDB();
+    const raw = (await db.get('syncQueue', key)) as (Partial<SyncQueueItem> & { unreadable?: boolean }) | undefined;
+    if (!raw) return 'none';
+    if (raw.unreadable) return 'unreadable';
+    if (raw.blocked || raw.blockedReason) return 'refused';
+    if (!isSealedRow(raw)) return 'waiting';
+    // Sealed before a refusal was kept readable beside it: open it to tell.
+    try {
+        return (await unseal('syncQueue', raw as Value<'syncQueue'>)).blockedReason ? 'refused' : 'waiting';
+    } catch (error) {
+        return error instanceof VaultLockedError ? 'waiting' : 'unreadable';
+    }
+}
+
+const changeTime = (t: Date | string | undefined): number => (t === undefined ? NaN : new Date(t).getTime());
+
+/**
+ * Settle a queued upload — remove it once the cloud has it, or store its
+ * retry bookkeeping — but only if it is still the change that was sent. A
+ * patient edited again while the upload was on its way has a newer change
+ * under the same key; removing or rewriting that one would lose the edit at
+ * the district service. Resolves to whether the queue was changed.
+ */
+export async function settleSyncItem(sent: Pick<SyncQueueItem, 'id' | 'createdAt' | 'changeId'>, next: SyncQueueItem | null): Promise<boolean> {
+    const row = next ? await seal('syncQueue', next) : null;
+    const db = await getDB();
+    const tx = db.transaction('syncQueue', 'readwrite');
+    const now = await tx.store.get(sent.id);
+    const same = now !== undefined && (now.changeId || sent.changeId
+        ? now.changeId === sent.changeId
+        : changeTime(now.createdAt) === changeTime(sent.createdAt));
+    if (same) {
+        if (row) await tx.store.put(row);
+        else await tx.store.delete(sent.id);
+    }
+    await tx.done;
+    return same;
 }
 
 /**
@@ -1095,8 +1518,7 @@ export async function addToSyncQueue(item: SyncQueueItem): Promise<void> {
  * them out of order could land an older edit on top of a newer one.
  */
 export async function getSyncQueue(): Promise<SyncQueueItem[]> {
-    const db = await getDB();
-    const items = await db.getAll('syncQueue');
+    const items = await readAll('syncQueue');
     return items.sort(
         (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
     );
@@ -1108,10 +1530,140 @@ export async function removeFromSyncQueue(id: string): Promise<void> {
     await db.delete('syncQueue', id);
 }
 
-/** How many records are still waiting on connectivity. Shown to the worker. */
+/** How many records are still waiting on connectivity. Shown to the worker. A queued change that will not open is not one of them. */
 export async function getSyncQueueDepth(): Promise<number> {
     const db = await getDB();
-    return db.count('syncQueue');
+    return waitingRows(await db.getAll('syncQueue'));
+}
+
+// ── starting a device over ───────────────────────────────────────────────────
+
+/** Counted from raw rows: a queued change marked unreadable can never be uploaded, so it holds nothing back. */
+const waitingRows = (rows: unknown[]) => rows.filter(row => !(row as { unreadable?: boolean }).unreadable).length;
+
+/** Stores an evaluation build fills with demonstration data in the clear, cleared when a production build starts its device over. */
+const DEMONSTRATION_STORES = ['medicineStock', 'facilityResources', 'maintenanceLog'] as const;
+
+/**
+ * What stops this device being started over: records waiting to upload, which
+ * exist nowhere else, and — in a production build, which seeds none — lab
+ * orders, which this app does not upload. Counted without opening anything,
+ * so it works while the records are locked.
+ */
+export async function startOverBlockers(): Promise<{ waiting: number; labOrders: number }> {
+    const db = await getDB();
+    const [queued, labOrders] = await Promise.all([db.getAll('syncQueue'), PRODUCTION ? db.count('diagnostics') : Promise.resolve(0)]);
+    return { waiting: waitingRows(queued), labOrders };
+}
+
+/**
+ * A directory entry as a device set up for `owner` may keep it: with the PIN
+ * hash of the owner and of staff posted at the owner's facility only — the
+ * relay's own rule (server/relay/app.ts userFor). A hash is a short PIN to
+ * guess offline, so a device started over for another facility drops the
+ * old facility's.
+ */
+export function asKeptFor(owner: VaultUser, staff: StaffUser): StaffUser {
+    if (!staff.pinHash || staff.id === owner.userId || (owner.facilityId !== null && staff.facilityId === owner.facilityId)) return staff;
+    const { pinHash: _removed, ...rest } = staff;
+    return { ...rest, pinHashWithheld: true };
+}
+
+export interface StartOverUser extends VaultUser {
+    role: StaffRole;
+}
+
+/** Why this device cannot be started over for a user now. */
+export type StartOverRefusal =
+    /** Records not yet at the district service, or lab orders kept only here. */
+    | { kind: 'waiting'; waiting: number; labOrders: number }
+    /** The device belongs to another facility: a district officer moves it. */
+    | { kind: 'other-facility'; facilityId: string }
+    /** A colleague posted here can still open the records. */
+    | { kind: 'colleague'; names: string[] }
+    /** Another tab of the app has the records open. */
+    | { kind: 'open-elsewhere' };
+
+/**
+ * May `user` start this device over? Anyone may claim a device a district
+ * office set up, and a district officer may start any device over (how a
+ * device moves between facilities). A facility's own staff may start its
+ * device over only when no active colleague posted there can still open it:
+ * otherwise that colleague opens it for them. Staff of another facility may
+ * not — a visitor must never be able to clear a facility's device. In every
+ * case, never while anything on it has not reached the district service.
+ */
+export async function startOverCheck(user: StartOverUser): Promise<StartOverRefusal | null> {
+    // An evaluation build's demonstration records, on a production build: none
+    // of it is real, and nobody can open it here (lib/security/vault.ts).
+    if (holdsDemonstrationRecords()) return null;
+    const owner = vaultOwner();
+    if (owner && owner.facilityId !== null && !isDistrictWide(user.role)) {
+        if (owner.facilityId !== user.facilityId) return { kind: 'other-facility', facilityId: owner.facilityId };
+        const users = await getUsers();
+        const names = vaultSummary()
+            .enrolled.filter(id => id !== user.userId)
+            .map(id => users.find(u => u.id === id))
+            .filter((u): u is StaffUser => Boolean(u && u.active && u.facilityId === owner.facilityId))
+            .map(u => u.name);
+        if (names.length > 0) return { kind: 'colleague', names };
+    }
+    const { waiting, labOrders } = await startOverBlockers();
+    if (waiting > 0 || labOrders > 0) return { kind: 'waiting', waiting, labOrders };
+    return null;
+}
+
+/**
+ * Clear this device's encrypted records and set it up again for `user`, who
+ * has just proven `pin`: for a device handed to another facility, set up by a
+ * district officer, or whose staff have all lost their way in. Allowed only
+ * when startOverCheck allows it — checked again in the transaction that
+ * clears, so a record queued a moment before stops it — and while no other
+ * tab of the app holds the key, which could otherwise seal a record with the
+ * old key in between (lib/security/vault.ts whileNoOtherTabHoldsTheKey).
+ * Every record that was here is then at the district service, and the user's
+ * own come back through Restore records and the relay's catch-up, which
+ * starts from the beginning again. In a production build the PIN hashes of
+ * staff the device may no longer keep (those not posted where the new user
+ * is) are removed with them. A production build on a device an evaluation
+ * build used (holdsDemonstrationRecords) clears its demonstration data with no
+ * other condition: nothing on it is real, and nobody can open it here; the
+ * lock screen asks the relay to check the PIN first. Audited.
+ */
+export async function startDeviceOver(user: StartOverUser, pin: string): Promise<{ ok: true } | { ok: false; refusal: StartOverRefusal }> {
+    const refusal = await startOverCheck(user);
+    if (refusal) return { ok: false, refusal };
+    const demonstration = holdsDemonstrationRecords();
+    const outcome = await whileNoOtherTabHoldsTheKey(async () => {
+        const db = await getDB();
+        const tx = db.transaction([...SEALED_STORES, ...DEMONSTRATION_STORES, 'users'], 'readwrite');
+        const waiting = demonstration ? 0 : waitingRows(await tx.objectStore('syncQueue').getAll());
+        const labOrders = PRODUCTION && !demonstration ? await tx.objectStore('diagnostics').count() : 0;
+        if (waiting > 0 || labOrders > 0) {
+            await tx.done;
+            return { ok: false as const, refusal: { kind: 'waiting' as const, waiting, labOrders } };
+        }
+        await Promise.all(SEALED_STORES.map(store => tx.objectStore(store).clear()));
+        // The evaluation build's stock, bed reports and maintenance tickets are
+        // demonstration data too, kept in the clear: they go with its records.
+        if (demonstration) await Promise.all(DEMONSTRATION_STORES.map(store => tx.objectStore(store).clear()));
+        if (PRODUCTION) {
+            const users = tx.objectStore('users');
+            for (const staff of await users.getAll()) {
+                const kept = asKeptFor(user, staff);
+                if (kept !== staff) await users.put(kept);
+            }
+        }
+        await tx.done;
+        SEALED_STORES.forEach(store => noteUnreadable(store, []));
+        forgetSyncPoints();
+        await replaceVaultFor(user, pin);
+        return { ok: true as const };
+    });
+    if (!outcome) return { ok: false, refusal: { kind: 'open-elsewhere' } };
+    if (!outcome.ok) return outcome;
+    await logAudit('SESSION', user.userId, 'DEVICE STARTED OVER', { after: { facilityId: user.facilityId, ...(demonstration ? { cleared: 'evaluation build demonstration data' } : {}) } });
+    return { ok: true };
 }
 
 /**
@@ -1160,6 +1712,9 @@ export async function resetToDefaultSeed(): Promise<void> {
         ...SEED_MAINTENANCE.map(m => tx.objectStore('maintenanceLog').put(m)),
     ]);
     await tx.done;
+    // The seed is written in the clear inside the transaction (fictional data);
+    // sealed straight after when this device's vault is open.
+    await sealPlaintextRows();
 }
 
 // ── inspection ───────────────────────────────────────────────────────────────
@@ -1174,6 +1729,8 @@ export interface StoreSnapshot {
     rows: unknown[];
     /** True when `count` exceeds what `rows` carries. */
     truncated: boolean;
+    /** How many of `rows` are stored encrypted (shown here decrypted). */
+    sealed: number;
 }
 
 /**
@@ -1200,12 +1757,15 @@ export async function inspectStores(limitPerStore = 25): Promise<StoreSnapshot[]
     const snapshots = await Promise.all(
         names.map(async (name) => {
             const count = await db.count(name);
-            const rows = await db.getAll(name, undefined, limitPerStore);
+            const stored = await db.getAll(name, undefined, limitPerStore);
+            // Shown as the records they are; `sealed` says how they are kept.
+            const rows = isSealedStore(name) ? await Promise.all(stored.map(row => unseal(name, row))) : stored;
             return {
                 name: String(name),
                 count,
                 rows: rows as unknown[],
                 truncated: count > rows.length,
+                sealed: stored.filter(isSealedRow).length,
             };
         })
     );

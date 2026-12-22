@@ -22,6 +22,11 @@
  * 2. Delay public pages. Citizen pages are the larger half of the portal and
  *    must render straight from the prerendered HTML, so a path with no
  *    permission attached passes through untouched.
+ *
+ * A guarded page also waits for this device's records to be open
+ * (lib/security/vault.ts): a screen that loaded while they were sealed would
+ * show an empty queue or register, and keep showing it after the PIN. The
+ * PIN prompt itself is components/auth/SessionLock.tsx.
  */
 
 'use client';
@@ -30,6 +35,7 @@ import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuthStore } from '@/stores/authStore';
 import { canAccessRoute, requiredPermissionForRoute } from '@/lib/auth/permissions';
+import { useVaultState } from '@/lib/security/useVaultState';
 
 /** True once the session has been read from storage, so "no session" can be trusted. */
 export function useSessionRestored(): boolean {
@@ -56,6 +62,7 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
     const router = useRouter();
     const role = useAuthStore(s => s.session?.role ?? null);
     const restored = useSessionRestored();
+    const vault = useVaultState();
 
     const required = requiredPermissionForRoute(pathname);
     const permitted = canAccessRoute(role, pathname);
@@ -70,13 +77,22 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
 
     if (required === null) return <>{children}</>;
 
-    if (!restored || !permitted) {
+    // Permitted, but the records it would show are still sealed (or not yet looked at).
+    const recordsWaiting = restored && permitted && (vault === 'pending' || vault === 'locked');
+
+    if (!restored || !permitted || recordsWaiting) {
         // Never render the guarded page while undecided or refused: flashing a
         // district bed board for one frame shows exactly what was not allowed.
         return (
             <div className="flex items-center justify-center py-24 px-4" role="status" aria-live="polite">
                 <p className="text-xs font-semibold text-slate-600">
-                    {!restored ? 'Checking your session…' : 'Not permitted — redirecting…'}
+                    {!restored
+                        ? 'Checking your session…'
+                        : !permitted
+                            ? 'Not permitted — redirecting…'
+                            : vault === 'locked'
+                                ? "This device's records are locked — enter your PIN to open them."
+                                : "Opening this device's records…"}
                 </p>
             </div>
         );

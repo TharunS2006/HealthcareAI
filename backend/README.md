@@ -44,6 +44,11 @@ export:permissions`), so the two cannot drift.
 | POST | `/api/v1/records/referrals` | any signed-in staff | Upload a referral with its clinical payload |
 | GET | `/api/v1/records/incoming?facility_id=` | MO, Hospital Admin — own facility; DHO, Super Admin — any | Patients en route to a facility, most urgent first |
 | GET | `/api/v1/records/patients?facility_id=` | a facility's own staff; DHO, Super Admin — any | The records filed under a facility, paged, ids first (`ids_only`) — how a replacement phone restores its facility's history |
+| POST | `/api/v1/records/queue`, `/stock`, `/appointments` | the facility's own staff; DHO, Super Admin — any | Upload a queue token, stock line or appointment. An older copy never overwrites a newer one, and a record never moves to another facility |
+| GET | `/api/v1/records/queue`, `/stock`, `/appointments` `?facility_id=` | MO — own facility | The facility's records of that kind, paged, ids first (`ids_only`) — how a replacement phone restores them |
+| POST | `/api/v1/devices/heartbeat` | any signed-in staff | A device's check-in: how many records it still holds, since when, how many were refused, whether it encrypts and whether the relay holds a recovery copy of its key. Counts only. It must carry a secret of the device's own (`device_secret`, 32–128 hex characters; without one, 422). The service keeps its SHA-256 from the first check-in and refuses (409) a check-in for that device id with any other; the device then takes a new id and secret. A device row stored before secrets were required is claimed by the first check-in with one, and only by staff of that row's facility or a district role (a row with no facility: a district role only) |
+| GET | `/api/v1/devices?facility_id=` | MO, Hospital Admin, Specialist — own facility; DHO, Super Admin — any | Each device's last check-in: quiet devices still holding records (unsent or refused) first, then the longest silent; marked quiet after `NALAMMESH_DEVICE_QUIET_HOURS` |
+| GET | `/api/v1/district/overview?days=` | DHO, Super Admin | Every figure on the DHO's command centre, computed here from all uploaded records (`app/district.py`). Counts only, never a record |
 | GET | `/api/v1/store` | DHO, Super Admin | Everything the record store holds, newest first (Data Inspector) |
 | GET | `/api/v1/store/records?table=patient_records\|care_referrals` | DHO, Super Admin | Every stored record in one table, paged by id — what the pilot measures on the Data Inspector are computed from |
 | GET | `/api/v1/access-log` | DHO, Super Admin | Who read or uploaded identified records, refused attempts included |
@@ -52,9 +57,12 @@ export:permissions`), so the two cannot drift.
 | GET | `/api/v1/district/summary`, `/api/v1/facilities/{id}/scorecard` | DHO, Super Admin | Aggregates over the de-identified tables |
 | GET | `/api/v1/facilities` | any signed-in staff | Reporting facilities |
 
-The de-identified reporting tables are ready, but **the app does not send to
-them yet**: today the district view in the app is computed on the DHO's device
-from what the relay delivers. Wire a sender before relying on these aggregates.
+The DHO's command centre reads `/api/v1/district/overview`, computed from the
+identified records devices upload. When the service cannot be reached it shows
+its last answer, marked with its age, or failing that the device's own records,
+and says so. The de-identified reporting tables behind `/district/summary` and
+`/scorecard` are still **not fed by the app**: wire a sender before relying on
+those two.
 
 ## Safeguards
 
@@ -67,6 +75,11 @@ from what the relay delivers. Wire a sender before relying on these aggregates.
   been deactivated, moved or re-roled is refused here at once, not when it
   expires (12 hours). Answers are cached for a minute. An unreachable relay
   admits a valid token unless `NALAMMESH_RELAY_CHECK=strict`.
+- **Clocks.** The newer copy of a record wins by the change time the device
+  sent. A time more than five minutes ahead of the service's clock is filed
+  as now, so a phone whose clock runs fast cannot fix its copy in place over
+  every later change. A phone whose clock runs slow still loses to copies
+  with later times; set phones' clocks from the network.
 - **Limits and headers.** Request bodies over `MAX_REQUEST_BYTES` (2 MB) are
   refused with 413, counted as they arrive so a chunked upload cannot slip
   past. Responses are `nosniff`, unframeable and referrer-free; `/api/v1`
@@ -92,6 +105,7 @@ All environment variables; every one is documented in
 | `API_DOCS` | on | `off` |
 | `CHAT_BASE_URL` / `CHAT_MODEL` | unset | A model the department hosts, or leave the assistant offline-only |
 | `CHAT_REQUIRE_SIGN_IN` | false | `true` unless citizens are meant to reach the cloud assistant |
+| `NALAMMESH_DEVICE_QUIET_HOURS` | 24 | Hours without a check-in before a device holding unsent records is flagged |
 
 ## Deployment
 
@@ -115,6 +129,7 @@ The assistant alone can be deployed without the record store —
     npm run verify:records-api         # upload → pre-arrival board, stale replays
     npm run verify:store-api           # Data Inspector totals, ordering, payloads
     npm run verify:access-api          # only relay-signed tokens; facility scope
+    npm run verify:facility-records    # queue, stock, appointments, check-ins, district overview
     npm run verify:backend-hardening   # access log, body limit, headers, docs, revocation
     npm run verify:chat-guard          # redaction, rate limits, sign-in policy
     npm run verify:chat-provider       # provider selection, hosting, failure reporting

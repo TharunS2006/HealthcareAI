@@ -24,6 +24,7 @@ import { flushOutbox } from '@/lib/sync/outbox';
 import { REFERRAL_TIMING } from '@/lib/referrals/config';
 import { can } from '@/lib/auth/permissions';
 import NotificationToaster from '@/components/notifications/NotificationToaster';
+import { onVaultChange } from '@/lib/security/vault';
 
 /**
  * Confirms that a referral reached its destination: when this session belongs
@@ -58,22 +59,31 @@ export default function ReferralRuntime() {
     }, [token]);
 
     useEffect(() => {
+        // Settled, not all-or-nothing: one store that cannot load must not stop the others.
         const loadAll = () =>
-            Promise.all([
+            Promise.allSettled([
                 useDirectoryStore.getState().load(),
                 useReferralStore.getState().loadReferrals(),
                 useResourceStore.getState().load(),
                 useFacilityStore.getState().loadAll(),
             ]);
 
-        // The clock runs only once the stores hold what is on this device; a
-        // sweep over an empty store would do nothing, and one over half-loaded
-        // data could escalate a referral whose acknowledgement has not loaded.
+        // The clock runs, and changes made offline are offered to the relay,
+        // only once this device's referrals are really in memory. A sweep over
+        // an empty store would do nothing, one over half-loaded data could
+        // escalate a referral whose acknowledgement has not loaded, and a push
+        // from an empty list would move the "pushed" mark past every offline
+        // change. Locked records load as nothing, so `loaded` stays false.
         let ready = false;
-        void loadAll().then(() => {
-            ready = true;
+        const whenLoaded = () => {
+            ready = useReferralStore.getState().loaded;
+            if (!ready) return;
             void useReferralStore.getState().sweep();
-        });
+            // The relay may have been reached before the referrals loaded (the
+            // push then did nothing): offer what is waiting now.
+            void useReferralStore.getState().pushPending();
+        };
+        void loadAll().then(whenLoaded);
 
         setIdentityProvider(() => identityHeaders());
 
@@ -101,6 +111,16 @@ export default function ReferralRuntime() {
             if (ready) void useReferralStore.getState().pushPending();
         });
 
+        // Locked records loaded as nothing; the clock and the push wait for the real ones.
+        const stopVault = onVaultChange(state => {
+            if (state === 'locked') {
+                ready = false;
+                useReferralStore.getState().unload();
+            }
+            if (state !== 'unlocked') return;
+            void loadAll().then(whenLoaded);
+        });
+
         const clock = setInterval(() => {
             if (ready) void useReferralStore.getState().sweep();
         }, REFERRAL_TIMING.SWEEP_INTERVAL_MS);
@@ -108,6 +128,7 @@ export default function ReferralRuntime() {
         return () => {
             clearInterval(clock);
             stopTransport();
+            stopVault();
             unsubscribe();
         };
     }, []);

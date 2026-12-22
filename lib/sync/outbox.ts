@@ -17,6 +17,14 @@
  *      and that is surfaced to the worker rather than logged and forgotten.
  *   3. It cannot reorder history. Items upload oldest-change-first, one at a
  *      time, because the server resolves conflicts last-write-wins.
+ *   4. It cannot drop a change made while an upload was on its way. A queued
+ *      item is settled — removed once uploaded, or its retry count stored —
+ *      only while it is still the change that was sent (db.settleSyncItem).
+ *
+ * Besides patients and referrals it carries what a replacement device needs
+ * to pick up a facility's work: OPD queue tokens, medicine stock lines and
+ * appointments. Each is uploaded to the district service under its facility,
+ * and restored from there by lib/sync/restore.ts.
  */
 
 import {
@@ -24,10 +32,22 @@ import {
     getPatient,
     getSyncQueue,
     getSyncQueueDepth,
-    removeFromSyncQueue,
+    settleSyncItem,
+    syncQueueOverview,
+    syncQueueRowState,
 } from '@/lib/db';
 import type { Patient, ReferralRecord, SyncQueueItem } from '@/types/patient';
-import { hasCloudIdentity, uploadCareReferral, uploadPatientRecord } from './cloudRecords';
+import type { MedicineStockItem, QueueEntry } from '@/types/facility';
+import type { Appointment } from '@/types/appointment';
+import { initVault, onVaultChange, vaultState } from '@/lib/security/vault';
+import {
+    hasCloudIdentity,
+    uploadCareReferral,
+    uploadFacilityRecord,
+    uploadPatientRecord,
+    type FacilityRecordKind,
+    type UploadOutcome,
+} from './cloudRecords';
 
 /** Backoff: 5s, 15s, 45s, … capped at 5 min so a long outage stays cheap but responsive. */
 const BASE_DELAY_MS = 5000;
@@ -72,7 +92,15 @@ export async function getOutboxDepth(): Promise<number> {
 
 // ── enqueueing ───────────────────────────────────────────────────────────────
 
-async function enqueue(item: SyncQueueItem): Promise<void> {
+/** A fresh id for one queued change. */
+function newChangeId(): string {
+    const c = globalThis.crypto;
+    if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function enqueue(queued: Omit<SyncQueueItem, 'changeId'>): Promise<void> {
+    const item: SyncQueueItem = { ...queued, changeId: newChangeId() };
     try {
         await addToSyncQueue(item);
         await notify();
@@ -132,6 +160,69 @@ export async function queueReferral(referral: ReferralRecord): Promise<void> {
     }
 }
 
+/** The facility records the outbox carries, by their queue kind. */
+const FACILITY_KINDS = {
+    QUEUE: { kind: 'queue', key: 'queue', label: 'OPD queue token' },
+    MEDICINE: { kind: 'stock', key: 'stock', label: 'Stock count' },
+    APPOINTMENT: { kind: 'appointments', key: 'appointment', label: 'Appointment' },
+} as const satisfies Partial<Record<NonNullable<SyncQueueItem['entityType']>, { kind: FacilityRecordKind; key: string; label: string }>>;
+
+type FacilityEntity = keyof typeof FACILITY_KINDS;
+const isFacilityEntity = (t: SyncQueueItem['entityType']): t is FacilityEntity => Boolean(t && t in FACILITY_KINDS);
+
+/** The queue key of an entity: one pending upload per record, carrying its latest version. */
+function queueKey(entityType: SyncQueueItem['entityType'], entityId: string): string {
+    if (entityType === 'REFERRAL') return `referral:${entityId}`;
+    if (isFacilityEntity(entityType)) return `${FACILITY_KINDS[entityType].key}:${entityId}`;
+    return `patient:${entityId}`;
+}
+
+/** When a facility record was last changed: its own stamp, else now. */
+function changedAt(record: { updatedAt?: string }): string {
+    const t = record.updatedAt ? Date.parse(record.updatedAt) : NaN;
+    return Number.isFinite(t) ? new Date(t).toISOString() : new Date().toISOString();
+}
+
+/**
+ * Queue an OPD queue token for the district service, so a replacement device
+ * at this facility can restore the day's queue. Repeated changes to one token
+ * collapse into one pending upload, as patients do.
+ */
+export function queueQueueEntry(entry: QueueEntry): Promise<void> {
+    return enqueue({
+        id: queueKey('QUEUE', entry.id),
+        patientId: entry.patientId,
+        entityType: 'QUEUE',
+        data: entry,
+        retryCount: 0,
+        createdAt: changedAt(entry),
+    });
+}
+
+/** Queue a medicine stock line: the count a replacement device must not start again from zero. */
+export function queueStockLine(item: MedicineStockItem): Promise<void> {
+    return enqueue({
+        id: queueKey('MEDICINE', item.id),
+        patientId: '',
+        entityType: 'MEDICINE',
+        data: item,
+        retryCount: 0,
+        createdAt: changedAt(item),
+    });
+}
+
+/** Queue an appointment, so bookings made on this device survive its loss. */
+export function queueAppointment(appt: Appointment): Promise<void> {
+    return enqueue({
+        id: queueKey('APPOINTMENT', appt.id),
+        patientId: appt.patientId,
+        entityType: 'APPOINTMENT',
+        data: appt,
+        retryCount: 0,
+        createdAt: changedAt(appt),
+    });
+}
+
 /** Where a record has got to on its way to the district cloud. */
 export type UploadStatus =
     /** Still on this device, waiting for connectivity or its next retry. */
@@ -155,17 +246,80 @@ export async function uploadStatusOf(
     entityType: SyncQueueItem['entityType'],
     entityId: string
 ): Promise<UploadStatus> {
-    const key = `${entityType === 'REFERRAL' ? 'referral' : 'patient'}:${entityId}`;
+    const key = queueKey(entityType, entityId);
     try {
-        const item = (await getSyncQueue()).find((i) => i.id === key);
-        if (!item) return 'UPLOADED';
-        return item.blockedReason ? 'BLOCKED' : 'PENDING';
+        // From the row itself, not the list of those that open: a queued change
+        // this device cannot open never uploaded, and must not read as uploaded.
+        const state = await syncQueueRowState(key);
+        return state === 'none' ? 'UPLOADED' : state === 'refused' ? 'BLOCKED' : state === 'waiting' ? 'PENDING' : 'UNKNOWN';
     } catch {
         return 'UNKNOWN';
     }
 }
 
+// ── what is waiting ──────────────────────────────────────────────────────────
+
+const LAST_UPLOAD_KEY = 'nalammesh-last-upload-at';
+
+/** When this device last got a record to the district service (ISO), or null if never. */
+export function lastUploadAt(): string | null {
+    try {
+        const stored = localStorage.getItem(LAST_UPLOAD_KEY);
+        return stored && Number.isFinite(Date.parse(stored)) ? stored : null;
+    } catch {
+        return null;
+    }
+}
+
+function noteUpload(at: Date = new Date()): void {
+    try {
+        localStorage.setItem(LAST_UPLOAD_KEY, at.toISOString());
+    } catch {
+        /* private mode: the check-in reports no upload time */
+    }
+}
+
+/** What the outbox is holding: the numbers the device check-in and the unsent warning show. */
+export interface OutboxSummary {
+    /** Waiting for a network or their next retry. */
+    pending: number;
+    /** Refused by the district service; kept on the device. */
+    blocked: number;
+    /** When the oldest record still on this device only was changed (ISO), or null. */
+    oldestPendingAt: string | null;
+    lastUploadAt: string | null;
+}
+
+/**
+ * Read from the fields kept readable beside each queued change, so it works
+ * while this device's records are locked. `oldestPendingAt` is when the
+ * longest-waiting record first had a change waiting, not its latest change.
+ * Null only when storage cannot be read at all.
+ */
+export async function outboxSummary(): Promise<OutboxSummary | null> {
+    try {
+        const overview = await syncQueueOverview();
+        return {
+            pending: overview.pending,
+            blocked: overview.blocked,
+            oldestPendingAt: overview.oldestWaitingAt,
+            lastUploadAt: lastUploadAt(),
+        };
+    } catch {
+        return null;
+    }
+}
+
 // ── flushing ─────────────────────────────────────────────────────────────────
+
+/** Send one queued item the way its kind goes. */
+function upload(item: SyncQueueItem, changeTime: string): Promise<UploadOutcome> {
+    if (item.entityType === 'REFERRAL') return uploadCareReferral(item.data as ReferralRecord, changeTime);
+    if (isFacilityEntity(item.entityType)) {
+        return uploadFacilityRecord(FACILITY_KINDS[item.entityType].kind, item.data as QueueEntry | MedicineStockItem | Appointment, changeTime);
+    }
+    return uploadPatientRecord(item.data as Patient, changeTime);
+}
 
 let flushing = false;
 /**
@@ -193,6 +347,9 @@ export async function flushOutbox(): Promise<number> {
     // record. They stay queued, untouched, and go up on the first flush after a
     // sign-in — ReferralRuntime flushes when the session changes.
     if (!hasCloudIdentity()) return 0;
+    // The queue is sealed and the key is not in memory: nothing can be read to
+    // send. The next PIN opens it, and the vault's opening flushes (SocketInit).
+    if (vaultState() === 'locked') return 0;
 
     flushing = true;
     let sent = 0;
@@ -205,14 +362,12 @@ export async function flushOutbox(): Promise<number> {
         );
 
         for (const item of due) {
-            const changedAt = new Date(item.createdAt).toISOString();
-            const outcome =
-                item.entityType === 'REFERRAL'
-                    ? await uploadCareReferral(item.data as ReferralRecord, changedAt)
-                    : await uploadPatientRecord(item.data as Patient, changedAt);
+            const outcome = await upload(item, new Date(item.createdAt).toISOString());
 
             if (outcome.ok) {
-                await removeFromSyncQueue(item.id);
+                // Only this change leaves the queue: an edit queued meanwhile stays, and goes next.
+                await settleSyncItem(item, null);
+                noteUpload();
                 sent += 1;
                 continue;
             }
@@ -224,10 +379,11 @@ export async function flushOutbox(): Promise<number> {
                 // throwing the record away would destroy both the evidence and the
                 // patient's hand-off. It is retried on the next app start, which is
                 // when a corrected build would reach the device.
-                await addToSyncQueue({
+                await settleSyncItem(item, {
                     ...item,
                     retryCount: item.retryCount + 1,
                     blockedReason: outcome.detail,
+                    blocked: true,
                     lastError: outcome.reason,
                 });
                 console.error(
@@ -239,7 +395,7 @@ export async function flushOutbox(): Promise<number> {
 
             // Retryable. Stop the whole pass on a connectivity failure rather than
             // hammering a dead endpoint once per queued record.
-            await addToSyncQueue({
+            await settleSyncItem(item, {
                 ...item,
                 retryCount: item.retryCount + 1,
                 nextAttemptAt: new Date(now + backoffMs(item.retryCount)).toISOString(),
@@ -268,7 +424,11 @@ export async function flushOutbox(): Promise<number> {
  * not see this case and to phone ahead instead.
  */
 function reportRejection(item: SyncQueueItem, detail: string): void {
-    const what = item.entityType === 'REFERRAL' ? 'Referral' : 'Patient record';
+    const what = item.entityType === 'REFERRAL'
+        ? 'Referral'
+        : isFacilityEntity(item.entityType)
+            ? FACILITY_KINDS[item.entityType].label
+            : 'Patient record';
     void import('react-hot-toast')
         .then(({ default: toast }) => {
             toast.error(
@@ -289,8 +449,8 @@ async function retryBlocked(): Promise<void> {
     try {
         const blocked = (await getSyncQueue()).filter((item) => item.blockedReason);
         for (const item of blocked) {
-            const { blockedReason, ...rest } = item;
-            await addToSyncQueue({ ...rest, nextAttemptAt: undefined });
+            const { blockedReason, blocked: _blocked, ...rest } = item;
+            await settleSyncItem(item, { ...rest, nextAttemptAt: undefined });
         }
         if (blocked.length > 0) {
             console.info(`[outbox] retrying ${blocked.length} previously refused record(s)`);
@@ -320,11 +480,22 @@ export function startOutbox(): () => void {
     const sweep = window.setInterval(() => void flushOutbox(), SWEEP_INTERVAL_MS);
     window.addEventListener('online', onOnline);
 
-    void retryBlocked().then(() => flushOutbox());
+    // Once per start, when the queue can be read: at once on a device without a
+    // vault, else the first time its vault opens.
+    let retried = false;
+    const retryOnce = () => {
+        const state = vaultState();
+        if (retried || state === 'locked' || state === 'pending') return;
+        retried = true;
+        void retryBlocked().then(() => flushOutbox());
+    };
+    const stopWatching = onVaultChange(retryOnce);
+    void initVault().then(retryOnce).catch(() => undefined);
 
     return () => {
         window.removeEventListener('online', onOnline);
         window.clearInterval(sweep);
+        stopWatching();
         started = false;
     };
 }

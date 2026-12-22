@@ -24,6 +24,7 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { logAudit, setCurrentActor } from '@/lib/db';
 import { clearIdleClock, resetIdleClock } from '@/lib/auth/idleLock';
+import { lockVault } from '@/lib/security/vault';
 import type { FacilityType } from '@/types/patient';
 import type { StaffRole } from '@/lib/auth/permissions';
 
@@ -113,6 +114,8 @@ export const useAuthStore = create<AuthState>()(
                 if (previous) void logAudit('SESSION', previous.userId, 'SIGN OUT', { after: { role: previous.role } });
                 attribute(null);
                 clearIdleClock();
+                // The key to this device's records goes with the session.
+                lockVault();
                 set({ session: null });
             },
         }),

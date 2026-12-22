@@ -17,11 +17,24 @@ import { relayBaseUrl } from '@/lib/socket';
 import { blockedAsMixedContent } from '@/lib/cloudEndpoint';
 import { PIN_PATTERN, verifyPin } from './pin';
 import type { StaffUser } from './users';
+import { PRODUCTION } from '@/lib/config/mode';
+
+/**
+ * Which build is asking. A production relay refuses an evaluation build
+ * (server/relay/app.ts): that build keeps every device's records key under a
+ * public demonstration secret, and must never be used with real staff.
+ */
+const BUILD = PRODUCTION ? 'production' : 'evaluation';
 
 export type SignInResult =
     | { ok: true; mode: 'NETWORK'; token: string; expiresAt: number }
     | { ok: true; mode: 'OFFLINE' }
-    | { ok: false; message: string };
+    /**
+     * `cannot-check`: no relay, and this device holds no PIN hash to check
+     * against — the PIN was neither accepted nor refused. Every other failure
+     * is a refusal.
+     */
+    | { ok: false; message: string; code?: 'cannot-check' };
 
 const LOCAL_MAX_FAILURES = 5;
 const LOCAL_LOCKOUT_MS = 5 * 60 * 1000;
@@ -70,7 +83,7 @@ export async function relaySignIn(userId: string, pin: string, timeoutMs = 6000)
         const response = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId, pin }),
+            body: JSON.stringify({ userId, pin, build: BUILD }),
             signal: controller.signal,
         });
         const body = (await response.json().catch(() => ({}))) as { token?: string; expiresAt?: number; error?: string };
@@ -103,6 +116,7 @@ async function checkOnThisDevice(user: StaffUser, pin: string): Promise<SignInRe
     if (!user.pinHash) {
         return {
             ok: false,
+            code: 'cannot-check',
             message: user.pinHashWithheld
                 ? 'This device cannot check your PIN offline — you are not posted at its facility. Sign in while connected to the network.'
                 : 'No PIN has been set for this account — ask the Super Admin to set one',
@@ -130,7 +144,9 @@ async function checkOnThisDevice(user: StaffUser, pin: string): Promise<SignInRe
  * fresh token comes back with the unlock); its refusal is final. With no
  * relay, the device checks the PIN against its own copy of the user — and a
  * user whose PIN hash this device does not hold (a district officer, the Super
- * Admin, someone posted elsewhere) cannot unlock offline, only sign out.
+ * Admin, someone posted elsewhere) cannot unlock offline, only sign out. (Their
+ * own copy of the records key, if they have one here, may still open the
+ * records after a reload — never an idle lock: components/auth/SessionLock.tsx.)
  */
 export async function unlockWithPin(userId: string, pin: string, deviceCopy: StaffUser | undefined): Promise<SignInResult> {
     if (!PIN_PATTERN.test(pin)) return { ok: false, message: 'Enter your 4–6 digit PIN' };
@@ -145,6 +161,7 @@ export async function unlockWithPin(userId: string, pin: string, deviceCopy: Sta
     if (!deviceCopy) {
         return {
             ok: false,
+            code: 'cannot-check',
             message: 'The network cannot be reached and this device cannot check your PIN offline. Sign out, then sign in again when connected.',
         };
     }
@@ -166,7 +183,7 @@ async function relayStaffIdSignIn(staffId: string, pin: string, timeoutMs = 6000
         const response = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ staffId, pin }),
+            body: JSON.stringify({ staffId, pin, build: BUILD }),
             signal: controller.signal,
         });
         const body = (await response.json().catch(() => ({}))) as { token?: string; expiresAt?: number; user?: StaffUser; error?: string };

@@ -21,7 +21,8 @@
  *   9. HOSTED      the serverless configuration against an Upstash-protocol
  *                  store: state shared between instances, lockout persisted
  *  10. PRODUCTION  no demo account signs in; the first Super Admin comes from
- *                  the relay's bootstrap PIN; staff sign in by Staff ID
+ *                  the relay's bootstrap PIN; staff sign in by Staff ID; an
+ *                  evaluation build of the app is refused
  */
 
 import { spawn } from 'node:child_process';
@@ -78,8 +79,8 @@ const fac = (id: string) => {
     const f = FACILITY_NETWORK.find(x => x.id === id)!;
     return { id: f.id, name: f.name, type: f.type };
 };
-const login = (base: string, userId: string, pin: string) =>
-    fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId, pin }) });
+const login = (base: string, userId: string, pin: string, build?: string) =>
+    fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId, pin, ...(build ? { build } : {}) }) });
 const tokens = new Map<string, string>();
 async function tokenFor(id: string, base = BASE): Promise<string> {
     const key = `${base}|${id}`;
@@ -116,6 +117,8 @@ const good = await login(BASE, 'u-anm-kothi', DEMO_PIN);
 const goodBody = (await good.json()) as { token?: string; expiresAt?: number; user?: Record<string, unknown> };
 check('the right PIN signs in and returns a token', good.status === 200 && typeof goodBody.token === 'string' && (goodBody.expiresAt ?? 0) > Date.now());
 check('the returned user carries no PIN hash', goodBody.user !== undefined && !('pinHash' in goodBody.user));
+const evaluationOnDemo = await fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: 'u-anm-kothi', pin: DEMO_PIN, build: 'evaluation' }) });
+check('an evaluation build of the app signs in to a demonstration relay', evaluationOnDemo.status === 200, String(evaluationOnDemo.status));
 const wrong = await login(BASE, 'u-anm-govindpur', '1111');
 check('a wrong PIN is refused (401) and says how many tries are left', wrong.status === 401 && /4 attempt/.test(((await wrong.json()) as { error: string }).error));
 for (let i = 0; i < 3; i++) await login(BASE, 'u-anm-govindpur', '1111');
@@ -354,9 +357,11 @@ check('…nor does HTTP catch-up give a Sub-Centre device anyone else\'s',
 // ---------------------------------------------------------------------------
 console.log('\n7b. PATIENT RECORDS');
 // ---------------------------------------------------------------------------
-// A patient's record goes to the facility that registered them, the facilities
-// their referrals touch, and the district-wide roles — not to every device in
-// the district.
+// A patient's record goes to the facility that registered them and the
+// facilities their referrals touch — not to every device in the district. A
+// district officer's devices get the patients the district acts on (ever RED,
+// ever high-risk, ever referred), not everyone: the district service computes
+// the totals (NALAMMESH_DISTRICT_DEVICE_RECORDS=all restores the old way).
 {
     // Tokens minted with the relay's own signer: some of these accounts are locked
     // by the PIN tests above, and the relay still checks each against its directory.
@@ -379,11 +384,24 @@ console.log('\n7b. PATIENT RECORDS');
     const record = { id: pid, name: 'Scope Test', age: 33, gender: 'F', registeredAtFacilityId: 'sc-kothi', timestamp: new Date(registeredAt).toISOString() };
     socks.kothi.emit('patient:sync', record);
     await settle();
-    check('a record registered at Pemgiri reaches the DHO', heard.dho.includes(pid), JSON.stringify(heard));
-    check('…and no device at another sub-centre or PHC', !heard.govindpur.includes(pid) && !heard.bhamragad.includes(pid) && !heard.perimili.includes(pid), JSON.stringify(heard));
-    const sinceFor = async (userId: string) => ((await (await fetch(`${BASE}/api/sync/since/0`, { headers: headersAs(userId) })).json()) as { records: Array<{ id: string }> }).records.map(r => r.id);
-    check('catch-up gives it to Pemgiri and the DHO only', (await sinceFor('u-anm-kothi')).includes(pid) && (await sinceFor('u-dho')).includes(pid)
+    check('a routine record (not RED, not high-risk, not referred) does not go to the DHO\'s devices', !heard.dho.includes(pid), JSON.stringify(heard));
+    check('…nor to any device at another sub-centre or PHC', !heard.govindpur.includes(pid) && !heard.bhamragad.includes(pid) && !heard.perimili.includes(pid), JSON.stringify(heard));
+    const sinceFor = async (userId: string, since = 0) => ((await (await fetch(`${BASE}/api/sync/since/${since}`, { headers: headersAs(userId) })).json()) as { records: Array<{ id: string }> }).records.map(r => r.id);
+    check('catch-up gives it to Pemgiri only', (await sinceFor('u-anm-kothi')).includes(pid) && !(await sinceFor('u-dho')).includes(pid)
         && !(await sinceFor('u-anm-govindpur')).includes(pid) && !(await sinceFor('u-mo-bhamragad')).includes(pid));
+    const redId = `p-red-${PORT}`;
+    const red = { ...record, id: redId, name: 'Red Scope Test', triageStatus: 'RED' };
+    socks.kothi.emit('patient:sync', red);
+    await settle();
+    check('a RED patient\'s record goes to the DHO at once', heard.dho.includes(redId), JSON.stringify(heard.dho));
+    const treated = { ...red, triageStatus: 'GREEN', updatedAt: new Date(Date.now() + 1000).toISOString() };
+    check('…and, once treated (GREEN), the newer copy is accepted', (await postAs('/api/sync/patient', treated, 'u-anm-kothi')).status === 202);
+    await settle();
+    check('…and stays the DHO\'s: the district acted on that patient', (await sinceFor('u-dho')).includes(redId) && heard.dho.filter(id => id === redId).length === 2, JSON.stringify(heard.dho));
+    const flaggedId = `p-flagged-${PORT}`;
+    socks.kothi.emit('patient:sync', { ...record, id: flaggedId, highRiskFlags: [{ type: 'MATERNAL', label: 'Severe anaemia' }] });
+    await settle();
+    check('so does a patient flagged high-risk', heard.dho.includes(flaggedId) && (await sinceFor('u-dho')).includes(flaggedId));
     const hijack = await postAs('/api/sync/patient', { ...record, name: 'Overwritten', registeredAtFacilityId: 'sc-govindpur', timestamp: new Date().toISOString() }, 'u-anm-govindpur');
     check('another facility cannot overwrite it, or claim it by renaming the facility', hijack.status === 403, String(hijack.status));
 
@@ -399,7 +417,9 @@ console.log('\n7b. PATIENT RECORDS');
     check('the referral to Dhandarphal is accepted', (await postAs('/api/referrals/publish', { referral: scoped, notifications: [] }, 'u-anm-kothi')).status === 202);
     await settle();
     check('the referral hands the record to the receiving PHC\'s devices', heard.bhamragad.includes(pid), JSON.stringify(heard));
+    check('…and to the DHO\'s: a referred patient is one the district acts on', heard.dho.includes(pid), JSON.stringify(heard.dho));
     check('…and still to no one else', !heard.govindpur.includes(pid) && !heard.perimili.includes(pid));
+    check('a DHO device whose cursor is past the registration gets it on catch-up too', (await sinceFor('u-dho', cursor)).includes(pid));
     const late = await new Promise<{ patients: Array<{ id: string }>; serverTime?: number }>(resolve => {
         socks.bhamragad.once('sync:batch', resolve);
         socks.bhamragad.emit('sync:request', { since: cursor });
@@ -434,6 +454,29 @@ console.log('\n7b. PATIENT RECORDS');
     check('a signed-out device gets no records and no server time to advance a cursor with', nothing.patients.length === 0 && nothing.serverTime === undefined, JSON.stringify(nothing));
     Object.values(socks).forEach(sock => sock.close());
     signedOut.close();
+}
+{
+    // The old way, for a deployment that wants it: every patient on the officer's devices.
+    const { createRelay, districtDeviceRecordsFromEnv } = await import('../server/relay/app');
+    const { MemoryStore } = await import('../server/relay/store');
+    check('NALAMMESH_DISTRICT_DEVICE_RECORDS: unset or unknown is "action", "all" is "all"',
+        districtDeviceRecordsFromEnv(undefined) === 'action' && districtDeviceRecordsFromEnv('everything') === 'action' && districtDeviceRecordsFromEnv(' ALL ') === 'all');
+    for (const mode of ['all', 'action'] as const) {
+        const local = createRelay({ store: new MemoryStore(), secret: SECRET, districtDeviceRecords: mode });
+        const server = createServer(local.app);
+        await new Promise<void>(res => server.listen(0, '127.0.0.1', () => res()));
+        const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+        const as = (userId: string) => {
+            const u = user(userId);
+            return { 'Content-Type': 'application/json', Authorization: `Bearer ${signToken({ sub: u.id, role: u.role, fac: u.facilityId ?? null, name: u.name }, SECRET).token}` };
+        };
+        const routine = { id: `p-${mode}-${PORT}`, name: 'Routine', age: 40, gender: 'M', registeredAtFacilityId: 'sc-kothi', timestamp: new Date().toISOString() };
+        await fetch(`${base}/api/sync/patient`, { method: 'POST', headers: as('u-anm-kothi'), body: JSON.stringify(routine) });
+        const dho = ((await (await fetch(`${base}/api/sync/since/0`, { headers: as('u-dho') })).json()) as { records: Array<{ id: string }> }).records.map(r => r.id);
+        check(mode === 'all' ? 'with "all", a routine record goes to the DHO as before' : 'with "action", it does not',
+            mode === 'all' ? dho.includes(routine.id) : !dho.includes(routine.id), JSON.stringify(dho));
+        server.close();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -623,9 +666,16 @@ check('…and the removed ones are gone from the relay while the rest remain',
     pruned.removed.every(id => !afterPrune.includes(id)) && pruned.kept.every(id => afterPrune.includes(id))
     && beforePrune.filter(id => seededIds.has(id)).every(id => afterPrune.includes(id)));
 
+const namesPin = (env: Record<string, string>) => relayModeFromEnv(env).problems.some(p => /BOOTSTRAP_ADMIN_PIN/.test(p));
+const namesEscrow = (env: Record<string, string>) => relayModeFromEnv(env).problems.some(p => /VAULT_ESCROW_SECRET/.test(p));
+const RECOVERY_SECRET = 'recovery-secret-' + 'r'.repeat(24);
 check('a production relay without a bootstrap PIN will not serve',
-    relayModeFromEnv({ NALAMMESH_DEPLOYMENT_MODE: 'production' }).problems.length === 1
-    && relayModeFromEnv({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '2468' }).problems.length === 1);
+    namesPin({ NALAMMESH_DEPLOYMENT_MODE: 'production' }) && namesPin({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '2468' }));
+check('…nor one without a recovery secret of its own (32+ characters, not the sign-in secret)',
+    namesEscrow({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '135790' })
+    && namesEscrow({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '135790', NALAMMESH_VAULT_ESCROW_SECRET: 'short' })
+    && namesEscrow({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '135790', NALAMMESH_VAULT_ESCROW_SECRET: SECRET, NALAMMESH_AUTH_SECRET: SECRET })
+    && relayModeFromEnv({ NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_BOOTSTRAP_ADMIN_PIN: '135790', NALAMMESH_VAULT_ESCROW_SECRET: RECOVERY_SECRET, NALAMMESH_AUTH_SECRET: SECRET }).problems.length === 0);
 check('…nor one that would keep its staff directory in memory',
     durabilityProblem({ production: true }, 'memory') !== null
     && durabilityProblem({ production: true }, 'file') === null && durabilityProblem({ production: true }, 'upstash') === null
@@ -644,15 +694,26 @@ const prodServer = createServer(createRelay({ store: prodStore, secret: SECRET, 
 await new Promise<void>(r => prodServer.listen(0, '127.0.0.1', () => r()));
 const P = `http://127.0.0.1:${(prodServer.address() as { port: number }).port}`;
 const staffLogin = (staffId: string, pin: string) =>
-    fetch(`${P}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId, pin }) });
+    fetch(`${P}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId, pin, build: 'production' }) });
 check('/health says production', ((await (await fetch(`${P}/health`)).json()) as { mode: string }).mode === 'production');
-check('the demo Super Admin cannot sign in with the public PIN', (await login(P, 'u-sa', DEMO_PIN)).status === 401);
-check('…nor any demo account', (await Promise.all(['u-anm-kothi', 'u-mo-bhamragad', 'u-dho'].map(id => login(P, id, DEMO_PIN)))).every(r => r.status === 401));
+check('the demo Super Admin cannot sign in with the public PIN', (await login(P, 'u-sa', DEMO_PIN, 'production')).status === 401);
+check('…nor any demo account', (await Promise.all(['u-anm-kothi', 'u-mo-bhamragad', 'u-dho'].map(id => login(P, id, DEMO_PIN, 'production')))).every(r => r.status === 401));
 check('the first Super Admin signs in by Staff ID with the bootstrap PIN', (await staffLogin('ADMIN-01', '135790')).status === 200);
 const adminBody = await (await staffLogin('admin-01', '135790')).json() as { token: string; user: { role: string; name: string; pinHash?: string } };
 check('…Staff ID is not case-sensitive, and the account is the named Super Admin, its hash not sent',
     adminBody.user?.role === 'SUPER_ADMIN' && adminBody.user?.name === 'Dr. First Admin' && adminBody.user?.pinHash === undefined, JSON.stringify(adminBody.user));
 check('a wrong PIN is refused', (await staffLogin('ADMIN-01', '000000')).status === 401);
+// An evaluation build keeps every device's records key under a public demonstration
+// secret as well, so a relay holding real records must never sign one in.
+const loginFromBuild = (build: string) =>
+    fetch(`${P}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId: 'ADMIN-01', pin: '135790', build }) });
+const fromEvaluation = await loginFromBuild('evaluation');
+const evaluationError = ((await fromEvaluation.json()) as { error?: string }).error ?? '';
+check('an evaluation build of the app is refused, even with the right PIN, and told to install the production build',
+    fromEvaluation.status === 403 && /production build/.test(evaluationError), `${fromEvaluation.status} ${evaluationError}`);
+const unstated = await fetch(`${P}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId: 'ADMIN-01', pin: '135790' }) });
+check('…and so is an app that does not say which build it is, as one from before builds said', unstated.status === 403, String(unstated.status));
+check('…and the production build signs in', (await loginFromBuild('production')).status === 200);
 const newAnm = { id: 'u-anm-new', name: 'Asha Kumre', role: 'ANM', facilityId: 'sc-kothi', staffId: 'ANM-KOT-2001', active: true, pinHash: await hashPin('482913') };
 const created = await fetch(`${P}/api/users/publish`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminBody.token}` }, body: JSON.stringify({ user: newAnm }) });
 check('the Super Admin creates a real account', created.status === 202, String(created.status));
@@ -673,7 +734,7 @@ const reloaded = new FileStore(storeFile);
 const restarted = createServer(createRelay({ store: reloaded, secret: SECRET, demoAccounts: false, bootstrapAdmin: { pin: '111111' } }).app);
 await new Promise<void>(r => restarted.listen(0, '127.0.0.1', () => r()));
 const R = `http://127.0.0.1:${(restarted.address() as { port: number }).port}`;
-const loginR = (staffId: string, pin: string) => fetch(`${R}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId, pin }) });
+const loginR = (staffId: string, pin: string) => fetch(`${R}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId, pin, build: 'production' }) });
 check('once a Super Admin exists, a new bootstrap PIN neither signs in nor replaces theirs',
     (await loginR('ADMIN-01', '111111')).status === 401 && (await loginR('ADMIN-01', '135790')).status === 200);
 check('…and no second admin account was made', (await reloaded.listUsers()).filter(u => u.role === 'SUPER_ADMIN').length === 1);

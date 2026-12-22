@@ -16,6 +16,9 @@
  */
 
 import { writeFileSync } from 'node:fs';
+import { requirePinnedEscrowKey } from './vault-escrow-pin.mjs';
+
+requirePinnedEscrowKey('Android');
 
 const hosts = new Set<string>(['localhost']);
 const skipped: string[] = [];

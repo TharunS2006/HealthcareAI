@@ -42,6 +42,7 @@ Security Policy that allows exactly those:
 | `NEXT_PUBLIC_CHAT_URL` | The assistant, if it is not on the district service. |
 | `NEXT_PUBLIC_MESH_TRANSPORT` | `http` for a hosted relay without websockets. |
 | `NEXT_PUBLIC_DEPLOYMENT_MODE` | `production` for a production build (no demo accounts). |
+| `NEXT_PUBLIC_VAULT_ESCROW_KEY` | The relay's recovery key, as the relay prints it at start. A production build whose relay is on plain HTTP (not this machine) refuses to build without it, because a key fetched over plain HTTP could be anyone's, and the device would keep no recovery copy of its records' key. |
 | `NALAMMESH_VERSION_CODE` | A whole number, raised for every upload to Google Play, TestFlight or the App Store (Android `versionCode`, iOS build number). The version people see is `version` in `package.json`. |
 
 ### Android

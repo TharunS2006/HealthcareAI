@@ -12,6 +12,9 @@
  *                    patient generator adds nobody
  *   3. STAFF ID      with no relay, a Staff ID this device has never seen
  *                    cannot sign in, and says to connect once
+ *   4. AFTER AN EVALUATION BUILD  the accounts an evaluation build left at
+ *                    the same address are removed, so the public PIN (or one
+ *                    chosen on the evaluation relay) signs nobody in
  */
 
 process.env.NEXT_PUBLIC_DEPLOYMENT_MODE = 'production';
@@ -78,6 +81,40 @@ print('\n3. STAFF ID');
 const unknown = await signInWithStaffId('ANM-PEM-1021', '2468', await DB.getUsers());
 check('with no relay, a Staff ID this device has never seen cannot sign in', !unknown.ok);
 check('…and is told to connect once', !unknown.ok && /connected/.test(unknown.message), unknown.ok ? '' : unknown.message);
+// A production relay signs in only an app that says it is a production build.
+let sentBuild: unknown = null;
+const noRelay = globalThis.fetch;
+globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
+    sentBuild = JSON.parse(init?.body ?? '{}').build;
+    throw new TypeError('fetch failed');
+}) as typeof fetch;
+await signInWithStaffId('ANM-KOT-3001', '8264', await DB.getUsers());
+globalThis.fetch = noRelay;
+check('a sign-in tells the relay this is a production build', sentBuild === 'production', String(sentBuild));
+
+print('\n4. AFTER AN EVALUATION BUILD');
+// The same address served an evaluation build before: it left its demo roster,
+// with the public PIN's hash, and an account someone made on the evaluation relay.
+const { SEED_USERS, DEMO_PIN } = await import('../lib/auth/users');
+const { hashPin } = await import('../lib/auth/pin');
+const demoMo = SEED_USERS.find(u => u.id === 'u-mo-bhamragad')!;
+const madeOnDemo = { id: 'u-lk2x9q', name: 'Made on the demo', role: 'DHO' as const, facilityId: null, staffId: 'DHO-DEMO-9', active: true, pinHash: await hashPin('7351') };
+const putUsers = async (users: unknown[]) => {
+    const handle = await DB.getDB();
+    const write = handle.transaction('users', 'readwrite');
+    await Promise.all(users.map(u => write.store.put(u as never)));
+    await write.done;
+};
+await putUsers([...SEED_USERS, madeOnDemo]);
+await DB.closeDB();
+check('the next time the production build opens, every account the evaluation build left is gone', (await (await DB.getDB()).count('users')) === 0);
+check('…so the public PIN signs nobody in, even offline', !(await signInWithStaffId(demoMo.staffId, DEMO_PIN, await DB.getUsers())).ok);
+check('…nor an account someone made on the evaluation relay', !(await signInWithStaffId(madeOnDemo.staffId, '7351', await DB.getUsers())).ok);
+// Accounts the production relay sends afterwards are kept from then on.
+const realAnm = { id: 'u-lk3a7c', name: 'Real ANM', role: 'ANM' as const, facilityId: 'sc-kothi', staffId: 'ANM-KOT-3001', active: true, pinHash: await hashPin('8264') };
+await putUsers([realAnm]);
+await DB.closeDB();
+check('…while an account the production relay sends afterwards is kept', (await (await DB.getDB()).getAllKeys('users')).map(String).includes(realAnm.id));
 
 await DB.closeDB();
 print(failures === 0 ? '\nAll production-mode checks passed.\n' : `\n${failures} check(s) FAILED.\n`);
