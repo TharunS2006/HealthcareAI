@@ -130,6 +130,17 @@ export default function ChatAssistant() {
             : isHi
                 ? 'क्लाउड सहायक के पास अभी बहुत अधिक प्रश्न हैं। एक मिनट बाद फिर कोशिश करें — ऑफलाइन उत्तर काम करते रहेंगे।'
                 : 'क्लाउड सहाय्यकाकडे सध्या खूप प्रश्न आले आहेत. एका मिनिटाने पुन्हा प्रयत्न करा — ऑफलाइन उत्तरे चालू राहतील.',
+        declined: isStaff
+            ? (isEn
+                ? 'An automated safety check stopped the cloud assistant from answering this question. Contact your supervising Medical Officer or the district helpline.'
+                : isHi
+                    ? 'एक स्वचालित सुरक्षा जाँच ने क्लाउड सहायक को इस प्रश्न का उत्तर देने से रोक दिया। अपने चिकित्सा अधिकारी या जिला हेल्पलाइन से संपर्क करें।'
+                    : 'स्वयंचलित सुरक्षा तपासणीने क्लाउड सहाय्यकाला या प्रश्नाचे उत्तर देण्यापासून थांबवले. वैद्यकीय अधिकारी किंवा जिल्हा हेल्पलाइनशी संपर्क साधा.')
+            : (isEn
+                ? 'An automated safety check stopped the cloud assistant from answering this question. Please visit your nearest health centre, or call the 104 health helpline.'
+                : isHi
+                    ? 'एक स्वचालित सुरक्षा जाँच ने क्लाउड सहायक को इस प्रश्न का उत्तर देने से रोक दिया। नजदीकी स्वास्थ्य केंद्र जाएँ या 104 पर कॉल करें।'
+                    : 'स्वयंचलित सुरक्षा तपासणीने क्लाउड सहाय्यकाला या प्रश्नाचे उत्तर देण्यापासून थांबवले. जवळच्या आरोग्य केंद्रात जा किंवा 104 वर कॉल करा.'),
         noAnswerOffline: isStaff
             ? (isEn
                 ? 'I have no protocol entry for that, and the device is offline so I cannot ask the cloud assistant. Contact your supervising Medical Officer or the district helpline.'
@@ -164,7 +175,8 @@ export default function ChatAssistant() {
         reason === 'offline' ? t.noAnswerOffline
             : reason === 'restricted' ? t.restricted
                 : reason === 'busy' ? t.busy
-                    : t.noAnswerCloud;
+                    : reason === 'declined' ? t.declined
+                        : t.noAnswerCloud;
 
     const handleAsk = async (event: React.FormEvent) => {
         event.preventDefault();

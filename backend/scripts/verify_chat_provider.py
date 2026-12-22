@@ -56,6 +56,7 @@ def check(label, condition, detail=""):
 
 CHAT_ENV = ("XAI_API_KEY", "GROK_API_KEY", "GROQ_API_KEY", "ANTHROPIC_API_KEY",
             "CHAT_PROVIDER", "XAI_MODEL", "GROQ_MODEL", "ANTHROPIC_MODEL",
+            "ANTHROPIC_MAX_TOKENS", "ANTHROPIC_EFFORT",
             "XAI_BASE_URL", "GROQ_BASE_URL", "CHAT_BASE_URL", "CHAT_MODEL", "CHAT_API_KEY")
 
 
@@ -101,7 +102,7 @@ check("GROK_API_KEY is accepted as an alias, not ignored",
 
 m = load(ANTHROPIC_API_KEY="sk-ant-test")
 check("ANTHROPIC_API_KEY alone → anthropic",
-      m._resolve_provider() == ("anthropic", "claude-sonnet-5"), f"got {m._resolve_provider()}")
+      m._resolve_provider() == ("anthropic", "claude-opus-5-6"), f"got {m._resolve_provider()}")
 
 m = load(XAI_API_KEY="xai-test", ANTHROPIC_API_KEY="sk-ant-test")
 check("both keys, no preference → grok", m._resolve_provider()[0] == "grok",
@@ -358,6 +359,77 @@ try:
 finally:
     httpx.post = _real_post
 
+
+# ── 4d. Claude: room to think, one deadline, and no partial answers ─────────
+print("\nA Claude request has room to think, and a partial answer is never shown:")
+
+from types import SimpleNamespace as NS  # noqa: E402
+import anthropic  # noqa: E402
+
+claude_client, claude_sent, claude_reply = {}, {}, {}
+
+
+class FakeAnthropic:
+    def __init__(self, **kwargs):
+        claude_client.clear()
+        claude_client.update(kwargs)
+        self.messages = NS(create=self.create)
+
+    def create(self, **kwargs):
+        claude_sent.clear()
+        claude_sent.update(kwargs)
+        return NS(**claude_reply)
+
+
+def claude_replies(stop_reason, text, category=None):
+    claude_reply.clear()
+    claude_reply.update(stop_reason=stop_reason, stop_details=NS(category=category) if category else None,
+                        content=[NS(type="thinking", thinking=""), NS(type="text", text=text)])
+
+
+def claude_failure():
+    try:
+        return None, m._chat_completion("q", "c", "MO", "en")[0]
+    except HTTPException as exc:
+        return exc.status_code, str(exc.detail)
+
+
+_real_anthropic = anthropic.Anthropic
+anthropic.Anthropic = FakeAnthropic
+try:
+    m = load(ANTHROPIC_API_KEY="sk-ant-test")
+    claude_replies("end_turn", " Complete answer. ")
+    answer, model = m._chat_completion("q", "c", "MO", "en")
+    check("a complete answer is returned, attributed to Claude",
+          (answer, model) == ("Complete answer.", "claude-opus-5-6"), f"{answer!r} {model!r}")
+    check("the limit leaves room for thinking", claude_sent["max_tokens"] == 16000,
+          str(claude_sent["max_tokens"]))
+    check("effort is set", claude_sent.get("output_config") == {"effort": "medium"}, str(claude_sent))
+    check("the call ends before the browser's 45s abort, with no retries to extend it",
+          claude_client["timeout"] < 45 and claude_client["max_retries"] == 0, str(claude_client))
+
+    claude_replies("max_tokens", "Refer at once if")
+    code, detail = claude_failure()
+    check("a cut-off answer is an error, not half an answer",
+          code == 502 and "cut off" in detail and "Refer at once" not in detail, f"{code} {detail}")
+
+    claude_replies("refusal", "Partial", category="bio")
+    code, detail = claude_failure()
+    check("a refusal is a 409 naming its category, without the partial text",
+          code == 409 and "bio" in detail and "Partial" not in detail, f"{code} {detail}")
+
+    m = load(ANTHROPIC_API_KEY="sk-ant-test", ANTHROPIC_MODEL="claude-haiku-4-5")
+    claude_replies("end_turn", "ok")
+    m._chat_completion("q", "c", "MO", "en")
+    check("effort is not sent to an overridden model, which may reject it",
+          "output_config" not in claude_sent, str(claude_sent))
+
+    m = load(ANTHROPIC_API_KEY="sk-ant-test", ANTHROPIC_MODEL="", ANTHROPIC_MAX_TOKENS="", ANTHROPIC_EFFORT="")
+    check("blank values, as .env.example ships them, mean the defaults",
+          (m.ANTHROPIC_MODEL, m.ANTHROPIC_MAX_TOKENS, m.ANTHROPIC_EFFORT) == ("claude-opus-5-6", 16000, "medium"))
+finally:
+    anthropic.Anthropic = _real_anthropic
+
 m = load(GROQ_API_KEY="gsk_test")
 
 
@@ -373,6 +445,8 @@ RAILS = [
     ("patients are redirected to a health worker", "family member"),
     ("general knowledge is never passed off as app data", "general knowledge"),
     ("questions about the system itself are answered", "ABOUT THIS SYSTEM"),
+    ("brevity never drops a safety detail", "never shorten it by leaving out a danger sign"),
+    ("working out numbers never permits a dose", "never permits calculating a dose"),
 ]
 for label, needle in RAILS:
     check(label, needle in prompt, f"{needle!r} missing from the system prompt")
