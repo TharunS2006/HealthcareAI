@@ -160,6 +160,7 @@ export const POLICIES: Record<string, PolicyDoc> = {
                 body: [
                     'This permission does not extend to material identified as the copyright of a third party.',
                     'The State Emblem of India is protected under the State Emblem of India (Prohibition of Improper Use) Act, 2005, and shall not be reused.',
+                    'The village, taluka and district boundaries on the map of health facilities contain information from Indian Village Boundaries by DataMeet, which is made available here under the Open Database License (ODbL).',
                     OFFICER,
                 ],
             },
@@ -174,7 +175,7 @@ export const POLICIES: Record<string, PolicyDoc> = {
             {
                 heading: 'Links to other websites',
                 body: [
-                    'This portal links to government bodies and national programmes, such as the Ayushman Bharat Digital Mission, the National Health Mission and eSanjeevani. The links are provided for convenience.',
+                    'This portal links to government bodies and national programmes, such as the Ayushman Bharat Digital Mission, the National Health Mission and eSanjeevani, and to the source of the boundaries on its map. The links are provided for convenience.',
                     'The department is not responsible for the content of linked websites, and a link is not an endorsement. The working of links at all times is not guaranteed.',
                 ],
             },

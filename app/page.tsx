@@ -1,7 +1,8 @@
 /**
  * Home, set out as a department's portal is: a search for a health facility
- * over the district's own facilities, the schemes a patient can use, the clinic
- * days and health days beside them, and the services staff sign in to.
+ * with the district's own beside it on a map, the schemes a patient can use and
+ * the services staff sign in to, and down the side the notices, the clinic days
+ * and the health days.
  *
  * It shows no counts of patients or referrals. Those belong to the screens
  * behind sign-in.
@@ -14,7 +15,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import CareRoute from '@/components/public/CareRoute';
 import ClinicDays from '@/components/public/ClinicDays';
+import FacilityMap, { onMap } from '@/components/public/FacilityMap';
 import HealthCalendar from '@/components/public/HealthCalendar';
+import Notices from '@/components/public/Notices';
 import Icon from '@/components/ui/Icon';
 import { Section } from '@/components/ui/Page';
 import { ROLE_HOME } from '@/lib/auth/permissions';
@@ -36,12 +39,15 @@ export default function Home() {
 
     return (
         <main className="page space-y-6 lg:space-y-8">
-            {/* A phone reads these in order; a wide screen puts the aside beside the other two. */}
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_19rem] lg:grid-rows-[auto_1fr] lg:gap-x-6 lg:gap-y-8">
+            {/* A phone reads these in order; a wide screen puts the aside beside the other three. */}
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_19rem] lg:grid-rows-[auto_auto_1fr] lg:gap-x-6 lg:gap-y-8">
                 <FindAFacility />
 
-                <aside className="space-y-6 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-                    <Section main id="clinic-days" title={say('Clinic days at PHCs', 'PHC में क्लिनिक के दिन', 'PHC मधील तपासणीचे दिवस')}>
+                <aside className="space-y-6 md:max-lg:columns-2 md:max-lg:gap-x-6 lg:col-start-2 lg:row-span-3 lg:row-start-1 [&>*]:break-inside-avoid">
+                    <Section main id="notices" title={say('Notices', 'सूचनाएँ', 'सूचना')}>
+                        <Notices />
+                    </Section>
+                    <Section side id="clinic-days" title={say('Clinic days at PHCs', 'PHC में क्लिनिक के दिन', 'PHC मधील तपासणीचे दिवस')}>
                         <ClinicDays level="PHC" />
                     </Section>
                     <Section side id="health-calendar" title={say('Health calendar', 'स्वास्थ्य कैलेंडर', 'आरोग्य दिनदर्शिका')}>
@@ -68,13 +74,13 @@ export default function Home() {
                 </aside>
 
                 <Schemes />
+                <StaffServices />
             </div>
-            <StaffServices />
         </main>
     );
 }
 
-/** The search, and under it how a patient moves from the village to the district hospital. */
+/** The search, under it how a patient moves from the village to the district hospital, and beside both the map. */
 function FindAFacility() {
     const say = useSay();
     const router = useRouter();
@@ -94,9 +100,12 @@ function FindAFacility() {
         router.push(q ? `/facilities?q=${encodeURIComponent(q)}` : '/facilities');
     };
 
+    const mapped = onMap(network);
+    const all = <Link href="/facilities" className="link text-sm">{say('View all facilities', 'सभी केंद्र देखें', 'सर्व संस्था पाहा')}</Link>;
+
     return (
-        <section aria-labelledby="find-title" className="border border-brand-line">
-            <div className="bg-brand-tint px-5 py-6 lg:pb-7 lg:pt-8 xl:px-6">
+        <section aria-labelledby="find-title" className={`grid grid-cols-1 border border-brand-line bg-page ${mapped ? 'md:grid-cols-[minmax(0,1fr)_23rem] lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_26rem] xl:grid-rows-[auto_1fr]' : ''}`}>
+            <div className={`bg-brand-tint px-5 py-6 xl:px-6 ${mapped ? 'md:col-span-2 xl:col-span-1' : ''}`}>
                 <h1 id="find-title" className="lg:text-3xl">{say('Find a government health facility', 'सरकारी स्वास्थ्य केंद्र खोजें', 'शासकीय आरोग्य संस्था शोधा')}</h1>
                 <p className="mt-1.5 max-w-text">
                     {say(
@@ -132,10 +141,13 @@ function FindAFacility() {
                     })}
                 </p>
             </div>
-            <CareRoute facilities={network} />
-            <p className="border-t border-line text-sm lg:text-right">
-                <Link href="/facilities" className="link inline-block px-5 py-3 lg:py-2 xl:px-6">{say('View all facilities', 'सभी केंद्र देखें', 'सर्व संस्था पाहा')}</Link>
-            </p>
+            <div className="px-5 py-5 xl:px-6">
+                <CareRoute facilities={network} />
+                {!mapped && <p className="mt-4">{all}</p>}
+            </div>
+            {mapped && (
+                <FacilityMap facilities={network} className="border-line bg-brand-tint p-3 max-md:border-t md:border-l xl:col-start-2 xl:row-span-2 xl:row-start-1">{all}</FacilityMap>
+            )}
         </section>
     );
 }

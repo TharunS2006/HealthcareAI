@@ -116,11 +116,20 @@ const MOVED_LABELS: Record<string, string> = Object.fromEntries([
     'Dr. Prakash Uike', 'Dr. Pramod Khandate', 'Dr. Kiran Dhurve',
 ].map(old => [old, MOVED_WORDS.reduce((v, [re, to]) => v.replace(re, to), old)]));
 const MOVED_TEHSILS = new Set(['Bhamragad', 'Aheri', 'Etapalli']);
-/** Old map positions → new, matched exactly (the seed's own values). */
+/**
+ * Old map positions → today's, matched exactly (the seed's own values). The
+ * first ones in Sangamner were rough, up to 20 km out. On 22 December 2026 the
+ * five villages got the middle of their own boundary, from the open data that
+ * the map is drawn from (scripts/generate-map.py).
+ */
 const MOVED_COORDS = new Map<number, number>([
-    [20.1809, 19.0952], [79.9934, 74.7496], [19.4144, 19.5771], [80.0031, 74.208], [19.6468, 19.333], [80.2884, 74.295],
-    [19.4678, 19.56], [80.3789, 74.15], [19.3512, 19.43], [80.1245, 74.18], [19.4981, 19.51], [80.4512, 74.27],
-    [19.5211, 19.48], [80.3992, 74.23], [19.38, 19.45], [80.2, 74.2],
+    // From Gadchiroli.
+    [20.1809, 19.0952], [79.9934, 74.7496], [19.4144, 19.5771], [80.0031, 74.208], [19.6468, 19.3706], [80.2884, 74.2871],
+    [19.4678, 19.546], [80.3789, 74.1215], [19.3512, 19.4198], [80.1245, 74.1191], [19.4981, 19.4588], [80.4512, 74.0908],
+    [19.5211, 19.3983], [80.3992, 74.1467], [19.38, 19.546], [80.2, 74.1215],
+    // From the rough ones.
+    [19.333, 19.3706], [74.295, 74.2871], [19.56, 19.546], [74.15, 74.1215], [19.43, 19.4198], [74.18, 74.1191],
+    [19.51, 19.4588], [74.27, 74.0908], [19.48, 19.3983], [74.23, 74.1467], [19.45, 19.546], [74.2, 74.1215],
 ]);
 
 function moveSeeded(value: string, key: string): string {

@@ -452,7 +452,7 @@ npm run cap:open:ios    # open the iOS project in Xcode
 | `/queue` | OPD queue, with a screen to show in the waiting room |
 | `/teleconsult` | Structured teleconsult record beside an eSanjeevani call (no audio or video of its own) |
 | `/medicine` | Medicine stock — receipts and issues, low stock, near expiry, reorder list |
-| `/facilities` | Health facilities, from Sub-Centre to District Hospital: services, timings, beds, phone numbers |
+| `/facilities` | Health facilities, from Sub-Centre to District Hospital, in a list and on a map: services, timings, beds, staff |
 | `/followup` | High-risk follow-up — patients due (pregnancy, malnutrition, hypertension, diabetes, TB) |
 | `/my-dashboard` | My work today — the ANM's patients, follow-ups and referrals |
 | `/incoming` | Pre-arrival board — patients on their way to this facility, from the district service |
@@ -472,8 +472,12 @@ npm run cap:open:ios    # open the iOS project in Xcode
 - `lib/socket.ts` reports real connection state (`CONNECTING` / `ONLINE` / `STANDALONE`); never hardcode a "connected" badge in a new page — use `lib/hooks/useMeshStatus.ts`.
 - Colours, type sizes and spacing come from `tailwind.config.ts` and `app/globals.css`, which replace Tailwind's own: a stock class such as `bg-slate-100` does nothing. Red, yellow and green mean triage priority (red also danger), and nothing else. Use the parts in `components/ui/` before drawing a new one.
 - Every sentence on screen is written in English, Hindi and Marathi, side by side: `say('Save', 'सहेजें', 'जतन करा')` from `lib/hooks/useSay.ts`. Times, dates and facility names come from `lib/utils/time.ts` and `lib/data/levels.ts`.
+- The map of health facilities is drawn from lines in the app itself, so it works offline. `scripts/generate-map.py` makes them from open village boundaries; for another taluka, change the two names at its top and the neighbours in `components/public/FacilityMap.tsx`.
+- The notices on the home page are in `lib/data/notices.ts`: real announcements only, each with its date and the government page it was published on.
 
 ## Licence
 
 Copyright © 2026 Team TechDevs_6 (SIH 2026 Team ID 178601), R M K College of Engineering and Technology. **All rights reserved.**
 The code is public so it can be read and evaluated; it may not be copied, used, deployed or modified without the team's written permission. See [LICENSE](./LICENSE).
+
+One file is not the team's to reserve: `lib/data/talukaMap.ts` contains information from [Indian Village Boundaries](https://github.com/datameet/indian_village_boundaries) by DataMeet, which is made available here under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/1-0/).

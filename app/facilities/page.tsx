@@ -13,6 +13,7 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import FacilityMap, { onMap } from '@/components/public/FacilityMap';
 import Icon from '@/components/ui/Icon';
 import { Empty, Facts, Page, PageHead, Section } from '@/components/ui/Page';
 import { canAccessRoute } from '@/lib/auth/permissions';
@@ -23,6 +24,7 @@ import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { LEVELS, fullName, levelOf, levelRank, placeOf } from '@/lib/data/levels';
 import { serviceName } from '@/lib/data/serviceNames';
 import { clinicHours } from '@/lib/data/patientServices';
+import { useMediaQuery } from '@/lib/hooks/useMediaQuery';
 import { useSay, type Say } from '@/lib/hooks/useSay';
 import { useFacilityStore } from '@/stores/facilityStore';
 import { useLanguageStore, type Language } from '@/stores/languageStore';
@@ -30,6 +32,18 @@ import type { Facility, FacilityType } from '@/types/facility';
 
 /** The list's columns from 640px: the facility, its timings, its beds, and the arrow. */
 const COLUMNS = 'gap-x-4 px-4 sm:grid-cols-[13rem_minmax(0,1fr)_3rem_1.25rem]';
+
+/** From here a facility's record opens beside the list. On a narrower screen it opens in the list, under its name. */
+const BESIDE = '(min-width: 64rem)';
+
+const rowId = (facilityId: string) => `facility-${facilityId}`;
+
+/** To a facility that was chosen somewhere else than in the list. */
+function goToRow(facilityId: string) {
+    const row = document.getElementById(rowId(facilityId));
+    row?.scrollIntoView();
+    row?.focus({ preventScroll: true });
+}
 
 export default function FacilitiesPage() {
     // The search in the address is read in the browser; the page itself is static.
@@ -56,6 +70,11 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
     const [needKey, setNeedKey] = useState(CARE_NEEDS.some(n => n.key === need) ? need : '');
     const [level, setLevel] = useState<FacilityType | ''>(LEVELS.find(l => l.type === type)?.type ?? '');
     const [chosen, setChosen] = useState(id);
+    const wide = useMediaQuery(BESIDE);
+
+    useEffect(() => {
+        if (id && !window.matchMedia(BESIDE).matches) goToRow(id);
+    }, [id]);
 
     const { facilities: stored, loadAll } = useFacilityStore();
     useEffect(() => {
@@ -81,12 +100,17 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
     // A wide screen always has a centre open beside the list; a phone only when one is tapped.
     const beside = selected ?? found[0];
 
+    const chooseOnMap = (facilityId: string) => {
+        setChosen(facilityId);
+        if (!wide) requestAnimationFrame(() => goToRow(facilityId));
+    };
+
     const taluka = dep('subDivision', language);
     const district = dep('district', language);
     const count = found.length;
 
     return (
-        <Page>
+        <Page className="[container-type:inline-size]">
             <PageHead
                 title={say('Health facilities', 'स्वास्थ्य केंद्र', 'आरोग्य संस्था')}
                 note={taluka && district ? say(`${taluka} taluka, ${district} district`, `${taluka} तहसील, ${district} जिला`, `${taluka} तालुका, ${district} जिल्हा`) : undefined}
@@ -113,7 +137,10 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
                 </div>
             </form>
 
-            <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_25rem] lg:gap-6">
+            {/* The open record stays in view beside the list and the map under it. The map
+                has a column of its own where there is room for one: not beside the staff
+                menu, nor with larger text on a small screen. */}
+            <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] lg:grid-rows-[auto_1fr] lg:gap-6 [@container(min-width:76rem)]:grid-cols-[minmax(0,1fr)_21rem_22rem]">
                 <Section
                     id="centres"
                     title={say('List of health facilities', 'स्वास्थ्य केंद्रों की सूची', 'आरोग्य संस्थांची यादी')}
@@ -149,6 +176,7 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
                                         {found.filter(f => f.type === l.type).map(f => (
                                             <li key={f.id}>
                                                 <button
+                                                    id={rowId(f.id)}
                                                     type="button"
                                                     onClick={() => setChosen(chosen === f.id ? '' : f.id)}
                                                     aria-expanded={selected?.id === f.id}
@@ -174,10 +202,22 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
                 </Section>
 
                 {beside && (
-                    <aside aria-label={beside.name} className="box sticky top-[calc(var(--header-h)+var(--sat)+1rem)] hidden lg:block">
+                    <aside aria-label={beside.name} className="box sticky top-[calc(var(--header-h)+var(--sat)+1rem)] row-span-2 hidden lg:block">
                         <div className="box-head"><h2>{fullName(beside, language)}</h2></div>
                         <Details facility={beside} mayRefer={mayRefer} staff={Boolean(session)} />
                     </aside>
+                )}
+
+                {onMap(found) && (
+                    <Section
+                        id="map"
+                        title={say('Map', 'नक्शा', 'नकाशा')}
+                        className="[@container(min-width:76rem)]:sticky [@container(min-width:76rem)]:top-[calc(var(--header-h)+var(--sat)+1rem)] [@container(min-width:76rem)]:col-start-3 [@container(min-width:76rem)]:row-span-2 [@container(min-width:76rem)]:row-start-1"
+                    >
+                        <div className="flush bg-brand-tint p-3">
+                            <FacilityMap legend facilities={found} chosen={(wide ? beside : selected)?.id} onChoose={chooseOnMap} />
+                        </div>
+                    </Section>
                 )}
             </div>
         </Page>

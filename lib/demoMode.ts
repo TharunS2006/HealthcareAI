@@ -8,13 +8,15 @@ import { v4 as uuidv4 } from 'uuid';
 import toast from 'react-hot-toast';
 import { levelWord } from '@/components/ui/Tag';
 import { PRODUCTION } from '@/lib/config/mode';
+import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { placeOf } from '@/lib/data/levels';
 import { sayNow } from '@/lib/hooks/useSay';
 import { usePatientStore } from '@/stores/patientStore';
 import type { Patient } from '@/types/patient';
 
 let demoInterval: NodeJS.Timeout | null = null;
 
-type Sample = Pick<Patient, 'name' | 'age' | 'gender' | 'village' | 'triageStatus' | 'triagePriority' | 'vitals'> & { offset: { lat: number; lng: number } };
+type Sample = Pick<Patient, 'name' | 'age' | 'gender' | 'village' | 'triageStatus' | 'triagePriority' | 'vitals'>;
 
 const SAMPLES: Sample[] = [
     {
@@ -34,7 +36,6 @@ const SAMPLES: Sample[] = [
             gestationalWeeks: 34,
             injuryType: '34 weeks pregnant, severe headache and blurred vision',
         },
-        offset: { lat: 0.012, lng: -0.008 },
     },
     {
         name: 'Bandu Soma Thorat',
@@ -52,7 +53,6 @@ const SAMPLES: Sample[] = [
             consciousness: 'ALERT',
             injuryType: 'Sickle cell disease, joint pain and fever since yesterday',
         },
-        offset: { lat: -0.015, lng: 0.018 },
     },
     {
         name: 'Anaya Radha Kedar',
@@ -71,7 +71,6 @@ const SAMPLES: Sample[] = [
             childAgeMonths: 24,
             injuryType: 'Severe malnutrition, chest indrawing, pneumonia suspected',
         },
-        offset: { lat: -0.006, lng: -0.014 },
     },
     {
         name: 'Ganesh Devrao Bhalerao',
@@ -88,12 +87,8 @@ const SAMPLES: Sample[] = [
             consciousness: 'ALERT',
             injuryType: 'BP and sugar check, both normal',
         },
-        offset: { lat: 0.008, lng: 0.022 },
     },
 ];
-
-/** Sangamner taluka, the demonstration's own. */
-const AROUND = { lat: 19.56, lng: 74.15 };
 
 let next = 0;
 
@@ -110,7 +105,9 @@ export function startDemoMode(onPatientGenerated?: (p: Patient) => void) {
     toast(sayNow('Sample patients: one every 10 seconds', 'नमूना मरीज़: हर 10 सेकंड में एक', 'नमुना रुग्ण: दर 10 सेकंदांनी एक'));
 
     const addPatient = async () => {
-        const { offset, ...sample } = SAMPLES[next % SAMPLES.length];
+        const sample = SAMPLES[next % SAMPLES.length];
+        // Within a few hundred metres of the health centre in the patient's village.
+        const { lat, lng } = FACILITY_NETWORK.find(f => placeOf(f, 'en') === sample.village)!.location;
         next++;
         const digits = () => Math.floor(1000 + Math.random() * 9000);
         const patient: Patient = {
@@ -121,8 +118,8 @@ export function startDemoMode(onPatientGenerated?: (p: Patient) => void) {
             district: 'Ahilyanagar',
             state: 'Maharashtra',
             gps: {
-                lat: AROUND.lat + offset.lat + (Math.random() * 0.004 - 0.002),
-                lng: AROUND.lng + offset.lng + (Math.random() * 0.004 - 0.002),
+                lat: lat + (Math.random() * 0.004 - 0.002),
+                lng: lng + (Math.random() * 0.004 - 0.002),
                 accuracy: 10,
             },
             timestamp: new Date().toISOString(),

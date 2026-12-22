@@ -17,6 +17,8 @@
  *                   mapped and nothing else; typed text keeps "Block A"
  *   4. EDITED       a facility the Super Admin renamed keeps the new name
  *   5. NO LEFTOVERS no generic place name is left anywhere in the result
+ *   6. POSITIONS    a device seeded with the first, rough positions in Sangamner
+ *                   gets today's, for its facilities and its seeded patients
  */
 
 import { readFileSync } from 'node:fs';
@@ -155,6 +157,20 @@ const leftovers = PLACE_NAME_STORES.flatMap(store => fixture.stores[store]
 check('no generic place name survives restoration', leftovers.length === 0, [...new Set(leftovers)].join(', '));
 const inToday = PLACE_NAME_STORES.flatMap(store => today[store].map(r => JSON.stringify(r).match(GENERIC)?.[0]).filter(Boolean));
 check("today's seed carries none either", inToday.length === 0, [...new Set(inToday)].join(', '));
+
+console.log('\n6. POSITIONS');
+const ROUGH: Record<string, [number, number]> = {
+    'chc-etapalli': [19.333, 74.295], 'phc-bhamragad': [19.56, 74.15], 'phc-perimili': [19.43, 74.18],
+    'sc-kothi': [19.51, 74.27], 'sc-govindpur': [19.48, 74.23],
+};
+const stillOut = Object.entries(ROUGH).filter(([id, [lat, lng]]) => {
+    const now = F.FACILITY_NETWORK.find(f => f.id === id)!;
+    const facility = restorePlaceNames('facilities', { ...now, location: { ...now.location, lat, lng } });
+    const patient = F.SEED_PATIENTS.find(p => p.registeredAtFacilityId === id);
+    const home = patient && restorePlaceNames('patients', { ...patient, gps: { lat, lng } });
+    return JSON.stringify(facility) !== JSON.stringify(now) || JSON.stringify(home) !== JSON.stringify(patient);
+});
+check('the five villages that moved are put right', stillOut.length === 0, stillOut.map(([id]) => id).join(', '));
 
 console.log(failures === 0 ? '\nAll place-name checks passed.\n' : `\n${failures} check(s) FAILED.\n`);
 process.exit(failures === 0 ? 0 : 1);
