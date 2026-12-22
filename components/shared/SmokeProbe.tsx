@@ -26,13 +26,26 @@ function safeAreas() {
     return areas;
 }
 
+/**
+ * The relay's answer to /health. A simulator's or emulator's network can come
+ * up after the app starts (one iPhone run's first try was aborted after 10 s),
+ * so it tries again for up to 60 s, as scripts/mobile/android-smoke.mjs does;
+ * a relay that never answers still reports its last error and fails.
+ */
 async function relayAnswer(): Promise<string> {
-    try {
-        const response = await fetch(`${relayBaseUrl()}/health`, { signal: AbortSignal.timeout(10_000) });
-        return String(response.status);
-    } catch (error) {
-        return String(error).slice(0, 200);
-    }
+    const started = Date.now();
+    let answer = '';
+    do {
+        try {
+            const response = await fetch(`${relayBaseUrl()}/health`, { signal: AbortSignal.timeout(10_000) });
+            answer = String(response.status);
+            if (response.ok) return answer;
+        } catch (error) {
+            answer = String(error).slice(0, 200);
+        }
+        await new Promise(resolve => window.setTimeout(resolve, 2000));
+    } while (Date.now() - started < 60_000);
+    return answer;
 }
 
 /**
