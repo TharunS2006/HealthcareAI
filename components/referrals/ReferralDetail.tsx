@@ -443,7 +443,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                             <div className="border-t border-slate-200 pt-2 space-y-2 text-[12px]">
                                 <fieldset>
                                     <legend className="text-[11px] font-bold text-slate-600 mb-1">Reason (required)</legend>
-                                    <div className="grid sm:grid-cols-2 gap-1">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
                                         {(Object.keys(REJECT_REASON_LABELS) as RejectReasonCode[]).map(code => (
                                             <label key={code} className="flex items-center gap-1.5">
                                                 <input type="radio" name={`reject-${ref.id}`} checked={rejectCode === code} onChange={() => setRejectCode(code)} />
@@ -495,7 +495,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                         )}
 
                         {panel === 'DISPATCH' && (
-                            <div className="border-t border-slate-200 pt-2 grid sm:grid-cols-[1fr_8rem_auto] gap-2 items-end text-[12px]">
+                            <div className="border-t border-slate-200 pt-2 grid grid-cols-1 sm:grid-cols-[1fr_8rem_auto] gap-2 items-end text-[12px]">
                                 <label className="block">
                                     <span className="block text-[11px] font-bold text-slate-600 mb-0.5">
                                         Vehicle number {ref.transportMode.startsWith('AMBULANCE') ? '(required)' : '(optional)'}
@@ -564,7 +564,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                                     onSelect={setOnwardTarget}
                                     emptyText="No CHC or District Hospital is available to escalate to."
                                 />
-                                <div className="grid sm:grid-cols-[1fr_10rem] gap-2">
+                                <div className="grid grid-cols-1 sm:grid-cols-[1fr_10rem] gap-2">
                                     <textarea rows={2} value={onwardReason} onChange={e => setOnwardReason(e.target.value)} className={input} placeholder="Reason for escalation" />
                                     <select value={onwardPriority} onChange={e => setOnwardPriority(e.target.value as TriagePriority)} className={input}>
                                         <option value="EMERGENCY">Emergency</option>

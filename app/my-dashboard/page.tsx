@@ -140,7 +140,7 @@ export default function MyDashboardPage() {
                         )}
                     </GovPanel>
 
-                    <div className="grid md:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <GovPanel title="Patients registered today" meta={`${today.length}`} flush>
                             {today.length === 0 ? (
                                 <p className="px-3 py-4 text-[12px] text-slate-600">Nobody registered at {session.facilityName} today.</p>

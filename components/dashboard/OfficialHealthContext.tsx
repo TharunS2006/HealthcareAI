@@ -64,7 +64,7 @@ export default function OfficialHealthContext() {
                         </div>
                     ))}
                 </div>
-                <div className="grid sm:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <Ratio label="Sub-Health Centres per PHC" value={r.shcPerPhc} norm={RHS_NORMS.subCentresPerPhc} gapWhen="below"
                         gapText="Fewer Sub-Centres per PHC than the norm structure" basis="RHS 2021-22, all PHCs (rural and urban)" />
                     <Ratio label="Rural PHCs per rural CHC" value={r.ruralPhcPerRuralChc} norm={RHS_NORMS.phcsPerChc} gapWhen="above"

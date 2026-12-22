@@ -161,7 +161,7 @@ export default function QueuePage() {
         return (
             // Fixed over the whole window, above the portal header and the
             // assistant button: this is the screen the waiting room watches.
-            <div className="fixed inset-0 z-[60] overflow-y-auto bg-slate-950 text-white p-8 flex flex-col justify-between select-none">
+            <div className="fixed inset-0 z-[60] overflow-y-auto bg-slate-950 text-white p-safe-8 flex flex-col justify-between select-none">
                 {/* TV Header */}
                 <header className="flex justify-between items-center border-b border-slate-800 pb-4">
                     <div className="flex items-center gap-3">
@@ -192,7 +192,7 @@ export default function QueuePage() {
                 </header>
 
                 {/* Giant Live Serving Section */}
-                <div className="grid md:grid-cols-12 gap-8 my-8">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-8 my-8">
                     <div className="md:col-span-7 bg-slate-900/90 border-2 border-emerald-500/60 rounded-3xl p-10 flex flex-col justify-center items-center text-center shadow-2xl relative overflow-hidden">
                         <div className="absolute top-4 left-6 text-xs font-bold uppercase tracking-widest text-emerald-400 bg-emerald-950/80 px-3 py-1 rounded-full border border-emerald-700">
                             {txt.nowServingTv}
@@ -334,7 +334,7 @@ export default function QueuePage() {
                     {isLoading && queue.length === 0 ? (
                         <LoadingSkeleton variant="card" rows={3} />
                     ) : (
-                    <div className="grid lg:grid-cols-12 gap-6">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
 
                         {/* Left Column (7 cols): Live Serving Banner & Waiting List */}
                         <div className="lg:col-span-7 space-y-6">

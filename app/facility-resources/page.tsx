@@ -356,7 +356,7 @@ export default function FacilityResourcesPage() {
 
                             {/* Staff on duty */}
                             <GovPanel title={`Staff on duty — ${res.shift.toLowerCase()} shift`} flush>
-                                <div className="grid sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 divide-slate-200">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 divide-slate-200">
                                     {SPECIALTIES.map(sp => {
                                         const count = a.staff[sp] ?? 0;
                                         return (
@@ -387,7 +387,7 @@ export default function FacilityResourcesPage() {
                                     </div>
                                 )}
                                 {ticketForm && (
-                                    <div className="m-3 p-3 border border-[#1F3A6E] bg-[#F8FAFC] grid sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[12px]">
+                                    <div className="m-3 p-3 border border-[#1F3A6E] bg-[#F8FAFC] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[12px]">
                                         <label>
                                             <span className="block text-[11px] font-bold text-slate-600">Affects</span>
                                             <select className={`${field} w-full`} value={ticketForm.target} onChange={e => setTicketForm({ ...ticketForm, target: e.target.value as 'BEDS' | 'EQUIPMENT' })}>

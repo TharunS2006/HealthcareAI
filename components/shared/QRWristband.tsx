@@ -13,8 +13,10 @@
 
 import { useMemo } from 'react';
 import { motion } from 'framer-motion';
+import toast from 'react-hot-toast';
 import { Patient } from '@/types/patient';
 import { qrSvg } from '@/lib/qr';
+import { printHtmlDocument } from '@/lib/native/print';
 
 interface QRWristbandProps {
     patient: Patient;
@@ -28,15 +30,15 @@ export default function QRWristband({ patient }: QRWristbandProps) {
     const registered = new Date(patient.timestamp);
     const registeredText = Number.isFinite(registered.getTime()) ? registered.toLocaleString() : '';
 
-    const handlePrint = () => {
-        const printWindow = window.open('', '_blank', 'width=520,height=360');
-        if (!printWindow) return;
+    // A print window in a browser; the system print dialog in the Android and
+    // iOS apps (lib/native/print.ts), where window.print() does nothing.
+    const handlePrint = async () => {
         const statusColor = patient.triageStatus === 'RED' ? '#C53030' : patient.triageStatus === 'YELLOW' ? '#B7791F' : '#2F855A';
         // Every patient field is escaped: a name is typed by a person and goes
-        // into markup here. No inline script — the page's Content Security
-        // Policy carries over to this window — so printing is started from here.
-        printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8">
-            <title>Wristband — ${escapeHtml(patient.name)}</title>
+        // into markup here. The title names no patient: it becomes the print
+        // job's name, which a shared printer's queue shows to anyone.
+        const html = `<!doctype html><html><head><meta charset="utf-8">
+            <title>NalamMesh wristband</title>
             <style>
                 body { font-family: Arial, sans-serif; margin: 0; padding: 16px; }
                 .band { border: 2px dashed #333; padding: 12px; width: 440px; display: flex; gap: 14px; align-items: center; }
@@ -56,10 +58,12 @@ export default function QRWristband({ patient }: QRWristbandProps) {
                     <div class="field id">${escapeHtml(patient.id)}</div>
                     <div class="field">Registered ${escapeHtml(registeredText)}</div>
                 </div>
-            </div></body></html>`);
-        printWindow.document.close();
-        printWindow.focus();
-        printWindow.print();
+            </div></body></html>`;
+        try {
+            await printHtmlDocument(html, 'NalamMesh wristband');
+        } catch {
+            toast.error('The wristband could not be printed. In a browser, allow pop-ups for this site; in the app, check that a printer or print service is set up.');
+        }
     };
 
     const statusColor = patient.triageStatus === 'RED' ? 'border-red-500 bg-red-50' :
@@ -95,7 +99,7 @@ export default function QRWristband({ patient }: QRWristbandProps) {
             </p>
 
             <button
-                onClick={handlePrint}
+                onClick={() => void handlePrint()}
                 className="w-full mt-4 py-2.5 bg-white border-2 border-emerald-deep text-emerald-deep font-bold rounded-xl hover:bg-emerald-50 transition-colors flex items-center justify-center gap-2 text-sm"
             >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">

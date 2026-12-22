@@ -229,7 +229,7 @@ export default function ChatAssistant() {
                 type="button"
                 onClick={() => setIsOpen(true)}
                 aria-label={t.launch}
-                className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-full bg-gov-navy px-4 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-gov-navy-hover focus:outline-none focus:ring-2 focus:ring-gov-saffron focus:ring-offset-2"
+                className="fixed bottom-[calc(1.25rem+var(--sab))] right-[calc(1.25rem+var(--sar))] z-50 flex items-center gap-2 rounded-full bg-gov-navy px-4 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-gov-navy-hover focus:outline-none focus:ring-2 focus:ring-gov-saffron focus:ring-offset-2"
             >
                 <ChatIcon />
                 <span className="hidden sm:inline">{t.title}</span>
@@ -241,7 +241,7 @@ export default function ChatAssistant() {
         <section
             role="dialog"
             aria-label={t.title}
-            className="fixed bottom-5 right-5 left-4 z-50 flex max-h-[min(32rem,70vh)] flex-col overflow-hidden rounded border border-gov-navy bg-white shadow-2xl sm:left-auto sm:w-[26rem]"
+            className="fixed bottom-[calc(1.25rem+var(--sab))] right-[calc(1.25rem+var(--sar))] left-[calc(1rem+var(--sal))] z-50 flex max-h-[min(32rem,70vh)] flex-col overflow-hidden rounded border border-gov-navy bg-white shadow-2xl sm:left-auto sm:w-[26rem]"
         >
             <header className="flex items-start justify-between gap-3 bg-gov-navy px-4 py-3 text-white">
                 <div>

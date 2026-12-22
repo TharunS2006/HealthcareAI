@@ -153,7 +153,7 @@ export default function AdminPage() {
                                 }}>+ Add user</button>
                             </div>
                             {editing && (
-                                <div className="m-3 p-3 border border-[#1F3A6E] bg-[#F8FAFC] grid sm:grid-cols-2 lg:grid-cols-5 gap-2 text-[12px] items-end">
+                                <div className="m-3 p-3 border border-[#1F3A6E] bg-[#F8FAFC] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 text-[12px] items-end">
                                     <label className="lg:col-span-2">
                                         <span className="block text-[11px] font-bold text-slate-600">Name</span>
                                         <input className={`${field} w-full`} value={editing.name} onChange={e => setEditing({ ...editing, name: e.target.value })} />
@@ -283,7 +283,7 @@ export default function AdminPage() {
                     {tab === 'FACILITIES' && (
                         <GovPanel title="Facility directory" flush>
                             {facilityDraft && (
-                                <div className="m-3 p-3 border border-[#1F3A6E] bg-[#F8FAFC] grid sm:grid-cols-2 gap-2 text-[12px] items-end">
+                                <div className="m-3 p-3 border border-[#1F3A6E] bg-[#F8FAFC] grid grid-cols-1 sm:grid-cols-2 gap-2 text-[12px] items-end">
                                     <label className="sm:col-span-2">
                                         <span className="block text-[11px] font-bold text-slate-600">Name</span>
                                         <input className={`${field} w-full`} value={facilityDraft.name} onChange={e => setFacilityDraft({ ...facilityDraft, name: e.target.value })} />

@@ -35,7 +35,7 @@ unless marked otherwise.
 | District record service | A relay-signed token on every record route; every request access-logged (refused ones too) and readable by the DHO on the Audit screen; revoked accounts refused at once; 2 MB body limit; record responses never cached; API docs can be turned off | `verify:backend-hardening`, `verify:cloud-records`, `verify:access-api` |
 | PostgreSQL | The district service runs against a real PostgreSQL 16 | `verify:postgres` (CI service) |
 | Offline | An installed app opens every ANM screen with the server stopped; uploads wait in a durable outbox, oldest first, and are never dropped; every database version a phone may hold upgrades cleanly | `check:offline` (browser), `verify:service-worker`, `verify:outbox`, `verify:db-upgrade` |
-| On the device | Idle screens lock behind the PIN (15 minutes); on Android no screenshots or recent-apps thumbnail, and app data is excluded from cloud backup and device transfer | `verify:session-lock`; Android flags by inspection |
+| On the device | Idle screens lock behind the PIN (15 minutes); on Android no screenshots or recent-apps thumbnail, and app data is excluded from cloud backup and device transfer; on iPhone and iPad a cover in the app switcher and screen recordings, and app data excluded from backups | `verify:session-lock`; the native flags by inspection, and by hand on devices before each release (`docs/MOBILE.md`, Testing): the emulator and simulator runs in `.github/workflows/mobile.yml` do not check them |
 | No invented figures | Every number on a screen comes from a record or says "not recorded" — vitals, stock, queue waits, follow-ups, scorecards | `verify:intake`, `verify:stock`, `verify:queue-tokens`, `verify:followup`, `verify:metrics` |
 | Triage safety | Danger-sign rules can only raise urgency, never lower it; with the model unavailable the rules alone decide, and give every test case the same acuity; the result slip says it is decision support and the health worker or MO decides | `verify:triage` (21 cases, all three decision paths) |
 | Data notice and consent | Every new registration records the basis for processing — the patient's consent, a parent's or guardian's for a child under 18, or a medical emergency (care never waits; consent is completed later from the patient's record) — with the notice language (Marathi, Hindi, English), notice version, worker and time; it travels with the record to the district service | `verify:consent`, `check:production` (browser) |
@@ -111,9 +111,9 @@ Numbered in the order they block. None of these can be closed by changing code.
    only. Translate them through the department's language cell or Bhashini,
    with clinical terms reviewed by a clinician. Unreviewed machine translation
    of clinical instructions is not acceptable.
-10. **Devices (department).** Facility-owned Android devices under mobile device
-    management: encryption, a screen lock, remote wipe, and controlled app
-    updates. The app locks idle screens and blocks screenshots, but it cannot
+10. **Devices (department).** Facility-owned Android, iPhone or iPad devices
+    under mobile device management: encryption, a screen lock, remote wipe, and
+    controlled app updates ([`MOBILE.md`](./MOBILE.md)). The app locks idle screens and blocks screenshots, but it cannot
     wipe a lost phone. On shared PCs, one OS account per person.
 11. **The assistant (department).** Either a model the department hosts
     (`CHAT_BASE_URL`) or the offline answers only. If an external provider is
@@ -176,8 +176,11 @@ repository-root [`.env.example`](../.env.example) and
    `NEXT_PUBLIC_CHAT_URL` set to the HTTPS addresses above; then `npm ci && npm
    run build`, and serve `out/` over HTTPS (the service worker needs it) with
    the headers in `vercel.json`.
-5. **Android**: build with the same settings (`npm run cap:sync`), sign the APK
-   with the department's key, and distribute it through device management.
+5. **Android and iOS apps**: build with the same settings (`npm run
+   apk:release`, `npm run ios:archive`), sign with the department's Android key
+   and Apple Developer team, add the apps' origins to the district service's
+   `CORS_ORIGINS`, and distribute them through device management or the stores
+   ([`MOBILE.md`](./MOBILE.md)).
 6. **First accounts**: sign in with Staff ID `ADMIN-01` and the bootstrap PIN;
    at `/admin` create named administrators, then each staff member with their
    own PIN. The bootstrap PIN is ignored once a Super Admin exists.

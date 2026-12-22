@@ -84,6 +84,13 @@ jobs:
       - name: Offline (service worker, server stopped)
         run: npm run check:offline
 
+      # The apps' web view, emulated: out/ served as Capacitor serves it, with
+      # each platform's bridge. Screens opened at their own address, an address
+      # with no screen, and the page under Android's system bars as with
+      # WebView 140 or newer, which no emulator image in CI has yet.
+      - name: App shell (the apps' web view, emulated)
+        run: npm run check:app-shell
+
       # The whole system in production mode, as a district starts it: a
       # production build, the relay on its store file, the district service,
       # and the first day's flow in a browser — accounts, a RED referral, the

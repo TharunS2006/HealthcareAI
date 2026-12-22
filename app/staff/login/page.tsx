@@ -159,7 +159,7 @@ function LoginForm() {
     const label = 'block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1';
 
     return (
-        <div className="max-w-4xl mx-auto px-4 py-8 grid md:grid-cols-[1fr_1.1fr] gap-4 items-start">
+        <div className="max-w-4xl mx-auto px-4 py-8 grid grid-cols-1 lg:grid-cols-[1fr_1.1fr] gap-4 items-start">
             <section className="border border-[#B9C5D6] bg-white">
                 <div className="bg-[#1F3A6E] text-white px-3 py-2">
                     <h1 className="text-[13px] font-bold">Healthcare Staff Portal — Sign in</h1>

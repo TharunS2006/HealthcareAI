@@ -7,12 +7,17 @@
  * exactly — an entry like "192.168.0.0" never covered 192.168.1.9, so the APK
  * could not reach its relay at all. This reads the hosts baked into the build
  * (NEXT_PUBLIC_MESH_URL, NEXT_PUBLIC_REPORTING_URL) and allows exactly those,
- * plus localhost and the emulator's host alias. Every other host still needs TLS.
+ * plus localhost, the app's own origin. Every other host still needs TLS.
+ *
+ * The emulator's name for the computer running it, 10.0.2.2, is allowed only
+ * when the build names it (an emulator build: NEXT_PUBLIC_MESH_URL=http://
+ * 10.0.2.2:3001). On a facility's 10.x network that address can be a real
+ * machine, so a build for phones does not allow it.
  */
 
 import { writeFileSync } from 'node:fs';
 
-const hosts = new Set<string>(['localhost', '10.0.2.2']);
+const hosts = new Set<string>(['localhost']);
 const skipped: string[] = [];
 for (const name of ['NEXT_PUBLIC_MESH_URL', 'NEXT_PUBLIC_REPORTING_URL'] as const) {
     const value = process.env[name]?.trim();

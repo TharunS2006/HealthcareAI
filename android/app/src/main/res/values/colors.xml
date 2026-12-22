@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The web app's own colours (app/globals.css), for native dialogs and system bars. -->
+    <color name="colorPrimary">#1F3A6E</color>
+    <color name="colorPrimaryDark">#11223F</color>
+    <color name="colorAccent">#F59E0B</color>
+    <!--
+        Behind the status and navigation bars when the WebView is older than
+        Chromium 140 and Capacitor pads it clear of them (SystemBars,
+        capacitor.config.ts): the navy of the header's top strip, so the light
+        status bar icons stay readable.
+    -->
+    <color name="systemBarBackground">#11223F</color>
+</resources>

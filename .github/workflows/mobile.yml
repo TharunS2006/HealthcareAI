@@ -1,0 +1,299 @@
+# The Android and iOS apps (docs/MOBILE.md): build both, then run them on a
+# phone and a tablet of each kind and keep screenshots of every screen checked.
+#
+#   android            debug APK, plus the release APK and Play bundle
+#                      (unsigned here: this workflow has no signing keys)
+#   android-emulator   the debug APK on a Pixel phone and a Pixel Tablet with
+#                      Android 15, and on a Pixel phone with the newest Android
+#                      image the SDK offers, driven through its WebView
+#                      (scripts/mobile/android-smoke.mjs)
+#   ios                the app for the iOS Simulator and, unsigned, for devices;
+#                      then checked and screenshotted on iPhone and iPad
+#                      simulators (scripts/mobile/ios-smoke.mjs)
+#
+# The debug APK, the simulator app and the screenshots are attached to each
+# run. Both apps are test builds: the APK is debuggable and the simulator app
+# reports to the smoke test (lib/native/smokeProbe.ts). Neither is for patients'
+# data; release builds come from scripts/build-apk.sh and scripts/build-ios.sh.
+name: Mobile apps
+
+on:
+  pull_request:
+  push:
+    branches: [new]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # 10.0.2.2 is the emulator's name for the machine running it, where the
+      # emulator job starts a relay. A deployment builds with its own addresses.
+      NEXT_PUBLIC_MESH_URL: http://10.0.2.2:3001
+      NEXT_PUBLIC_REPORTING_URL: http://10.0.2.2:8000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Install
+        run: npm ci
+
+      - name: Web app for the emulator
+        run: |
+          npm run build
+          npm run android:network-config
+          npx cap sync android
+
+      - name: Gradle (debug APK; release APK and bundle, unsigned)
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug assembleRelease bundleRelease
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nalammesh-android-debug-apk-test-only
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  android-emulator:
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        # How the page clears the system bars depends on the WebView: before
+        # 140 Capacitor pads the web view; from 140 the page pads itself, as on
+        # phones that update their WebView from Google Play. An emulator keeps
+        # the WebView its image shipped with: Android 15's (124) is older than
+        # 140, and Android 17's (149), the newest image in December 2026, is
+        # not. The smoke test checks whichever way the WebView takes, and on
+        # the newest image warns on the run if it is older than 140, as the
+        # other way would then go unchecked.
+        include:
+          - name: phone
+            form: phone
+            profile: pixel_7
+            api: '35'
+          - name: tablet
+            form: tablet
+            profile: pixel_tablet
+            api: '35'
+          - name: phone-newest-android
+            form: phone
+            profile: pixel_7
+            api: newest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: nalammesh-android-debug-apk-test-only
+
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # The relay the app signs in through, on the port the APK was built for.
+      - name: Relay
+        run: |
+          NALAMMESH_AUTH_SECRET="$(openssl rand -hex 32)" nohup npm run server > relay.log 2>&1 &
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:3001/health && exit 0; sleep 1; done
+          cat relay.log; exit 1
+
+      # The newest image by version, minor versions included (36.1 is newer
+      # than 36), and an SDK platform the runner action can install with it:
+      # the same version's, else its major version's, else the newest. Listed
+      # with the runner's own tools, before the update below: the updated
+      # sdkmanager's list gave this step nothing to read.
+      - name: Emulator image
+        id: image
+        env:
+          API: ${{ matrix.api }}
+        run: |
+          IMAGE="$API"
+          if [ "$API" = newest ]; then
+            LIST=$("$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>&1 || true)
+            # Versions only, sorted; "|| true" so an empty list reaches the checks below.
+            IMAGES=$(grep -oE 'system-images;android-[0-9]+(\.[0-9]+)?;google_apis;x86_64' <<< "$LIST" \
+              | sed -E 's/^system-images;android-([0-9.]+);.*/\1/' | sort -uV || true)
+            PLATFORMS=$(grep -oE 'platforms;android-[0-9]+(\.[0-9]+)?[[:space:]]' <<< "$LIST" \
+              | sed -E 's/^platforms;android-([0-9.]+).*/\1/' | sort -uV || true)
+            echo "google_apis x86_64 images:" $IMAGES
+            echo "SDK platforms:" $PLATFORMS
+            [ -n "$IMAGES" ] || { head -40 <<< "$LIST"; echo "::error::No google_apis x86_64 system image in the SDK's list"; exit 1; }
+            [ -n "$PLATFORMS" ] || { echo "::error::No SDK platform in the SDK's list"; exit 1; }
+            IMAGE=$(tail -1 <<< "$IMAGES")
+            if grep -qxF "$IMAGE" <<< "$PLATFORMS"; then API="$IMAGE"
+            elif grep -qxF "${IMAGE%%.*}" <<< "$PLATFORMS"; then API="${IMAGE%%.*}"
+            else API=$(tail -1 <<< "$PLATFORMS")
+            fi
+          fi
+          echo "System image android-$IMAGE, SDK platform android-$API"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "api=$API" >> "$GITHUB_OUTPUT"
+
+      # The Java the build job uses, for the command-line tools below.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # The runner's Android command-line tools (12.0 on ubuntu-24.04) write
+      # target=android-0 into an emulator made from an image with a minor
+      # version, such as 37.2 or 36.1. The emulator then takes it for a very
+      # old Android and leaves out graphics features the image needs: on
+      # android-37.2 the display server crashed every 20 seconds, and the APK
+      # never installed. Version 20 writes the image's version. Later versions
+      # (24.0 in December 2026) hand sdkmanager over to the new Android CLI,
+      # which once failed to download the emulator here and whose list the
+      # image step cannot read, so the jobs use 20.0. The emulator step checks
+      # what the AVD says before starting it.
+      - name: Android command-line tools
+        env:
+          VERSION: '20.0'
+        run: |
+          TOOLS="${ANDROID_HOME:?}/cmdline-tools"
+          version() { sed -n 's/^Pkg\.Revision=//p' "$TOOLS/latest/source.properties" 2>/dev/null; }
+          echo "The runner's Android command-line tools: $(version)"
+          "$TOOLS/latest/bin/sdkmanager" --install "cmdline-tools;$VERSION" > /dev/null
+          # The runner action runs the tools in cmdline-tools/latest: the
+          # runner's move out of the SDK, and these take their place.
+          mv "$TOOLS/latest" "${RUNNER_TEMP:?}/runner-cmdline-tools"
+          mv "$TOOLS/$VERSION" "$TOOLS/latest"
+          echo "Android command-line tools now: $(version)"
+
+      - name: Run on the ${{ matrix.name }} emulator
+        # v2, pinned to its commit: a third-party action runs with this job's token.
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        env:
+          NEWEST_IMAGE: ${{ matrix.api == 'newest' && '1' || '' }}
+          EMULATOR_IMAGE: ${{ steps.image.outputs.image }}
+        with:
+          api-level: ${{ steps.image.outputs.api }}
+          system-image-api-level: ${{ steps.image.outputs.image }}
+          target: google_apis
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          # The Android version the emulator will read from its AVD, which must
+          # be the image's (see "Android command-line tools"). Each line runs
+          # on its own.
+          pre-emulator-launch-script: |
+            grep -H '^target=' "${ANDROID_AVD_HOME:-$HOME/.android/avd}"/*.ini
+            grep -qE "^target=android-${EMULATOR_IMAGE%%.*}([^0-9]|$)" "${ANDROID_AVD_HOME:-$HOME/.android/avd}"/*.ini || { echo "::error::The emulator's AVD names another Android version than the image's, android-$EMULATOR_IMAGE"; exit 1; }
+          script: node scripts/mobile/android-smoke.mjs app-debug.apk screenshots/android ${{ matrix.form }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-${{ matrix.name }}-screenshots
+          path: |
+            screenshots/android
+            relay.log
+
+  ios:
+    # Capacitor 8 builds with Xcode 26 or later.
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      # Where the app under test reports each screen to the smoke test
+      # (lib/native/smokeProbe.ts). Only this workflow sets it.
+      NEXT_PUBLIC_SMOKE_PROBE_URL: http://localhost:3999/probe
+    steps:
+      - uses: actions/checkout@v4
+
+      # The simulator shares the Mac's network. The app is built for the relay
+      # at the Mac's own network address, as a clinic's build names its relay
+      # PC: from iOS 17 plain HTTP to an IP address passes App Transport
+      # Security only through the exception scripts/ios-network-config.mts
+      # writes, so the smoke test's relay check exercises it.
+      - name: Relay address
+        run: |
+          IP=$(ipconfig getifaddr en0 || ipconfig getifaddr en1 || echo 127.0.0.1)
+          echo "The app is built for the relay at http://$IP:3001"
+          echo "NEXT_PUBLIC_MESH_URL=http://$IP:3001" >> "$GITHUB_ENV"
+          echo "NEXT_PUBLIC_REPORTING_URL=http://$IP:8000" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: |
+          npm ci
+          xcodebuild -version
+
+      - name: Web app for the simulator
+        run: |
+          npm run build
+          npm run ios:network-config
+          npx cap sync ios
+          plutil -extract NSAppTransportSecurity xml1 -o - ios/App/App/Info.plist
+
+      - name: Build for the iOS Simulator
+        run: >
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug
+          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath build/ios-simulator CODE_SIGNING_ALLOWED=NO build
+
+      # Compiles for iPhone and iPad hardware, as an App Store build would;
+      # signing needs the team's certificate and stays off CI (docs/MOBILE.md).
+      - name: Build for devices (Release, unsigned)
+        run: >
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release
+          -destination 'generic/platform=iOS'
+          -derivedDataPath build/ios-device CODE_SIGNING_ALLOWED=NO build
+
+      - name: Relay
+        run: |
+          NALAMMESH_AUTH_SECRET="$(openssl rand -hex 32)" nohup npm run server > relay.log 2>&1 &
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:3001/health && exit 0; sleep 1; done
+          cat relay.log; exit 1
+
+      - name: Run on iPhone and iPad simulators
+        run: node scripts/mobile/ios-smoke.mjs build/ios-simulator/Build/Products/Debug-iphonesimulator/App.app screenshots/ios
+
+      - name: Package the simulator app
+        if: always()
+        run: |
+          APP=build/ios-simulator/Build/Products/Debug-iphonesimulator/App.app
+          if [ -d "$APP" ]; then ditto -c -k --keepParent "$APP" NalamMesh-simulator.zip; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-screenshots-and-simulator-app-test-only
+          path: |
+            screenshots/ios
+            NalamMesh-simulator.zip
+            relay.log

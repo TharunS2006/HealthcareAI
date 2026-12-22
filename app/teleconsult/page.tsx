@@ -178,7 +178,7 @@ function TeleconsultDemonstration() {
                     </div>
 
                     {/* Main Teleconsult Grid */}
-                    <div className="grid lg:grid-cols-12 gap-6">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
 
                         {/* Left Column (7 cols): Simulated Video Feed & Controls */}
                         <div className="lg:col-span-7 space-y-4">
@@ -361,14 +361,14 @@ function TeleconsultDemonstration() {
                                             placeholder="Medicine (e.g. Tab Nifedipine)"
                                             value={newMed}
                                             onChange={(e) => setNewMed(e.target.value)}
-                                            className="flex-1 p-2 bg-gray-50 border rounded-lg text-xs outline-none"
+                                            className="flex-1 min-w-0 p-2 bg-gray-50 border rounded-lg text-xs outline-none"
                                         />
                                         <input
                                             type="text"
                                             placeholder="Dose"
                                             value={newDose}
                                             onChange={(e) => setNewDose(e.target.value)}
-                                            className="w-24 p-2 bg-gray-50 border rounded-lg text-xs outline-none"
+                                            className="w-24 shrink-0 p-2 bg-gray-50 border rounded-lg text-xs outline-none"
                                         />
                                         <button
                                             type="button"
