@@ -159,6 +159,9 @@ if (process.env.NEWEST_IMAGE === '1' && !underBars) {
     console.log(`::warning title=WebView ${webViewMajor} on the newest emulator image::Android ${release}'s emulator image ships WebView ${webViewMajor}, so no run checked the app with WebView 140 or newer, where it runs under the system bars and pads itself, as on most phones.`);
 }
 
+/** The evaluation build's demo PIN (lib/auth/users.ts). */
+const DEMO_PIN = '2468';
+
 const heading = () => page.evaluate(() => document.querySelector('h1')?.textContent?.trim() ?? '');
 let homeHeading = '';
 
@@ -173,6 +176,15 @@ async function open(path) {
     await page.waitForFunction(p => window.location.pathname === p, pathname, { timeout: 30_000 });
     await page.waitForLoadState('networkidle').catch(() => {});
     await page.waitForTimeout(1500);
+    // A full page load forgets the records' key (lib/security/vault.ts): a
+    // signed-in screen comes up behind the lock screen until the PIN opens it.
+    if (pathname !== '/staff/login' && await page.locator('#session-lock-pin').waitFor({ state: 'visible', timeout: 5_000 }).then(() => true, () => false)) {
+        await page.locator('#session-lock-pin').fill(DEMO_PIN);
+        await page.getByRole('button', { name: /^Open records$/ }).click();
+        const opened = await page.locator('#nalammesh-session-lock').waitFor({ state: 'detached', timeout: 20_000 }).then(() => true, () => false);
+        check(opened, `${pathname}: after the page load, the PIN opens the records`);
+        await page.waitForTimeout(1000);
+    }
     if (pathname !== '/') {
         const title = await heading();
         check(title !== '' && title !== homeHeading, `${pathname}: loaded at its own address, the screen renders itself (${title || 'no heading'})`);
