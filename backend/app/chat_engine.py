@@ -24,6 +24,13 @@ from fastapi import HTTPException, status
 # os.environ.get below runs, or a key sitting in that file reads as absent.
 from . import env  # noqa: F401
 
+
+def _setting(name: str, default: str) -> str:
+    """An environment value, or the default when it is unset or blank.
+    .env.example ships every optional setting blank, and blank means default."""
+    return os.environ.get(name, "").strip() or default
+
+
 # Layer 2 of the chat assistant (see lib/chat/ on the frontend for Layer 1,
 # the offline retrieval that answers most questions with no network at all).
 # Optional by design: an unset key disables cloud chat without touching any
@@ -52,10 +59,10 @@ SELF_HOSTED_API_KEY = os.environ.get("CHAT_API_KEY", "").strip() or None
 
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
 ANTHROPIC_DEFAULT_MODEL = "claude-opus-5-6"
-ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "").strip() or ANTHROPIC_DEFAULT_MODEL
+ANTHROPIC_MODEL = _setting("ANTHROPIC_MODEL", ANTHROPIC_DEFAULT_MODEL)
 # Claude's thinking counts toward this limit, so it needs far more room than
 # the answer itself; CHAT_MAX_TOKENS would cut the answer off or leave none.
-ANTHROPIC_MAX_TOKENS = int(os.environ.get("ANTHROPIC_MAX_TOKENS", "").strip() or "16000")
+ANTHROPIC_MAX_TOKENS = int(_setting("ANTHROPIC_MAX_TOKENS", "16000"))
 # How much Claude thinks: low | medium | high | xhigh | max. Sent by default
 # only for the default model, because some older models reject the setting.
 ANTHROPIC_EFFORT = os.environ.get("ANTHROPIC_EFFORT", "").strip().lower() or (
@@ -63,15 +70,15 @@ ANTHROPIC_EFFORT = os.environ.get("ANTHROPIC_EFFORT", "").strip().lower() or (
 )
 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
-GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
-GROQ_BASE_URL = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
+GROQ_MODEL = _setting("GROQ_MODEL", "openai/gpt-oss-120b")
+GROQ_BASE_URL = _setting("GROQ_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
 
 # GROK_API_KEY is accepted as an alias for XAI_API_KEY. It is the name people
 # reach for first, and a key sitting in the wrong variable is indistinguishable
 # from no key at all — the endpoint would answer 503 with nothing to show why.
 XAI_API_KEY = os.environ.get("XAI_API_KEY") or os.environ.get("GROK_API_KEY")
-XAI_MODEL = os.environ.get("XAI_MODEL", "grok-4")
-XAI_BASE_URL = os.environ.get("XAI_BASE_URL", "https://api.x.ai/v1").rstrip("/")
+XAI_MODEL = _setting("XAI_MODEL", "grok-4")
+XAI_BASE_URL = _setting("XAI_BASE_URL", "https://api.x.ai/v1").rstrip("/")
 
 # Groq (api.groq.com) and Grok (xAI, api.x.ai) are different companies with
 # names one letter apart, and people reach for the wrong variable constantly.
@@ -92,8 +99,8 @@ elif GROQ_API_KEY and GROQ_API_KEY.startswith("xai-") and not XAI_API_KEY:
 # question — a visitor asking how the system works — where a slow answer beats
 # a timeout. Kept just under the client's own abort so the browser reports this
 # service's reason rather than its own.
-CHAT_TIMEOUT_S = float(os.environ.get("CHAT_TIMEOUT_S", "40"))
-CHAT_MAX_TOKENS = int(os.environ.get("CHAT_MAX_TOKENS", "700"))
+CHAT_TIMEOUT_S = float(_setting("CHAT_TIMEOUT_S", "40"))
+CHAT_MAX_TOKENS = int(_setting("CHAT_MAX_TOKENS", "700"))
 
 CHAT_SYSTEM_PROMPT = """You are the NalamMesh Assistant, embedded in NalamMesh — an offline-first \
 healthcare platform for India's rural public health system (sub-centre → PHC → CHC → sub-district \

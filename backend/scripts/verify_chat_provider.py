@@ -57,7 +57,8 @@ def check(label, condition, detail=""):
 CHAT_ENV = ("XAI_API_KEY", "GROK_API_KEY", "GROQ_API_KEY", "ANTHROPIC_API_KEY",
             "CHAT_PROVIDER", "XAI_MODEL", "GROQ_MODEL", "ANTHROPIC_MODEL",
             "ANTHROPIC_MAX_TOKENS", "ANTHROPIC_EFFORT",
-            "XAI_BASE_URL", "GROQ_BASE_URL", "CHAT_BASE_URL", "CHAT_MODEL", "CHAT_API_KEY")
+            "XAI_BASE_URL", "GROQ_BASE_URL", "CHAT_BASE_URL", "CHAT_MODEL", "CHAT_API_KEY",
+            "CHAT_TIMEOUT_S", "CHAT_MAX_TOKENS")
 
 
 def load(**env):
@@ -127,6 +128,20 @@ check("GROQ_MODEL overrides the default",
 m = load(XAI_API_KEY="xai-test", XAI_MODEL="grok-3")
 check("XAI_MODEL overrides the default", m._resolve_provider() == ("grok", "grok-3"),
       f"got {m._resolve_provider()}")
+
+
+# ── 1a. .env.example, copied as the README says ─────────────────────────────
+print("\nEvery setting left blank, as .env.example ships it, means its default:")
+
+m = load(CHAT_TIMEOUT_S="", CHAT_MAX_TOKENS="", GROQ_API_KEY="gsk_test", GROQ_MODEL="",
+         GROQ_BASE_URL="", XAI_MODEL="", XAI_BASE_URL="", CHAT_PROVIDER="")
+check("a blank timeout and answer cap do not stop the service starting",
+      (m.CHAT_TIMEOUT_S, m.CHAT_MAX_TOKENS) == (40.0, 700), f"{m.CHAT_TIMEOUT_S} {m.CHAT_MAX_TOKENS}")
+check("blank Groq settings mean Groq's defaults",
+      m._resolve_provider() == ("groq", "openai/gpt-oss-120b")
+      and m.GROQ_BASE_URL == "https://api.groq.com/openai/v1", f"{m._resolve_provider()} {m.GROQ_BASE_URL}")
+check("blank Grok settings mean Grok's defaults",
+      (m.XAI_MODEL, m.XAI_BASE_URL) == ("grok-4", "https://api.x.ai/v1"), f"{m.XAI_MODEL} {m.XAI_BASE_URL}")
 
 
 # ── 1b. Groq and Grok are one letter apart, and get swapped ─────────────────
