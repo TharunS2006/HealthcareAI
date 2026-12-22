@@ -8,8 +8,8 @@ const config: CapacitorConfig = {
   appId: 'com.nalammesh.app',
   appName: 'NalamMesh',
   webDir: 'out',
-  // The page background (app/layout.tsx), shown while the first screen loads.
-  backgroundColor: '#F4F6FA',
+  // The page background (app/globals.css), shown while the first screen loads.
+  backgroundColor: '#FFFFFF',
   server: {
     // http://localhost, not https://localhost: the facility relay is plain HTTP on
     // the LAN, and an https page may not call it (mixed content). localhost is
@@ -40,7 +40,7 @@ const config: CapacitorConfig = {
     // env(safe-area-inset-*) (iOS); app/globals.css takes whichever is set.
     SystemBars: {
       insetsHandling: 'css',
-      // The status bar sits on the header's dark navy strip: light icons.
+      // The status bar sits on the header's blue: light icons.
       style: 'DARK',
       initialViewportFitValueHint: 'cover',
     },

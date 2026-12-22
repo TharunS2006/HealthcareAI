@@ -295,15 +295,18 @@ async function networkFirst(request) {
             if (routeMatch) return routeMatch;
 
             return new Response(
-                `<!DOCTYPE html><html lang="mr"><head><meta charset="utf-8">
+                `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
                  <meta name="viewport" content="width=device-width,initial-scale=1">
-                 <title>ऑफलाइन — NalamMesh</title></head>
-                 <body style="font-family:system-ui,sans-serif;padding:2.5rem;text-align:center;color:#0F172A">
-                 <h1 style="color:#1F3A6E;font-size:1.25rem">ऑफलाइन / Offline</h1>
-                 <p style="font-size:.875rem;color:#475569">
-                   हे पृष्ठ ऑफलाइन उपलब्ध नाही. कृपया इंटरनेट जोडणी तपासा.<br>
-                   This page is not available offline. Saved records remain safe on this device.
-                 </p></body></html>`,
+                 <title>No network | NalamMesh</title></head>
+                 <body style="margin:0;font:16px/1.6 'Noto Sans',system-ui,sans-serif;color:#1b2430">
+                 <p style="margin:0;padding:.75rem 1.25rem;border-top:4px solid #ff9933;background:#1f3a6e;color:#fff;font-size:1.25rem;font-weight:700">NalamMesh</p>
+                 <main style="max-width:38rem;padding:1.5rem 1.25rem">
+                 <h1 style="margin:0 0 1rem;color:#1f3a6e;font-size:1.5rem;font-weight:700;line-height:1.3">This page needs a network</h1>
+                 <p>It has not been opened on this device before, so there is no copy of it here. Your saved records are safe.</p>
+                 <p lang="mr">या पानासाठी नेटवर्क हवे. हे पान या उपकरणावर आधी उघडलेले नाही. जतन केलेल्या नोंदी सुरक्षित आहेत.</p>
+                 <p lang="hi">इस पृष्ठ के लिए नेटवर्क चाहिए। यह इस डिवाइस पर पहले नहीं खुला है। सहेजे गए रिकॉर्ड सुरक्षित हैं।</p>
+                 <p><a href="/" style="color:#1f3a6e">Home</a></p>
+                 </main></body></html>`,
                 { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
             );
         }

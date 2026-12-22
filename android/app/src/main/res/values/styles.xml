@@ -20,7 +20,7 @@
     </style>
 
     <!--
-        Launch screen. Android 12+ shows the app icon on this green; older
+        Launch screen. Android 12+ shows the app icon on this blue; older
         versions show drawable*/splash.png (scripts/generate-app-icons.py).
     -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
