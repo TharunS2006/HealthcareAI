@@ -10,9 +10,9 @@ Offline-first digital public healthcare platform for rural Maharashtra — built
 | **Overview** | https://nalammesh-landing.vercel.app |
 | **Demo video** | https://youtu.be/K2yBPrX-flQ |
 
-This is an evaluation build: every patient, referral and staff member is fictional. Staff sign in from **Staff Login** with any demo account and the PIN shown in the banner on every page. To watch a referral travel between two facilities, sign in as the District Health Officer and open **Two-User Demo**; on two devices, sign in as an ANM on one and the receiving Medical Officer on the other.
+This is an evaluation build: every patient, referral and staff member is fictional. Staff sign in from **Staff login** with any demo account; that page shows the PIN. To watch a referral travel between two facilities, sign in as the District Health Officer and open **Two-user demonstration**; on two devices, sign in as an ANM on one and the receiving Medical Officer on the other.
 
-The district record service holds identified patient records, so it runs only on a facility or district network and is not hosted; the Pre-Arrival Board and Data Inspector say so when it is out of reach.
+The district record service holds identified patient records, so it runs only on a facility or district network and is not hosted; the pre-arrival board and the data verification page say so when it is out of reach.
 
 > **Before any real patient:** read [`docs/PRODUCTION_READINESS.md`](./docs/PRODUCTION_READINESS.md) — what the software already enforces, how to configure a production deployment, and the approvals (licence, clinical validation, CDSCO, CERT-In audit, hosting, ABDM) that only the department and the team can obtain.
 >
@@ -27,7 +27,7 @@ The district record service holds identified patient records, so it runs only on
 - **IndexedDB** (`idb`) — offline-first patient/queue/referral/inventory storage (`lib/db.ts`)
 - **Zustand** — app state (`stores/`)
 - **Socket.io** — optional real-time mesh relay between facilities (`server/mesh-server.ts`, `lib/socket.ts`); signs staff in and holds the staff directory; the app runs fully standalone without it
-- **FastAPI** district record service (`backend/`) — the pre-arrival hand-off, the Data Inspector and the access log; SQLite on one machine, PostgreSQL in production ([`backend/README.md`](./backend/README.md))
+- **FastAPI** district record service (`backend/`) — the pre-arrival hand-off, the data verification page and the access log; SQLite on one machine, PostgreSQL in production ([`backend/README.md`](./backend/README.md))
 - **Service worker** (`public/sw.js`) — pre-caches every screen and the build's own files, so an installed app opens with no network
 - **Capacitor 8** — the Android and iOS apps, for phones and tablets, from the same static build ([`docs/MOBILE.md`](./docs/MOBILE.md))
 
@@ -35,12 +35,12 @@ The district record service holds identified patient records, so it runs only on
 
 ```bash
 npm install
-npm run dev:full     # app on :3000 + mesh relay on :3001 → "Mesh Relay Online"
+npm run dev:full     # app on :3000 + mesh relay on :3001
 ```
 
 `dev:full` starts both the Next.js app and the Socket.io mesh relay so the
 continuum-of-care sync (SC→PHC→CHC→DH) is live on a single machine without a second
-terminal. The dashboard/sidebar "Mesh Relay" badge shows **ONLINE**.
+terminal. The foot of the staff menu says **Online**.
 
 For the app alone (no relay):
 
@@ -54,8 +54,8 @@ two copies share the `.next` folder, overwrite each other's build and break with
 "Cannot read properties of undefined (reading 'call')". Reload the tab you have,
 or stop the old server (Ctrl-C in its terminal) before starting another.
 
-The app works with no backend running — the "Mesh Relay" badge then shows
-**STANDALONE**, and all data is stored locally in IndexedDB.
+The app works with no backend running — the foot of the staff menu then says
+**Offline**, and all data is stored locally in IndexedDB.
 
 ### Optional: mesh relay server on its own
 
@@ -144,47 +144,48 @@ curl -s localhost:8000/health
 All options are documented in [`backend/.env.example`](./backend/.env.example).
 Never commit a real key — `backend/.env` is git-ignored for this reason.
 
-### Showing the data: the Data Inspector (`/data`)
+### Showing the data: the data verification page (`/data`)
 
 `/data` puts the device database and the district cloud database side by side
 on one screen, because "it works offline and syncs when there is signal" is a
 claim worth checking rather than believing.
 
-- **Left**: every IndexedDB object store on this device, with row counts and the
-  rows themselves, expandable to raw JSON. Nine stores, read from
+- **Records on this device**: every IndexedDB object store, with row counts and
+  the rows themselves, expandable to raw JSON. The list is read from
   `db.objectStoreNames`, so a store added later cannot quietly go missing from
-  a screen whose whole job is completeness.
-- **Right**: everything the district service is holding, from
+  a screen whose whole job is completeness. What still waits to be sent is the
+  row **Pending upload**.
+- **Records at the district service**: everything the district service is holding, from
   `GET /api/v1/store` — patient records and care referrals, newest arrival
   first, each showing the device's own payload beside the columns the service
   indexes on, so nothing was reshaped in transit.
-- **Above both**: on this device / waiting to upload / in the district cloud /
-  in both databases. The last tile is computed from ids actually present on
-  both sides, not from two totals that happen to match.
-- **Below**: the supervised pilot's measures (`lib/pilot/metrics.ts`) — how
+- **Patients also on this device**, under the service's records: computed from ids
+  actually present on both sides, not from two totals that happen to match.
+- **On the second tab, Pilot study**: the supervised pilot's measures (`lib/pilot/metrics.ts`) — how
   often the tool's triage was less urgent than the examining clinician's
   (under-triage), more urgent (over-triage), how many of the clinician's RED
   patients it also rated RED, and median minutes from referral to
   acknowledgement and to arrival, with a de-identified CSV for the study team
   (`docs/pilot/VALIDATION_PROTOCOL.md`).
 
-A four-step walkthrough is printed at the bottom of the page: turn the network
-off and register a patient, turn it back on, open the row on each side, then
-stop the backend. That last step is the one worth doing in front of a judge —
-the device column is unchanged and the app keeps working, and the cloud panel
-says it could not reach the service rather than showing an empty store, since
-"no records" and "no answer" are opposite claims about the same screen.
+**Checking synchronisation**, on the page, lists three steps for following one
+record: turn the network off and register a patient, turn it back on, and open
+the patient on each side. A fourth is worth doing in front of a judge: stop the
+backend. The device's list is unchanged and the app keeps working, and the
+district service's part says the service is not available rather than showing an
+empty store, since "no records" and "no answer" are opposite claims about the
+same screen.
 
 `/api/v1/store` returns identified patient records, so it admits only the
 District Health Officer and the Super Admin (a relay-signed session token is
 required on every record route), and each call is written to the service's
-access log — which the DHO reads on the Audit screen, beneath the device's own
+access log — which the DHO reads on the audit trail, beneath the device's own
 trail. The service still belongs on a facility or district network, behind TLS.
 
 ### Evaluation and production builds
 
 The same code builds two ways. **Evaluation** is the default: every device opens
-with a fictional Gadchiroli district — patients, referrals, stock, bed reports and
+with fictional records for Ahilyanagar district — patients, referrals, stock, bed reports and
 one demo account per role on the public PIN **2468** — so every feature can be
 tried at once, and a banner on every page says the data is fictional. A
 **production** build seeds only the facility list and has no demo accounts.
@@ -354,7 +355,7 @@ copy is newer, never over a change still waiting to upload.
 What a lost phone had not yet uploaded is lost with it, so every phone checks
 in with the district service (`lib/sync/heartbeat.ts`): how many records it is
 holding back and since when, never the records. The devices panel on the
-command centre (and on facility resources, for a facility's own phones) puts a
+command centre (and on beds and equipment, for a facility's own phones) puts a
 phone that has gone quiet with records on it first, and marks an encrypted
 phone that has no recovery copy at the relay. Staff see a warning on their own phone
 once a record has waited 12 hours (`NEXT_PUBLIC_UNSENT_WARN_HOURS`;
@@ -403,7 +404,7 @@ npm run verify:chat-render     # model Markdown renders as elements, and can nev
 npm run verify:chat-scope      # the assistant answers its two subjects and declines everything else
 npm run verify:chat-provider   # cloud provider selection, attribution and failure reporting (no network)
 npm run verify:records-api     # pre-arrival record sync: upload → receiving facility's board
-npm run verify:store-api       # the Data Inspector's totals, ordering and payload round-trip
+npm run verify:store-api       # the data verification page's totals, ordering and payload round-trip
 npm run verify:cloud-records   # the device → cloud wire, against a real FastAPI on a spare port
 npm run verify:relay           # relay sign-in, tokens, authorship, sockets, hosted (Upstash-protocol) mode
 npm run verify:access-api      # district service accepts only relay-signed tokens
@@ -411,7 +412,7 @@ npm run verify:abha            # ABHA V3 contract: headers, RSA-OAEP encryption,
 npm run verify:bhashini        # Bhashini config + compute contract, staff-only access
 npm run verify:official-data   # RHS figures sum to the published totals; ratios as published
 npm run verify:db-upgrade      # every on-device database version a phone may hold upgrades cleanly
-npm run verify:place-names     # devices seeded by the generic build get the Gadchiroli names back
+npm run verify:place-names     # devices seeded by the generic build get the real place names back
 npm run verify:outbox          # the pre-arrival record waits for sign-in, is kept on refusal, never lost
 npm run verify:referral-catchup # a device's catch-up point never passes a referral it has not stored
 npm run verify:icons           # every inline SVG icon path parses
@@ -445,23 +446,23 @@ npm run cap:open:ios    # open the iOS project in Xcode
 
 | Route | Module |
 |---|---|
-| `/opd` | OPD registration & triage (voice intake in English/Hindi/Marathi, danger-sign checklist, rule-based acuity with an on-device model's second opinion, OPD token) |
-| `/dashboard` | District Health Command — facility census, KPIs, high-risk patient list |
-| `/referrals` | Cross-facility referral Kanban + 108/102 ambulance tracking |
-| `/queue` | Live OPD token queue, TV waiting-room display mode |
+| `/opd` | OPD registration — registration and triage (voice intake in English/Hindi/Marathi, danger-sign checklist, rule-based acuity with an on-device model's second opinion, OPD token) |
+| `/dashboard` | District command centre — referrals that need action, bed position, the district's figures, high-risk patients, devices, state figures |
+| `/referrals` | Referral register — sent and received, with 108/102 ambulance details |
+| `/queue` | OPD queue, with a screen to show in the waiting room |
 | `/teleconsult` | Structured teleconsult record beside an eSanjeevani call (no audio or video of its own) |
-| `/medicine` | Medicine stock register — receipts and issues, low stock, near expiry, requisition |
-| `/facilities` | 4-tier facility directory (Sub-Centre → PHC → CHC → DH) |
-| `/followup` | High-risk ANC/SAM/NCD recall engine |
-| `/my-dashboard` | The ANM's day: their patients, follow-ups and referrals |
-| `/incoming` | Pre-Arrival Board — patients en route to this facility, from the district service |
+| `/medicine` | Medicine stock — receipts and issues, low stock, near expiry, reorder list |
+| `/facilities` | Health facilities, from Sub-Centre to District Hospital: services, timings, beds, phone numbers |
+| `/followup` | High-risk follow-up — patients due (pregnancy, malnutrition, hypertension, diabetes, TB) |
+| `/my-dashboard` | My work today — the ANM's patients, follow-ups and referrals |
+| `/incoming` | Pre-arrival board — patients on their way to this facility, from the district service |
 | `/record` | One patient's record (`?id=`), with a scannable QR wristband |
-| `/appointments` · `/diagnostics` | Bookings; diagnostic orders and results |
-| `/facility-resources` | Beds, equipment and maintenance (Hospital Admin) |
+| `/appointments` · `/diagnostics` | Appointment register; Laboratory — test orders and results |
+| `/facility-resources` | Beds and equipment, with repairs (Hospital Admin) |
 | `/audit` | The device's audit trail and the district service's access log (DHO, Super Admin) |
-| `/admin` | Staff accounts and PINs (Super Admin) |
-| `/staff` | Role-based staff command center (links into the above) |
-| `/data` | Data Inspector — this device's IndexedDB beside the district cloud store |
+| `/admin` | Users and facilities — staff accounts, PINs, what each role can do, the facility list (Super Admin) |
+| `/staff` | A signed-in user's own links into the above |
+| `/data` | Data verification — this device's IndexedDB beside the district service's store |
 
 `/staff/*` and `/triage` are thin redirects to their canonical routes above.
 
@@ -469,6 +470,8 @@ npm run cap:open:ios    # open the iOS project in Xcode
 
 - The triage model (`lib/triage/model.ts`) is heavily commented on its own invariants (seeded determinism, clinical-override-outranks-network, timeout/fallback behavior) — read the file header before changing it.
 - `lib/socket.ts` reports real connection state (`CONNECTING` / `ONLINE` / `STANDALONE`); never hardcode a "connected" badge in a new page — use `lib/hooks/useMeshStatus.ts`.
+- Colours, type sizes and spacing come from `tailwind.config.ts` and `app/globals.css`, which replace Tailwind's own: a stock class such as `bg-slate-100` does nothing. Red, yellow and green mean triage priority (red also danger), and nothing else. Use the parts in `components/ui/` before drawing a new one.
+- Every sentence on screen is written in English, Hindi and Marathi, side by side: `say('Save', 'सहेजें', 'जतन करा')` from `lib/hooks/useSay.ts`. Times, dates and facility names come from `lib/utils/time.ts` and `lib/data/levels.ts`.
 
 ## Licence
 

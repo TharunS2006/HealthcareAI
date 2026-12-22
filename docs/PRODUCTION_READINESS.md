@@ -28,7 +28,7 @@ unless marked otherwise.
 |---|---|---|
 | The whole system | A production build, the relay on its store file and the district service, driven in a browser: the Super Admin creates staff; an ANM on a new device registers a RED patient and the referral goes up a tier, the record sealed on the phone; the receiving MO sees the patient on the Pre-Arrival Board; the DHO's command centre takes its totals from the district service and lists the phones that checked in; the DHO sees the access log; a deactivated MO is refused by both servers and their PIN no longer opens their phone's records; a restarted relay keeps every account; a replacement phone restores a record only the district service held | `check:production` (browser) |
 | Replacement phones | A phone that replaces a lost one restores its facility's records from the district service — patients only where it lacks them; OPD queue tokens, stock counts and appointments also where its copy is older, never over a change of its own still waiting to upload — and the offer appears on the ANM dashboard and OPD screen | `verify:cloud-records`, `verify:facility-sync`, `verify:facility-records`, `verify:access-api`, `check:production` |
-| Records not yet sent | Every phone reports to the district service how many records it is holding back and since when — counts and times, never a record. The devices panel (command centre; facility resources for a facility's staff) puts a phone that has been quiet for 24 hours with records on it first, in red, while it may still be found; staff see a warning on their own phone once a record has waited 12 hours | `verify:facility-sync`, `verify:facility-records`, `check:production` |
+| Records not yet sent | Every phone reports to the district service how many records it is holding back and since when — counts and times, never a record. The devices panel (command centre; beds and equipment for a facility's staff) puts a phone that has been quiet for 24 hours with records on it first, in red, while it may still be found; staff see a warning on their own phone once a record has waited 12 hours | `verify:facility-sync`, `verify:facility-records`, `check:production` |
 | District totals | The command centre's figures are computed by the district service from every record the phones uploaded, not from what the officer's phone holds; the app's own rules give the same answer on the same records, field by field. A district officer's phone receives only patients the district acts on: ever RED, ever flagged high-risk, or ever referred | `verify:district-overview`, `verify:facility-records`, `verify:relay`, `check:production` |
 | Sign-in | PIN checked by the relay; five wrong tries lock the account for five minutes (unknown Staff IDs too); signed 12-hour session tokens; a device holds PIN hashes of its own facility's staff only | `verify:relay`, `verify:permissions` |
 | Roles and scope | Six roles; every screen, action and server route checks the role and the posting — a PHC reads its own pre-arrival board, not the District Hospital's. A patient's record reaches only the devices of the registering facility, of facilities on the patient's referrals, and of district officers (those the district acts on, above), and only they may change it | `verify:permissions`, `verify:access-api`, `verify:referral-flow`, `verify:relay` |
@@ -41,10 +41,10 @@ unless marked otherwise.
 | No invented figures | Every number on a screen comes from a record or says "not recorded" — vitals, stock, queue waits, follow-ups, scorecards | `verify:intake`, `verify:stock`, `verify:queue-tokens`, `verify:followup`, `verify:metrics` |
 | Triage safety | Danger-sign rules can only raise urgency, never lower it; with the model unavailable the rules alone decide, and give every test case the same acuity; the result slip says it is decision support and the health worker or MO decides | `verify:triage` (21 cases, all three decision paths) |
 | Data notice and consent | Every new registration records the basis for processing — the patient's consent, a parent's or guardian's for a child under 18, or a medical emergency (care never waits; consent is completed later from the patient's record) — with the notice language (Marathi, Hindi, English), notice version, worker and time; it travels with the record to the district service | `verify:consent`, `check:production` (browser) |
-| Measuring the triage | The examining worker or MO records their own acuity beside the tool's on the triage slip (a more urgent rating raises priority, a less urgent one never lowers it); the DHO's Data Inspector shows under-triage, over-triage, RED caught and median referral times — from every record the district service holds, merged with the device's own — and exports a de-identified CSV for the pilot | `verify:pilot-metrics`, `verify:store-api`, `check:production` (browser) |
+| Measuring the triage | The examining worker or MO records their own acuity beside the tool's on the triage slip (a more urgent rating raises priority, a less urgent one never lowers it); the DHO's Data verification page shows under-triage, over-triage, RED caught and median referral times — from every record the district service holds, merged with the device's own — and exports a de-identified CSV for the pilot | `verify:pilot-metrics`, `verify:store-api`, `check:production` (browser) |
 | Edits reach every device | A record changed after registration (consent, a clinician's triage, a follow-up visit) reaches every device that holds it; an older copy from an offline phone never replaces a newer one | `verify:relay`, `verify:consent`, `check:production` |
 | Assistant | Phone, Aadhaar and ABHA numbers removed before a question leaves the device, and again on the server; rate limits; answers only NalamMesh and rural public health; a self-hosted model keeps questions in-house | `verify:chat-redaction`, `verify:chat-guard`, `verify:chat-scope`, `verify:chat-safety` |
-| Accessibility floor | No axe-core WCAG 2.1 A/AA violation on 29 pages, signed in per role, on the records lock screen, and on the triage slip, Pre-Arrival Board, command centre, Audit screen and restore offer with real data | `check:a11y`, `check:production` (browser) |
+| Accessibility floor | No axe-core WCAG 2.1 A/AA violation on 42 pages and tabs, signed in per role, on the records lock screen, and on the triage slip, pre-arrival board, command centre, audit trail and restore offer with real data | `check:a11y`, `check:production` (browser) |
 | Dependencies | No known vulnerability in production npm dependencies or the Python services | `npm audit`, `pip-audit` |
 | Wristbands | QR codes decode to the patient's id | `verify:qr` |
 
@@ -105,14 +105,11 @@ Numbered in the order they block. None of these can be closed by changing code.
    a third of WCAG failures. A manual audit with screen readers (NVDA,
    TalkBack) and keyboard-only use is still due, and STQC/GIGW certification
    for the public portal.
-9. **Language (department).** Citizen-facing pages, OPD registration, the
-   command centre, the queue, medicine, diagnostics and appointment screens and
-   the navigation are in English, Hindi and Marathi. The referral and
-   pre-arrival boards, the ANM dashboard, the patient record, teleconsult,
-   facility resources, administration, audit and data screens are English
-   only. Translate them through the department's language cell or Bhashini,
-   with clinical terms reviewed by a clinician. Unreviewed machine translation
-   of clinical instructions is not acceptable.
+9. **Language (department).** Every screen is in English, Hindi and Marathi,
+   but the Hindi and Marathi were machine-written and nobody has reviewed
+   them. Have the department's language cell read every screen, and a clinician
+   the clinical terms, before real use. Unreviewed machine translation of
+   clinical instructions is not acceptable.
 10. **Devices (department).** Facility-owned Android, iPhone or iPad devices
     under mobile device management: encryption, a screen lock, remote wipe, and
     controlled app updates ([`MOBILE.md`](./MOBILE.md)). The app encrypts its
@@ -253,8 +250,8 @@ repository-root [`.env.example`](../.env.example) and
    own PIN. The bootstrap PIN is ignored once a Super Admin exists.
 7. **Check it end to end**: both `/health` endpoints report production (the
    relay names its store file); an ANM signs in on a device and registers and
-   refers a test patient; the receiving MO sees the patient on the Pre-Arrival
-   Board; the DHO sees both requests in the access log on the Audit screen.
+   refers a test patient; the receiving MO sees the patient on the pre-arrival
+   board; the DHO sees both requests in the access log on the audit trail.
    Remove the test patient afterwards.
 8. **On each release**, CI must be green on the release commit: lint,
    typecheck, `npm run verify`, the build, `check:a11y`, `check:offline`,

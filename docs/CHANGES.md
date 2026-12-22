@@ -4,6 +4,60 @@ This lists everything changed on branch `claude/exciting-goodall-3vpqgq`, compar
 
 **Where this leaves the project.** The software side is done and tested end to end in production mode, but NalamMesh is **not yet cleared for real patients**. That needs approvals only the team and the health department can obtain: a licence, clinical validation, CDSCO, a CERT-In audit, government hosting and ABDM certification. See [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md). The licence file was **not** changed. It still reserves all rights, and changing it is the team's decision.
 
+## Update, 22 December 2026 — a tidier government portal
+
+The team asked for an interface that looks professionally made and keeps its government-website style. Every screen, the wristband, the app icons and the launch screens were redrawn in that style. The triage rules, the referral steps, the roles, the storage and the network code work as before: where those files changed, it was their wording, except for the faults listed below.
+
+**The design**
+
+- **It follows the Government of India's own manual.** The typeface, the type sizes, the dark footer, the sticky menu, the header's tools and the footer's links come from the [Digital Brand Identity Manual, version 3.0](https://stqc.gov.in/sites/default/files/2025-06/DBIM%20Manual%20V%203.0.pdf) (January 2025), and the page furniture from GIGW 3.0: skip link, text size, high contrast, language, the way back to Home, last-updated date and website policies.
+- **One frame on every page.** The tricolour line; a strip with the government's names and the reader's settings; the portal's name, with 108, 102 and 104 beside it for a visitor; one menu bar; and, for staff, a menu at the side under their place of posting. On a phone the menu opens from the header and the four screens a role uses most are along the bottom. The two notice bars became one.
+- **The home page starts with what a citizen came for:** a search for a health facility, and under it the way from the village to the district hospital, with Sub-Centre, PHC, CHC, Sub-District Hospital and District Hospital as stations on one line, each with what it offers and the district's own. Beside it are the clinic days, a health calendar and three official documents; below, the health schemes and a register of the staff services.
+- **Registers instead of cards.** Coloured tiles, charts and cards inside cards became ruled tables and forms with numbered parts, as in a paper register. There is one kind of table. A navy bar marks the page's main register and a red bar what needs action now; everything else has a plain heading. On a phone a table drops the columns that do not fit and prints them under the name.
+- **What is urgent comes first.** The command centre opens with the referrals that need action and for how long each has waited, including an emergency whose ambulance is past its expected time. The pre-arrival board lists patients by urgency, each with what to prepare before they arrive.
+- **One typeface and one blue.** Noto Sans for English, Hindi and Marathi; navy for headings and controls; saffron only for "you are here". Red, yellow and green mean triage, and red also danger. `tailwind.config.ts` replaces Tailwind's palette and type sizes, so a stock class such as `bg-slate-100` does nothing.
+- **The words of a health office.** "OPD Intake & Triage" is now "OPD registration", "Diagnostic Network" is "Laboratory", "Essential Medicines" is "Medicine stock", "4-Tier Health Centers" is "Health facilities", "Data Inspector" is "Data verification", and so on. Slogans and sentences that explained the screen are gone. The addresses did not change. A patient is an emergency, urgent or routine everywhere; red, yellow and green stay on the triage result and the wristband.
+- **A new mark.** The old one was a red cross on white, which Indian law keeps for the medical service of the armed forces (Geneva Conventions Act, 1960, section 12). The new one is the letter न in a navy ring, from नलममेश. The letter's outline is from Noto Serif Devanagari (SIL Open Font License 1.1) and is kept in `components/brand/Mark.tsx`; `scripts/generate-app-icons.py` reads it from there and draws the icons for the website, Android and iOS.
+- **Whose website it is.** The header still names the Government of Maharashtra and its Public Health Department. In an evaluation build a line under the menu on every page says that the patients and staff are fictional and that this is a student prototype, not an official government website. The State Emblem appears only in a production build.
+- **Every screen is now in English, Hindi and Marathi**, including the referral and pre-arrival boards, the patient record, administration, audit and data screens, sign-in refusals, triage reasons, the restore offer and the lock screen, which were English only. `const say = useSay(); say(en, hi, mr)` keeps the three side by side in the code. The policy pages are in English. **The Hindi and Marathi were machine-written and nobody has reviewed them.** A language cell and a clinician must do so before real use (`PRODUCTION_READINESS.md`, gap 9).
+- **Shared parts instead of a style per page.** Page headings, sections, figures, fields, choices, dialogs and tags are in `components/ui/`; the header, menus and footer in `components/shell/`; each role's menu in `lib/nav.ts`.
+
+**New on the pages**
+
+- **Health calendar,** on the home page: the next observances from the Union health ministry's [calendar of important health days](https://aam.mohfw.gov.in/download/document/e7ab4f530a1456960d5e1828f1119122.pdf), and the free antenatal check-up on the 9th of every month. Code: `lib/data/healthDays.ts`.
+- **Official documents,** on the home page: the [Charter of Patients' Rights and Responsibilities](https://clinicalestablishments.mohfw.gov.in/sites/default/files/2023-06/3181.pdf), the [essential medicine list for Sub-Centres and PHCs](https://qps.nhsrcindia.org/sites/default/files/2022-03/Essential%20Medicine%20List%20HWC%2C%20SHC%20and%20PHC%20%20%20-.pdf) and the [Maharashtra Right to Public Services Act, 2015](https://www.indiacode.nic.in/handle/123456789/19708). Code: `lib/data/documents.ts`.
+- **Grievance redressal** names whom to go to at each level, and ends with the State's own [Aaple Sarkar portal](https://grievances.maharashtra.gov.in/en).
+- **The patient record** shows a registration number that the OPD page's search finds, the consent with a button to record it while it is pending, the vital signs in one ruled block, and the case history with one line for each visit.
+- **State figures** give the population norm beside each count of facilities.
+- **The sample data has appointments,** so the appointment register is not empty in a demonstration.
+
+**Wrong facts, corrected**
+
+- **The Tele-MANAS helpline is 14416** ([Directorate General of Health Services](https://dghs.mohfw.gov.in/national-mental-health-programme.php)). The app printed 14477 in three places. The numbers are now in one file, `lib/data/helplines.ts`.
+- **The privacy policy said that a patient's record leaves the device only with a referral.** Every saved record goes to the district service, and so do the OPD queue, appointments and medicine stock. The policy now says so, in a table of what is sent, why and to whom.
+- **The command centre no longer shows targets nobody set:** an 85% completion target and a 30-minute waiting norm had no source.
+- **Sample data:** the ABHA numbers have the real 14-digit form, and the facilities' phone numbers have the right area codes. They go on with a 0, which no number in India does, so a call made from the demonstration reaches nobody. A browser that opened the demonstration before keeps its old sample records until the demonstration data is reset.
+
+**Faults found and fixed on the way**
+
+- **The exported health record invented an ABHA number** for a patient without one, and gave 0 for readings nobody took. Both are now left out. Code: `lib/fhir.ts`.
+- **Token numbers could start again at 1** when the registration page was opened or reloaded before the queue page, giving two patients one number.
+- **The preparation list asked for warmed IV fluids because of a high fever.** For a fever it now asks for IV fluids without the warming. Code: `lib/care/equipment.ts`.
+- **A name in the sample OPD queue opened another patient's record,** and some sample patients were waiting at one facility and admitted at another on the same day. The sample records now agree from page to page. Code: `lib/data/facilities.ts`.
+- **A medicine that expired after its last movement still read as in stock.** It now reads "Expired". Code: `lib/stock/movement.ts`.
+- **Follow-up:** the filters always said 6, 2, 2 and 2, whatever the list held.
+- **Pre-arrival board:** the time to arrival was counted from the referral, not from when the patient left.
+- **Laboratory:** the nearest facility for a test was a fixed text with a wrong distance and, in Hindi and Marathi, a facility in another district. It is now worked out from the signed-in facility. Code: `lib/lab/tests.ts`.
+- **Teleconsultation:** some buttons did nothing, and one said it had saved a note that it had not. They are gone.
+- **High-risk patients** at the command centre were described by their last visit, even after they had been registered again for something else. Code: `lib/analytics/patientSummary.ts`.
+- **Two-user demonstration:** the emergency clock said "Escalated" even when the referral was answered in time.
+- **The assistant** sent nurses to a page their role cannot open, left PMJAY out of its answer about PMJAY, and could not answer some of the questions it suggests. It now answers all of them, in the three languages. Code: `lib/chat/knowledgeBase.ts`, `lib/chat/retrieve.ts`.
+- **Small phones:** on a 360 px screen, a common Android width, the emergency button covered the portal's name, and several tables and tab rows ran off the side. Every page now fits a 360 px screen in the three languages. At 320 px, or with larger text, two tables scroll inside their own frame.
+
+**Tests.** Lint, the type check, the 47 `verify:*` suites and the browser checks were run on the finished version: accessibility (WCAG 2.1 AA on 42 pages and tabs), offline use (11 screens), the apps' web view (`check:app-shell`) and the production flow (45 checks). All pass but one. On the machine used, `verify:triage` cannot train its model in the 4 seconds the suite allows, and the code before this update misses the same limit there; CI's machines are fast enough. New checks cover the registration number, the health calendar, the corrected sample data and every question the assistant suggests. The two browser checks that measure contrast no longer measure a message half way through its fade.
+
+**Before and after:** [home page](./screenshots/2026-12-22-home.jpg), [command centre](./screenshots/2026-12-22-command-centre.jpg), [patient record](./screenshots/2026-12-22-patient-record.jpg), [on a phone](./screenshots/2026-12-22-phone.jpg).
+
 ## Update, 21 December 2026 — the three known data gaps
 
 The readiness document listed three gaps that code could close: records not yet sent were lost with a lost phone, the District Health Officer's totals were counted on their own phone from whatever it held, and records on a device were stored in plain text. This update closes all three as far as code can. Two questions in the plan were still open for the team, so a default was chosen for each, and a third default came up on the way. They are marked **Default** below, and each can be changed with one setting. A second agent then reviewed the finished change for safety, twice: once when it was built and again after the first fixes. What both reviews found is fixed in the items below and summed up at the end. Like the October update, this section is not split by commit.
