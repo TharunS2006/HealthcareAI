@@ -22,7 +22,7 @@ export default function LanguageSelector() {
                 <button
                     key={l.code}
                     onClick={() => setLanguage(l.code)}
-                    className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer ${
+                    className={`touch-target px-2 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer ${
                         language === l.code
                             ? 'bg-[#1F3A6E] text-white shadow-none'
                             : 'text-slate-700 hover:bg-slate-100'

@@ -80,7 +80,7 @@ export default function GovPortalFooter() {
     };
 
     return (
-        <footer className="w-full bg-[#11223F] text-white border-t-4 border-[#FF9933] font-sans text-xs select-none mt-12">
+        <footer className="w-full bg-[#11223F] text-white border-t-4 border-[#FF9933] font-sans text-xs select-none mt-12 pb-[var(--sab)]">
             {/* National Emergency Helplines Tier */}
             <div className="bg-[#0C1A30] border-b border-slate-700 py-3.5 px-4">
                 <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">

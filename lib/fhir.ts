@@ -3,6 +3,7 @@
  * Converts NalamMesh Patient records into standard Ayushman Bharat / FHIR R4 JSON Bundles */
 
 import { Patient } from '@/types/patient';
+import { saveTextFile, type SaveOutcome } from '@/lib/native/files';
 
 export interface FHIRBundle {
     resourceType: 'Bundle';
@@ -225,18 +226,10 @@ export function generateFHIRBundle(patient: Patient): FHIRBundle {
 }
 
 /**
- * Trigger browser download of compliant FHIR JSON Bundle file */
-export function downloadFHIRRecord(patient: Patient): void {
+ * Save the patient's FHIR JSON Bundle: a download in a browser, the share sheet
+ * in the Android and iOS apps (lib/native/files.ts). */
+export function downloadFHIRRecord(patient: Patient): Promise<SaveOutcome> {
     const bundle = generateFHIRBundle(patient);
     const jsonStr = JSON.stringify(bundle, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `abdm-fhir-record-${patient.id.slice(0, 8)}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    return saveTextFile(`abdm-fhir-record-${patient.id.slice(0, 8)}.json`, jsonStr, 'application/json');
 }

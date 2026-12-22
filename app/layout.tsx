@@ -25,15 +25,23 @@ import NetworkSignIn from "@/components/auth/NetworkSignIn";
 import SessionLock from "@/components/auth/SessionLock";
 import ReferralRuntime from "@/components/referrals/ReferralRuntime";
 import NativeDeepLink from "@/components/shared/NativeDeepLink";
+import NativeApp from "@/components/shared/NativeApp";
 import EvaluationBanner from "@/components/gov/EvaluationBanner";
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
 import { Toaster } from 'react-hot-toast';
 import { contentSecurityPolicy } from "@/lib/security/csp";
+import { OPEN_AT_SCRIPT } from "@/lib/native/openAt";
+import { PROBE_HEAD_SCRIPT, SMOKE_PROBE_URL } from "@/lib/native/smokeProbe";
+import SmokeProbe from "@/components/shared/SmokeProbe";
 
 export const viewport: Viewport = {
     width: "device-width",
     initialScale: 1,
     maximumScale: 5,
+    // The page runs under the status bar, a notch and the home indicator, and
+    // pads itself by the safe areas (app/globals.css): the Android and iOS apps
+    // draw edge to edge, and so does Safari in landscape.
+    viewportFit: "cover",
     themeColor: "#1F3A6E",
 };
 
@@ -67,6 +75,13 @@ export default function RootLayout({
                 {process.env.NODE_ENV === "production" && (
                     <meta httpEquiv="Content-Security-Policy" content={contentSecurityPolicy(process.env)} />
                 )}
+                {/* In the apps only: a page opened at a deep address gets the home
+                    screen's HTML, so this moves the address to "/" and NativeDeepLink
+                    opens the screen. Next reads the address only once the data at the
+                    end of <body> arrives, after this has run (lib/native/openAt.ts). */}
+                <script dangerouslySetInnerHTML={{ __html: OPEN_AT_SCRIPT }} />
+                {/* CI builds of the apps only (lib/native/smokeProbe.ts). */}
+                {SMOKE_PROBE_URL && <script dangerouslySetInnerHTML={{ __html: PROBE_HEAD_SCRIPT }} />}
             </head>
             <body className="font-sans antialiased bg-[#F4F6FA] text-[#0F172A] min-h-screen flex flex-col">
                 {/* Skip to Content — Mandatory Accessibility Requirement */}
@@ -76,6 +91,8 @@ export default function RootLayout({
 
                 {/* Portal header, laid out to GIGW 3.0 */}
                 <NativeDeepLink />
+                <NativeApp />
+                {SMOKE_PROBE_URL && <SmokeProbe />}
                 <GovPortalHeader />
                 <EvaluationBanner />
                 <NetworkSignIn />
@@ -112,9 +129,15 @@ export default function RootLayout({
                     elsewhere cannot leave a patient screen uncovered. */}
                 <SessionLock />
 
-                {/* Toast Notification Provider */}
+                {/* Toast Notification Provider, kept clear of the status bar and a notch */}
                 <Toaster
                     position="top-right"
+                    containerStyle={{
+                        top: 'calc(16px + var(--sat))',
+                        right: 'calc(16px + var(--sar))',
+                        bottom: 'calc(16px + var(--sab))',
+                        left: 'calc(16px + var(--sal))',
+                    }}
                     toastOptions={{
                         duration: 4000,
                         style: {
@@ -124,6 +147,14 @@ export default function RootLayout({
                         },
                     }}
                 />
+
+                {/* Behind the status bar (and Android's navigation bar) in the apps:
+                    a navy strip, so the light system icons stay readable over any
+                    page. Zero size in a browser (app/globals.css). */}
+                <div className="system-bar-backdrop system-bar-backdrop--top" aria-hidden="true" />
+                <div className="system-bar-backdrop system-bar-backdrop--bottom" aria-hidden="true" />
+                <div className="system-bar-backdrop system-bar-backdrop--left" aria-hidden="true" />
+                <div className="system-bar-backdrop system-bar-backdrop--right" aria-hidden="true" />
             </body>
         </html>
     );

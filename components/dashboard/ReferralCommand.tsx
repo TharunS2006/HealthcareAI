@@ -117,7 +117,7 @@ export default function ReferralCommand({ scopeFacilityId }: { scopeFacilityId?:
                 ))}
             </div>
 
-            <div className="grid xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-3">
+            <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-3">
                 <GovPanel title="Facility network — live" meta="bed occupancy · referrals in motion">
                     <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto bg-[#F8FAFC] border border-slate-200" role="img" aria-label="Map of facilities with bed occupancy and referrals in motion">
                         <defs>
@@ -230,7 +230,7 @@ export default function ReferralCommand({ scopeFacilityId }: { scopeFacilityId?:
                 </div>
             </div>
 
-            <div className="grid lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-3">
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-3">
                 <GovPanel title="Bed occupancy by facility" flush>
                     <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Facility network table">
                         <table className="gov-table w-full text-[12px]">

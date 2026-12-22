@@ -101,7 +101,7 @@ All environment variables; every one is documented in
 | `DATABASE_URL` | `sqlite:///./district.db` | `postgresql+psycopg://…` (install `requirements-postgres.txt`). Tables are created at startup |
 | `NALAMMESH_AUTH_SECRET` | dev file | The relay's value, 32+ random characters |
 | `NALAMMESH_RELAY_URL` | unset | The relay's address, so revoked accounts are refused at once |
-| `CORS_ORIGINS` | `*` | The app's own origin(s) only |
+| `CORS_ORIGINS` | `*` | The app's own origin(s) only, plus `http://localhost` and `capacitor://localhost` for the Android and iOS apps ([`docs/MOBILE.md`](../docs/MOBILE.md)) |
 | `API_DOCS` | on | `off` |
 | `CHAT_BASE_URL` / `CHAT_MODEL` | unset | A model the department hosts, or leave the assistant offline-only |
 | `CHAT_REQUIRE_SIGN_IN` | false | `true` unless citizens are meant to reach the cloud assistant |

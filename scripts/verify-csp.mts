@@ -4,7 +4,8 @@
  *   1. LOCKED       scripts only from this origin, no eval; no plugins; no
  *                   foreign <base> or form targets
  *   2. CONFIGURED   a build with its endpoints set may connect to exactly
- *                   those (and their websocket twins), and nothing else
+ *                   those (and their websocket twins), and nothing else; only a
+ *                   CI build of the apps adds its smoke-test probe
  *   3. LAN BUILD    without them it may connect anywhere — it finds its relay
  *                   by host — while scripts stay locked
  *   4. HEADERS      vercel.json forbids framing and limits device access to
@@ -45,6 +46,13 @@ check('the relay, over HTTPS and its websocket', c.includes('https://nalammesh-r
 check('the district service, by origin', c.includes('https://district.example.gov.in'), c.join(' '));
 check('the assistant', c.includes('https://nalammesh-chat.vercel.app'));
 check('nothing else', c.length === 5 && !c.some(v => /^(https?|wss?):$/.test(v)), c.join(' '));
+const probed = parse(contentSecurityPolicy({
+    NEXT_PUBLIC_MESH_URL: 'http://192.168.1.9:3001',
+    NEXT_PUBLIC_REPORTING_URL: 'http://192.168.1.9:8000',
+    NEXT_PUBLIC_SMOKE_PROBE_URL: 'http://localhost:3999/probe',
+}))['connect-src'];
+check('a CI build of the apps may reach its smoke-test probe (lib/native/smokeProbe.ts)', probed.includes('http://localhost:3999'), probed.join(' '));
+check('no other build may', !c.some(v => v.includes('3999')) && !lan['connect-src'].some(v => v.includes('3999')));
 
 console.log('\n3. LAN BUILD');
 check('connections open, since the relay is found by host', ['http:', 'https:', 'ws:', 'wss:'].every(s => lan['connect-src'].includes(s)), lan['connect-src'].join(' '));

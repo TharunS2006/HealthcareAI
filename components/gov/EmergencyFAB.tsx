@@ -32,7 +32,7 @@ export default function EmergencyFAB() {
     };
 
     return (
-        <div className="fixed bottom-6 right-6 z-50 emergency-fab">
+        <div className="fixed bottom-[calc(1.5rem+var(--sab))] right-[calc(1.5rem+var(--sar))] z-50 emergency-fab">
             {expanded && (
                 <div className="mb-3 bg-white rounded-2xl shadow-2xl border-2 border-red-500 p-4 w-72 animate-fade-in">
                     <h3 className="text-sm font-black text-red-700 mb-1">{t.title}</h3>

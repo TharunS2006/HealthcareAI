@@ -469,7 +469,7 @@ export default function OPDPage() {
                 <div className="max-w-6xl mx-auto space-y-4">
                     <RestoreRecords />
                     {/* Official Workstation Header Bar */}
-                    <div className="bg-white border border-slate-300 rounded p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
+                    <div className="bg-white border border-slate-300 rounded p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 shadow-sm">
                         <div>
                             <div className="flex items-center gap-2 text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-0.5">
                                 <span className="w-2 h-2 rounded-full bg-emerald-500" />
@@ -486,8 +486,8 @@ export default function OPDPage() {
                         </div>
 
                         {/* Search Patient Bar */}
-                        <div className="flex items-center gap-2 w-full sm:w-auto">
-                            <div className="relative flex-1 sm:w-72">
+                        <div className="flex items-center gap-2 w-full lg:w-auto">
+                            <div className="relative flex-1 lg:w-72">
                                 <input
                                     type="text"
                                     placeholder={L.searchPlaceholder}
@@ -507,7 +507,7 @@ export default function OPDPage() {
                         </div>
                     </div>
 
-                    <div className="grid lg:grid-cols-12 gap-5">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                         {/* Left Column (7 cols): Official Medical Intake Form */}
                         <form onSubmit={handleRunTriage} noValidate className="lg:col-span-7 space-y-4">
                             {showDemoFill && (
@@ -532,7 +532,7 @@ export default function OPDPage() {
                                 </div>
 
                                 <div className="p-4 space-y-3">
-                                    <div className="grid sm:grid-cols-2 gap-3 text-xs">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                                         <div>
                                             <label htmlFor="opd-name" className="block font-bold text-slate-700 mb-1">
                                                 {L.fullName} <span className="text-red-600">*</span>
@@ -696,7 +696,7 @@ export default function OPDPage() {
                                 </div>
 
                                 <div className="p-4 space-y-4 text-xs">
-                                    <div className="grid sm:grid-cols-2 gap-3">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                         <VitalInput label={L.spo2Label} unit="%" value={draft.spo2} onChange={v => setField('spo2', v)} min={50} max={100} required notMeasured={L.notMeasured}
                                             severity={(n => n === undefined ? undefined : n < 90 ? 'critical' : n < 95 ? 'caution' : undefined)(num(draft.spo2))} />
                                         <VitalInput label={L.pulseLabel} unit="/min" value={draft.pulse} onChange={v => setField('pulse', v)} min={20} max={250} required notMeasured={L.notMeasured}
@@ -966,7 +966,12 @@ export default function OPDPage() {
                                             </button>
                                             <button
                                                 type="button"
-                                                onClick={() => createdPatient && downloadFHIRRecord(createdPatient)}
+                                                onClick={() => {
+                                                    if (!createdPatient) return;
+                                                    downloadFHIRRecord(createdPatient).catch(() => toast.error(
+                                                        isEn ? 'The FHIR record could not be saved on this device' : isHi ? 'FHIR रिकॉर्ड इस डिवाइस पर सहेजा नहीं जा सका' : 'FHIR नोंद या उपकरणावर जतन झाली नाही'
+                                                    ));
+                                                }}
                                                 className="gov-btn gov-btn-primary text-xs flex-1 inline-flex items-center justify-center gap-1.5"
                                             >
                                                 <Icon name="download" className="w-3.5 h-3.5" /> {L.downloadFHIR}
@@ -1051,19 +1056,16 @@ export default function OPDPage() {
 
                     {/* QR Wristband Modal */}
                     {showQR && createdPatient && (
-                        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+                        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-safe-4">
                             <div className="bg-white rounded border border-slate-400 p-4 max-w-sm w-full space-y-3">
                                 <div className="flex items-center justify-between border-b pb-2">
                                     <strong className="text-xs font-bold text-[#1F3A6E]">{isEn ? 'Patient ID QR Wristband' : 'रुग्ण ओळख QR रिस्टबँड'}</strong>
                                     <button onClick={() => setShowQR(false)} className="text-xs font-bold text-slate-600">✕ {isEn ? 'Close' : 'बंद करा'}</button>
                                 </div>
+                                {/* Its own Print button prints the band alone. (A second button
+                                    here printed the whole OPD screen, other patients' queue rows
+                                    included, and does nothing in the apps.) */}
                                 <QRWristband patient={createdPatient} />
-                                <button
-                                    onClick={() => window.print()}
-                                    className="gov-btn gov-btn-primary w-full text-xs inline-flex items-center justify-center gap-1.5"
-                                >
-                                    <Icon name="printer" className="w-3.5 h-3.5" /> {isEn ? 'Print Wristband' : 'प्रिंट काढा (Print)'}
-                                </button>
                             </div>
                         </div>
                     )}

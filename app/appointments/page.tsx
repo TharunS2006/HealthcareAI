@@ -160,7 +160,7 @@ export default function AppointmentsPage() {
                         <Link href="/queue" className="text-xs font-bold text-[#1F3A6E] underline">{t.viewQueue}</Link>
                     </div>
 
-                    <div className="grid lg:grid-cols-12 gap-6">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                         {/* Booking form */}
                         <motion.form
                             initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}

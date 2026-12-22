@@ -245,7 +245,7 @@ export default function PatientDetailClient() {
                         <PatientConsentPanel patient={patient} session={session} onSaved={setPatient} />
                     </div>
 
-                    <div className="grid lg:grid-cols-3 gap-6">
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                         {/* Column 1-2: Patient Details */}
                         <div className="lg:col-span-2 space-y-6">
                             {/* Vitals Card */}

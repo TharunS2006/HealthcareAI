@@ -344,7 +344,7 @@ export default function SimulationPage() {
                     </div>
                 </div>
 
-                <ol className="grid sm:grid-cols-3 xl:grid-cols-9 gap-1.5 text-[11px]">
+                <ol className="grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-9 gap-1.5 text-[11px]">
                     {STEPS.map((label, i) => (
                         <li
                             key={label}
@@ -369,7 +369,7 @@ export default function SimulationPage() {
                 )}
             </div>
 
-            <div className="grid lg:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 <Pane session={left} view={leftView} setView={setLeftView} tone="bg-[#0F766E]" />
                 <Pane session={right} view={rightView} setView={setRightView} tone="bg-[#1F3A6E]" />
             </div>

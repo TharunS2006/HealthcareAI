@@ -7,27 +7,20 @@
  * exactly — an entry like "192.168.0.0" never covered 192.168.1.9, so the APK
  * could not reach its relay at all. This reads the hosts baked into the build
  * (NEXT_PUBLIC_MESH_URL, NEXT_PUBLIC_REPORTING_URL) and allows exactly those,
- * plus localhost and the emulator's host alias. Every other host still needs TLS.
+ * plus localhost, the app's own origin. Every other host still needs TLS.
+ *
+ * The emulator's name for the computer running it, 10.0.2.2, is allowed only
+ * when the build names it (an emulator build: NEXT_PUBLIC_MESH_URL=http://
+ * 10.0.2.2:3001). On a facility's 10.x network that address can be a real
+ * machine, so a build for phones does not allow it.
  */
 
 import { writeFileSync } from 'node:fs';
+import { requirePinnedEscrowKey } from './vault-escrow-pin.mjs';
 
-// A production APK that reaches its relay over plain HTTP must pin the relay's
-// recovery key (NEXT_PUBLIC_VAULT_ESCROW_KEY, which the relay prints at start):
-// a key fetched over plain HTTP could be anyone's on the LAN, so without the pin
-// the phone keeps no recovery copy, and a phone whose staff all forget or reset
-// their PINs would lose any record still waiting to upload (lib/security/vault.ts).
-{
-    const production = process.env.NEXT_PUBLIC_DEPLOYMENT_MODE?.trim().toLowerCase() === 'production';
-    const relay = process.env.NEXT_PUBLIC_MESH_URL?.trim();
-    const local = (host: string) => host === 'localhost' || host === '127.0.0.1' || host === '10.0.2.2';
-    if (production && relay && new URL(relay).protocol === 'http:' && !local(new URL(relay).hostname) && !process.env.NEXT_PUBLIC_VAULT_ESCROW_KEY?.trim()) {
-        console.error(`\nA production build that reaches its relay over plain HTTP (${relay}) must pin the relay's recovery key: set NEXT_PUBLIC_VAULT_ESCROW_KEY to the key the relay prints at start, and build again.\n`);
-        process.exit(1);
-    }
-}
+requirePinnedEscrowKey('Android');
 
-const hosts = new Set<string>(['localhost', '10.0.2.2']);
+const hosts = new Set<string>(['localhost']);
 const skipped: string[] = [];
 for (const name of ['NEXT_PUBLIC_MESH_URL', 'NEXT_PUBLIC_REPORTING_URL'] as const) {
     const value = process.env[name]?.trim();

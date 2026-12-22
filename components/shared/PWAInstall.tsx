@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useLanguageStore } from '@/stores/languageStore';
+import { isNativeApp } from '@/lib/native/platform';
 
 interface BeforeInstallPromptEvent extends Event {
     prompt: () => Promise<void>;
@@ -27,6 +28,10 @@ export default function PWAInstall() {
     const isHi = language === 'hi';
 
     useEffect(() => {
+        // The Android and iOS apps carry every file already and are installed:
+        // no worker, no install prompt (components/shared/NativeApp.tsx).
+        if (isNativeApp()) return;
+
         // ---- Service Worker registration (offline-first app shell) ----
         if ('serviceWorker' in navigator) {
             if (process.env.NODE_ENV === 'production') {
@@ -88,7 +93,7 @@ export default function PWAInstall() {
                 exit={{ y: 80, opacity: 0 }}
                 transition={{ type: 'spring', damping: 25, stiffness: 200 }}
                 // Anchored bottom-LEFT: the emergency SOS control owns bottom-right and must never be covered.
-                className="fixed bottom-4 left-4 z-[60] bg-white border border-slate-300 rounded-lg shadow-lg p-3.5 flex items-center gap-3 max-w-[330px]"
+                className="fixed bottom-[calc(1rem+var(--sab))] left-[calc(1rem+var(--sal))] z-[60] bg-white border border-slate-300 rounded-lg shadow-lg p-3.5 flex items-center gap-3 max-w-[330px]"
                 role="dialog"
                 aria-label={label}
             >

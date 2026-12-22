@@ -84,7 +84,7 @@ function ReferralsWorkspace() {
                 {sidePanel && (wide ? (
                     <div className="sticky top-40">{sidePanel}</div>
                 ) : (
-                    <div className="fixed inset-0 z-[55] bg-black/40 overflow-y-auto p-2 sm:p-6" role="dialog" aria-modal="true">
+                    <div className="fixed inset-0 z-[55] bg-black/40 overflow-y-auto p-safe-2 sm:p-safe-6" role="dialog" aria-modal="true">
                         <div className="max-w-2xl mx-auto">{sidePanel}</div>
                     </div>
                 ))}
