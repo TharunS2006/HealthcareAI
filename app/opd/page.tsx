@@ -321,7 +321,7 @@ export default function OPDPage() {
                             reason,
                             priority: 'EMERGENCY',
                             // Mothers and newborns travel on the 102 Janani Shishu service.
-                            transportMode: vitals.isPregnant ? 'AMBULANCE_102' : 'AMBULANCE_108',
+                            transportMode: vitals.isPregnant || vitals.recentDelivery ? 'AMBULANCE_102' : 'AMBULANCE_108',
                             vitals,
                         },
                         session
@@ -377,7 +377,7 @@ export default function OPDPage() {
     };
 
     const optional = say('optional', 'वैकल्पिक', 'ऐच्छिक');
-    const signs = dangerSignsFor({ pregnant: draft.pregnant, child: draft.child });
+    const signs = dangerSignsFor({ pregnant: draft.pregnant, child: draft.child, postpartum: draft.recentDelivery });
     // The marks beside the readings use the limits triage will use for this age.
     const who = { ageYears: num(ageText), childAgeMonths: draft.child ? num(draft.childAgeMonths) : undefined };
     const sexOf = (p: Patient) => (p.gender === 'F' ? say('female', 'महिला', 'स्त्री') : p.gender === 'M' ? say('male', 'पुरुष', 'पुरुष') : say('other', 'अन्य', 'इतर'));
@@ -482,6 +482,10 @@ export default function OPDPage() {
                                             <input type="number" inputMode="numeric" min={4} max={44} value={draft.gestationalWeeks} onChange={e => setField('gestationalWeeks', e.target.value)} className="input tnum w-20" />
                                         </label>
                                     )}
+                                    <label className="flex min-h-[2.75rem] cursor-pointer items-center gap-2.5">
+                                        <input type="checkbox" checked={draft.recentDelivery} onChange={e => setField('recentDelivery', e.target.checked)} className="h-5 w-5" />
+                                        {say('Delivered in the last 42 days', 'पिछले 42 दिनों में प्रसव', 'गेल्या 42 दिवसांत प्रसूती')}
+                                    </label>
                                     <label className="flex min-h-[2.75rem] cursor-pointer items-center gap-2.5">
                                         <input type="checkbox" checked={draft.child} onChange={e => setField('child', e.target.checked)} className="h-5 w-5" />
                                         {say('Child under five', 'पाँच साल से छोटा बच्चा', 'पाच वर्षांखालील बालक')}

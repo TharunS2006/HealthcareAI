@@ -37,6 +37,8 @@ export interface Vitals {
     injuryType: string;      // Chief complaint / symptoms / notes
     isPregnant?: boolean;
     gestationalWeeks?: number;
+    /** Delivered in the last 42 days. */
+    recentDelivery?: boolean;
     childAgeMonths?: number;
     /**
      * Age in completed years, so pulse, breathing and blood pressure are judged
@@ -132,6 +134,11 @@ export interface ReferralRecord {
     comments: ReferralComment[];
     treatmentNotes?: TreatmentNote[];
     sentVia?: 'RELAY' | 'LOCAL_PEER';
+    /**
+     * Read from the QR code on the patient's slip (lib/referrals/slip.ts), and
+     * the sender's own copy has not arrived yet: long text may be cut short.
+     */
+    fromSlip?: boolean;
     deliveredAt?: string;       // "Seen by PHC at [time]"
     acknowledgedAt?: string;
     acceptedAt?: string;

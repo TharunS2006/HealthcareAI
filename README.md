@@ -202,6 +202,7 @@ tried at once, and a banner on every page says the data is fictional. A
 | `NALAMMESH_ALLOWED_ORIGINS` | relay | browser origins allowed besides the relay's own host and the installed app (production default) |
 | `NALAMMESH_RECORD_KEY` | district service | encrypts identified records at rest (`backend/scripts/seal_records.py --new-key`); `NALAMMESH_RECORD_KEY_PREVIOUS` only during a key rotation |
 | `NALAMMESH_RELAY_STORE_FILE` | production relay on a server | where the staff directory and referrals in transit are kept (atomic, owner-only JSON); a production relay will not start with state in memory — required unless Upstash is set |
+| `NALAMMESH_DHO_ALERT_PHONES`, with `TWILIO_*` or `NALAMMESH_ALERT_WEBHOOK_URL` | relay | texts the District Health Officer about an Emergency unanswered for 10 minutes (`server/relay/alerts.ts`); unset, the alert is in the app only |
 | `NALAMMESH_RELAY_URL` | district service | the relay's address, so a deactivated or moved account is refused at once rather than when its token expires |
 | `DATABASE_URL` | district service | PostgreSQL in production (`backend/requirements-postgres.txt`); migrated with Alembic on every start |
 | `NEXT_PUBLIC_SESSION_IDLE_MINUTES` | app build | minutes before an idle signed-in screen locks and asks for the PIN (default 15) |
@@ -259,7 +260,7 @@ loses them. Rebuild the frontend with `NEXT_PUBLIC_MESH_URL=<relay URL>` and
   the app only, no `eval`, connections only to the configured services), shipped
   in the page so it also covers a facility's own web server and the APK;
   `vercel.json` adds frame, MIME, referrer and permission headers (microphone
-  only).
+  and camera only).
 - Fonts are bundled and images load only from the app's own origin (`img-src`),
   so no third-party CDN or tile server sees a citizen's page views.
 - Every record route on the district service needs a relay-signed session
@@ -354,6 +355,12 @@ build`), so a deploy installs afresh and caches its own files; unchanged files a
 copied from the previous cache, so an update costs a facility only what changed.
 `npm run check:offline` proves it in a browser with the server stopped.
 
+**A referral with no network at either end.** The referral slip carries the
+referral in a QR code. The patient takes it along, and the receiving facility
+opens it from there: Referrals, *Scan referral slip*, with the device's camera
+or a handheld scanner. Until a referral has really gone, the screen says it is
+not sent and offers the hospital's number and a text message.
+
 A phone that replaces a lost or broken one gets its facility's recent records
 from the relay at first sign-in, and the rest from the district service, which
 keeps every record the facility's devices uploaded: the ANM dashboard and the OPD
@@ -417,6 +424,8 @@ npm run verify:chat-provider   # cloud provider selection, attribution and failu
 npm run verify:records-api     # pre-arrival record sync: upload → receiving facility's board
 npm run verify:store-api       # the data verification page's totals, ordering and payload round-trip
 npm run verify:cloud-records   # the device → cloud wire, against a real FastAPI on a spare port
+npm run verify:referral-slip   # a referral opens from the patient's QR slip with no network, and joins the sender's copy later
+npm run verify:escalation      # the relay escalates an unanswered Emergency with no app open, and texts the DHO where set up
 npm run verify:relay           # relay sign-in, tokens, authorship, sockets, hosted (Upstash-protocol) mode
 npm run verify:access-api      # district service accepts only relay-signed tokens
 npm run verify:abha            # ABHA V3 contract: headers, RSA-OAEP encryption, OTP flow, throttling

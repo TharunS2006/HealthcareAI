@@ -82,6 +82,14 @@ for (const started = Date.now(); !ready && Date.now() - started < 300_000;) {
 }
 try {
     if (!ready) throw new Error('The package manager did not answer within 300 s');
+    // On a slow start the emulator's own launcher can hang (it took 7 to 9 s
+    // over the first key in every run that failed so), and Android then puts
+    // "Pixel Launcher isn't responding" over whatever is open. That box takes
+    // the keys: the back press went to it and the app never got it (390f31d;
+    // most likely 37b2bd7, 82ccda3 and 48d8b75 too). With these boxes off,
+    // Android ends the hung program instead. The app is no exception: if it
+    // hangs or crashes it is ended, and the checks below fail on it.
+    await shell('settings put global hide_error_dialogs 1');
     await withTimeout(device.installApk(APK), 300_000, 'Installing the APK');
     // The system hears of a new package by broadcast, on an emulator still busy
     // after its boot as much as half a minute later, and then starts an app
@@ -92,6 +100,8 @@ try {
     const installed = Date.now();
     const heard = await shell('am wait-for-broadcast-barrier --flush-broadcast-loopers || am wait-for-broadcast-barrier', 180_000).catch(error => error.message);
     console.log(`  the system has heard of the app after ${Math.round((Date.now() - installed) / 1000)} s (${heard.split('\n').pop()})`);
+    // Close a box that was up before they were turned off.
+    await shell('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS');
     await shell(`am start -W -n ${PKG}/.MainActivity`, 120_000);
 } catch (error) {
     console.log(`FAIL ${error.message}`);
@@ -123,6 +133,8 @@ async function explain() {
         'dumpsys activity activities | grep -E "ResumedActivity"',
         'dumpsys power | grep -E "mWakefulness="',
         `pidof ${PKG} || echo "${PKG} is not running"`,
+        // Programs that hung, crashed or were ended, the app or another.
+        'logcat -d -b events | grep -E "am_(anr|crash|kill)" | tail -20',
         // The app's activity created, started anew by the system, or destroyed: the test holds the first one's web view.
         `logcat -d -b events | grep -E "wm_(create|relaunch|destroy|on_create|on_destroy)" | grep "${PKG}" | tail -20`,
         // Without the lines of the test's own polling (adbd), which would fill it.
@@ -311,6 +323,14 @@ await page.getByRole('link', { name: /Staff login/i }).first().click();
 await page.waitForURL(url => url.pathname === '/staff/login', { timeout: 30_000 });
 await page.waitForTimeout(1000);
 await shot('staff-login');
+// The key goes to whichever window has the focus, so that must be the app's.
+const focused = () => shell('dumpsys window | grep mCurrentFocus').catch(error => `(${error.message})`);
+let focus = await focused();
+for (const started = Date.now(); !focus.includes(PKG) && Date.now() - started < 30_000;) {
+    await page.waitForTimeout(1000);
+    focus = await focused();
+}
+check(focus.includes(PKG), `the app has the keys before the back press (${focus})`);
 await device.shell('input keyevent KEYCODE_BACK');
 const backHome = await page.waitForURL(url => url.pathname === '/', { timeout: 15_000 }).then(() => true, () => false);
 check(backHome, 'Android back goes back a screen');

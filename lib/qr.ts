@@ -11,15 +11,19 @@
  * What goes in: the patient's record id and nothing else. A handheld barcode
  * scanner types it into the OPD search box like a keyboard, which finds the
  * record; vitals would be stale by the next shift, and a home location has no
- * business on a wristband.
+ * business on a wristband. A referral slip is the other user: its code carries
+ * the referral itself (lib/referrals/slip.ts).
  */
 
 import qrcode from 'qrcode-generator';
 
+/** The characters of a QR code's compact mode, which takes a third less room. */
+const COMPACT = /^[0-9A-Z $%*+\-./:]+$/;
+
 /** The modules of a QR code for `text`: true is dark. Error correction M (~15%). */
 export function qrMatrix(text: string): boolean[][] {
     const qr = qrcode(0, 'M');
-    qr.addData(text, 'Byte');
+    qr.addData(text, COMPACT.test(text) ? 'Alphanumeric' : 'Byte');
     qr.make();
     const n = qr.getModuleCount();
     return Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => qr.isDark(r, c)));

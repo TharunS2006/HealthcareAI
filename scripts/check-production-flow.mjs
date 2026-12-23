@@ -297,10 +297,10 @@ try {
     const slip = await p.locator('body').innerText();
     check('SpO2 86% triages RED and gets an emergency token', /EMG-\d+/.test(slip) && /See now\s+Red\b/.test(slip), slip.slice(0, 400));
     check('the slip says triage is decision support and the health worker decides', slip.includes('Decision support only'));
-    const raised = p.getByText(/^Emergency referral raised to /).first();
+    const raised = p.getByText(/^Emergency referral sent to /).first();
     await raised.waitFor({ timeout: 15000 }).catch(() => {});
     const raisedTo = (await raised.count()) ? await raised.innerText() : '';
-    check('the RED patient is referred at once to the PHC above', raisedTo === 'Emergency referral raised to PHC Dhandarphal.', raisedTo || slip.slice(0, 400));
+    check('the RED patient is referred at once to the PHC above', raisedTo === 'Emergency referral sent to PHC Dhandarphal.', raisedTo || slip.slice(0, 400));
     // The pilot's reference standard: the examining worker's own triage, beside the tool's.
     await p.getByRole('group', { name: /Your triage/ }).getByRole('button', { name: 'Red', exact: true }).click().catch(() => {});
     await until(async () => toasts.includes('anm: Your triage is recorded'), 'the clinician review', 10000).catch(() => {});

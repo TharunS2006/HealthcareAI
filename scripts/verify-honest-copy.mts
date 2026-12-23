@@ -94,7 +94,7 @@ const VARIABLES: Record<string, () => string[] | 'OWN' | Promise<string[]>> = {
     // KIND's `call` per emergency type.
     'app/emergency/page.tsx|call': () => [...read('app/emergency/page.tsx').matchAll(/\bcall: '(\d+)'/g)].map(m => m[1]),
     // The receiving facility's own number, and the patient's.
-    'components/referrals/ReferralDetail.tsx|toFacility.contact.replace(/[^\\d+]/g, \'\')': () => 'OWN',
+    'components/referrals/ReferralSlip.tsx|phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
     'components/referrals/ReferralDetail.tsx|phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
     'components/dashboard/PatientDetailClient.tsx|patient.phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
     'app/followup/page.tsx|task.phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',

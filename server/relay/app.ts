@@ -20,6 +20,7 @@ import {
     canViewReferral,
     isRebuiltLegacyEvent,
     mergeReferral,
+    completeSlipCopy,
     normalizeReferral,
     statusFromTimeline,
     verifyPublishedReferral,
@@ -43,6 +44,8 @@ import { CLOCK_TOLERANCE_MS, patientProblem } from './patientShape';
 import type { CachedPatient, CachedReferral, RelayStore } from './store';
 import { AbdmError, normaliseAbhaNumber, type createAbdmClient } from './abha';
 import { BhashiniError, isBhashiniLanguage, type createBhashiniClient } from './bhashini';
+import type { Alerts } from './alerts';
+import { createClock } from './clock';
 import { createEscrowKeys, isEscrowBlob, type EscrowKeys } from './escrow';
 
 export interface Identity {
@@ -76,6 +79,13 @@ export interface RelayOptions {
     abdm?: ReturnType<typeof createAbdmClient> | null;
     /** Bhashini client (./bhashini.ts); null when Bhashini keys are not configured. */
     bhashini?: ReturnType<typeof createBhashiniClient> | null;
+    /** Texts the District Health Officer (./alerts.ts); null when no message service is configured. */
+    alerts?: Alerts | null;
+    /**
+     * Run the escalation clock (./clock.ts) whenever a signed-in device asks
+     * for news: the hosted relay, which has no process that stays up to run it.
+     */
+    clockOnRequests?: boolean;
     log?: (message: string, data?: object) => void;
     /**
      * The seeded demo roster, all on the public PIN, may sign in. True for an
@@ -147,7 +157,7 @@ const ABHA_VERIFY_ATTEMPTS = 5;
 /** Recovery requests one user may make in an hour: enough for a facility's phones, not for a sweep. */
 const VAULT_RECOVERIES_PER_HOUR = 20;
 
-export function createRelay({ store, secret, io, abdm = null, bhashini = null, log = () => undefined, demoAccounts = true, bootstrapAdmin = null, escrowSecret = null, escrowPreviousSecrets = [], districtDeviceRecords = 'action', tokenTtlSeconds = TOKEN_TTL_SECONDS, origins = { any: true }, trustProxy = false }: RelayOptions) {
+export function createRelay({ store, secret, io, abdm = null, bhashini = null, alerts = null, clockOnRequests = false, log = () => undefined, demoAccounts = true, bootstrapAdmin = null, escrowSecret = null, escrowPreviousSecrets = [], districtDeviceRecords = 'action', tokenTtlSeconds = TOKEN_TTL_SECONDS, origins = { any: true }, trustProxy = false }: RelayOptions) {
     const bootstrapStaffId = bootstrapAdmin?.staffId?.trim().toUpperCase() || BOOTSTRAP_ADMIN.staffId;
 
     const signInMaterial = secret ? authKeyMaterial(secret) : null;
@@ -445,6 +455,8 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
             // device records it when the relay acknowledges, or the receiving
             // facility's when the referral reaches them. Either may carry it.
             if (e.action === 'SEND' && who.facilityId !== null && who.facilityId === ref.toFacilityId && can(who.role, 'referral:receive')) continue;
+            // Read from the patient's slip by the facility it is addressed to (settleSlip).
+            if (!known && ref.fromSlip && (e.action === 'CREATE' || e.action === 'REROUTE')) continue;
             // Pre-lifecycle records rebuilt by normalizeReferral carry these; only on first arrival.
             // Party and first arrival already checked by legacyProblem.
             if (!known && isRebuiltLegacyEvent(ref, e)) continue;
@@ -455,6 +467,35 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
         const knownNotes = new Set((known?.treatmentNotes ?? []).map(n => n.id));
         for (const n of ref.treatmentNotes ?? []) if (!knownNotes.has(n.id) && !isSender(n.actor) && !(demoAccounts && SEED_NOTES.get(n.id) === `${ref.id}|${n.actor.userId}|${n.text}`)) return `A treatment note by ${n.actor.name} has not reached the network yet`;
         return null;
+    }
+
+    /**
+     * A referral can reach the network from the patient's slip before the
+     * sender's phone finds signal (lib/referrals/slip.ts). The facility it is
+     * addressed to may share it, marked as a slip's copy, so its other devices
+     * and the district see the patient too. It is that facility's word for what
+     * the slip says, and nothing more:
+     *   - only the receiving facility shares one;
+     *   - beside a copy the relay holds, the slip's words change nothing: only
+     *     the steps taken from it count;
+     *   - the sender's own copy, from the user who raised it, replaces the
+     *     slip's words when it comes. A slip whose first step is not the
+     *     sender's was not theirs, and goes.
+     */
+    function settleSlip(known: CachedReferral | undefined, published: ReferralRecord, who: Identity):
+        { ok: true; known: CachedReferral | undefined; normalized: ReferralRecord } | { ok: false; reason: string } {
+        if (published.fromSlip) {
+            if (!known) {
+                if (who.facilityId !== published.toFacilityId || !can(who.role, 'referral:receive')) return { ok: false, reason: 'Only the facility a referral is addressed to shares one from its slip' };
+                log('Referral shared from a slip', { id: published.id, by: who.userId });
+            }
+            return { ok: true, known, normalized: known && !known.referral.fromSlip ? completeSlipCopy(published, normalizeReferral(known.referral)) : published };
+        }
+        const raised = published.timeline.find(e => e.action === 'CREATE');
+        if (raised?.actor.userId !== who.userId) return { ok: false, reason: 'The sending facility\'s own copy has not reached the network yet' };
+        const same = known!.referral.timeline.some(e => e.id === raised.id);
+        if (!same) log('Slip copy dropped: not the sender\'s referral', { id: published.id });
+        return { ok: true, known: same ? { ...known!, referral: completeSlipCopy(normalizeReferral(known!.referral), published) } : undefined, normalized: published };
     }
 
     /**
@@ -498,10 +539,16 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
             return { ok: false, status: 400, reason: 'Body must carry a referral with an id and a timeline' };
         }
         return store.withLock(`referral:${incoming.id}`, async () => {
-            const known = await store.getReferral(incoming.id);
-            const normalized = normalizeReferral(incoming);
+            let known = await store.getReferral(incoming.id);
+            let normalized = normalizeReferral(incoming);
             const party = partyProblem(known?.referral, normalized, who);
             if (party) return { ok: false, status: 403, reason: party } as const;
+            // A copy read from the patient's slip, or the sender's own arriving after one.
+            if (normalized.fromSlip || known?.referral.fromSlip) {
+                const slip = settleSlip(known, normalized, who);
+                if (!slip.ok) return { ok: false, status: 409, reason: slip.reason, retry: true } as const;
+                ({ known, normalized } = slip);
+            }
             const verdict = verifyPublishedReferral(known?.referral, normalized);
             if (!verdict.ok) return { ok: false, status: 403, reason: verdict.message } as const;
             const legacy = legacyProblem(known?.referral, normalized, who);
@@ -514,7 +561,7 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
             const merged = settle(known?.referral, normalized);
             const seen = new Set((known?.notifications ?? []).map(n => n.id));
             const fresh = (Array.isArray(body?.notifications) ? body!.notifications : []).filter(n => n && typeof n.id === 'string' && !seen.has(n.id));
-            const entry: CachedReferral = { referral: merged, notifications: [...(known?.notifications ?? []), ...fresh].slice(-60), ts: Date.now() };
+            const entry: CachedReferral = { ...known, referral: merged, notifications: [...(known?.notifications ?? []), ...fresh].slice(-60), ts: Date.now() };
             await store.putReferral(entry);
             return { ok: true, value: { entry, fresh } } as const;
         }).then(async result => {
@@ -562,8 +609,24 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
         }
     }
 
+    const clock = createClock({
+        store,
+        directory: allUsers,
+        phoneOf: async id => (await allFacilities()).find(f => f.id === id)?.contact,
+        changed: (entry, fresh) => { forwardReferral(entry, fresh); },
+        alerts,
+        neverText: id => demoAccounts && SEED_REFERRAL_IDS.includes(id),
+        log,
+    });
+
+    /** Every referral held, with whatever the clock had due already done. */
+    async function currentReferrals(): Promise<CachedReferral[]> {
+        const held = await store.listReferrals();
+        return clockOnRequests && (await clock.run(Date.now(), held)) > 0 ? store.listReferrals() : held;
+    }
+
     async function catchUpFor(who: Identity, since: number) {
-        const [referrals, resources, tickets, users, facilities] = await Promise.all([store.listReferrals(), store.listResources(), store.listTickets(), store.listUsers(), allFacilities()]);
+        const [referrals, resources, tickets, users, facilities] = await Promise.all([currentReferrals(), store.listResources(), store.listTickets(), store.listUsers(), allFacilities()]);
         return {
             referrals: referrals
                 .filter(e => e.ts > since && mayReceive(who, e.referral))
@@ -1137,7 +1200,7 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
     }));
 
     app.get('/health', (_req, res) => {
-        res.json({ status: 'healthy', mode: demoAccounts ? 'evaluation' : 'production', store: store.kind, signIn: secret ? 'enabled' : 'not configured', tokens: !secret ? null : typeof secret === 'string' ? 'HS256 shared secret' : 'EdDSA key pair', tokenMinutes: Math.round(tokenTtlSeconds / 60), origins: describeOrigins(origins), limits: store.limits ?? null, abha: abdm ? 'configured' : 'not configured', bhashini: bhashini ? 'configured' : 'not configured', sockets: io ? io.sockets.sockets.size : null, uptime: process.uptime() });
+        res.json({ status: 'healthy', mode: demoAccounts ? 'evaluation' : 'production', store: store.kind, signIn: secret ? 'enabled' : 'not configured', tokens: !secret ? null : typeof secret === 'string' ? 'HS256 shared secret' : 'EdDSA key pair', tokenMinutes: Math.round(tokenTtlSeconds / 60), origins: describeOrigins(origins), limits: store.limits ?? null, abha: abdm ? 'configured' : 'not configured', bhashini: bhashini ? 'configured' : 'not configured', dhoAlerts: alerts ? 'configured' : 'not configured', sockets: io ? io.sockets.sockets.size : null, uptime: process.uptime() });
     });
 
     app.get('/api', (_req, res) => {
@@ -1295,5 +1358,5 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, l
     /** The recovery key devices seal to, for a build to pin (NEXT_PUBLIC_VAULT_ESCROW_KEY); null with no secret. */
     const escrowPublicKey = escrow ? { kid: escrow.kid, publicKey: escrow.publicKey } : null;
 
-    return { app, attachSockets, identify, signIn, escrowPublicKey };
+    return { app, attachSockets, identify, signIn, escrowPublicKey, runClock: clock.run };
 }

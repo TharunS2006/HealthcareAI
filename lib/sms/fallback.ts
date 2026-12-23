@@ -37,6 +37,16 @@ export function generateSMSLink(patient: Patient, recipientNumber: string = '123
 }
 
 /**
+ * The number to text, or '' where there is none that can receive one: a
+ * facility's listed number is often a landline. The phone's SMS app then opens
+ * with the message ready and the number for the user to fill in.
+ */
+export function smsNumber(phone: string | undefined): string {
+    const digits = (phone ?? '').replace(/[^\d+]/g, '');
+    return /^(\+91|0091|91|0)?[6-9]\d{9}$/.test(digits) ? digits : '';
+}
+
+/**
  * Builds an `sms:` URI. iOS wants `&body=`, Android/others want `?body=`.
  */
 export function buildSmsUri(recipientNumber: string, message: string): string {

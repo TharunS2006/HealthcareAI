@@ -64,7 +64,7 @@ const vercel = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url
 const all = Object.fromEntries(vercel.headers.find((h: { source: string }) => h.source === '/(.*)').headers.map((h: { key: string; value: string }) => [h.key, h.value]));
 check('framing forbidden (CSP frame-ancestors and X-Frame-Options)', all['Content-Security-Policy'] === "frame-ancestors 'none'" && all['X-Frame-Options'] === 'DENY');
 check('no MIME sniffing', all['X-Content-Type-Options'] === 'nosniff');
-check('microphone for this origin only; no camera or location', /microphone=\(self\)/.test(all['Permissions-Policy']) && /camera=\(\)/.test(all['Permissions-Policy']) && /geolocation=\(\)/.test(all['Permissions-Policy']));
+check('microphone and camera (to scan a referral slip) for this origin only; no location', /microphone=\(self\)/.test(all['Permissions-Policy']) && /camera=\(self\)/.test(all['Permissions-Policy']) && /geolocation=\(\)/.test(all['Permissions-Policy']));
 
 console.log(failures === 0 ? '\nAll CSP checks passed.\n' : `\n${failures} check(s) FAILED.\n`);
 process.exit(failures === 0 ? 0 : 1);

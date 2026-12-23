@@ -35,6 +35,8 @@ export interface IntakeDraft {
     avpu: Avpu | '';
     pregnant: boolean;
     gestationalWeeks: string;
+    /** Delivered in the last 42 days. */
+    recentDelivery: boolean;
     child: boolean;
     childAgeMonths: string;
     complaint: string;
@@ -49,7 +51,7 @@ export type Unmeasurable = NonNullable<Vitals['notMeasured']>[number];
 export const EMPTY_INTAKE: IntakeDraft = {
     spo2: '', pulse: '', systolic: '', diastolic: '', respiratoryRate: '',
     temperature: '', glucose: '', avpu: '',
-    pregnant: false, gestationalWeeks: '', child: false, childAgeMonths: '', complaint: '', dangerSigns: [], unmeasured: [],
+    pregnant: false, gestationalWeeks: '', recentDelivery: false, child: false, childAgeMonths: '', complaint: '', dangerSigns: [], unmeasured: [],
 };
 
 /** What is wrong with a field; the key names the field for the form. */
@@ -140,6 +142,22 @@ export function readIntake(draft: IntakeDraft, ageYears?: number, language: Lang
             }[language],
         });
     }
+    if (draft.recentDelivery && (draft.pregnant || draft.child)) {
+        problems.push({
+            field: 'recentDelivery',
+            message: draft.pregnant
+                ? {
+                      en: 'Choose either “Pregnant” or “Delivered in the last 42 days”',
+                      hi: '“गर्भवती” या “पिछले 42 दिनों में प्रसव” में से एक ही चुनें',
+                      mr: '“गरोदर” किंवा “गेल्या 42 दिवसांत प्रसूती” यांपैकी एकच निवडा',
+                  }[language]
+                : {
+                      en: 'A child under five cannot have delivered in the last 42 days',
+                      hi: 'पाँच साल से छोटे बच्चे का पिछले 42 दिनों में प्रसव नहीं हो सकता',
+                      mr: 'पाच वर्षांखालील बालकाची गेल्या 42 दिवसांत प्रसूती असू शकत नाही',
+                  }[language],
+        });
+    }
 
     // The age and the under-five box must agree, or the child is judged on the
     // wrong limits: a two-year-old on a schoolchild's, or a nine-year-old on a toddler's.
@@ -173,7 +191,7 @@ export function readIntake(draft: IntakeDraft, ageYears?: number, language: Lang
     if (systolic === undefined || diastolic === undefined) notMeasured.push('bloodPressure');
     if (respiratoryRate === undefined) notMeasured.push('respiratoryRate');
 
-    const applicable = new Set(dangerSignsFor({ pregnant: draft.pregnant, child: draft.child }).map(d => d.id));
+    const applicable = new Set(dangerSignsFor({ pregnant: draft.pregnant, child: draft.child, postpartum: draft.recentDelivery }).map(d => d.id));
     const ticked = (draft.dangerSigns ?? []).filter(id => applicable.has(id));
 
     const vitals: Vitals = {
@@ -189,6 +207,7 @@ export function readIntake(draft: IntakeDraft, ageYears?: number, language: Lang
         ...(temperature !== undefined ? { temperature } : {}),
         ...(bloodGlucose !== undefined ? { bloodGlucose } : {}),
         ...(draft.pregnant ? { isPregnant: true, ...(gestationalWeeks !== undefined ? { gestationalWeeks } : {}) } : {}),
+        ...(draft.recentDelivery ? { recentDelivery: true } : {}),
         ...(childAgeMonths !== undefined ? { childAgeMonths } : {}),
         ...(ticked.length ? { dangerSigns: ticked } : {}),
     };

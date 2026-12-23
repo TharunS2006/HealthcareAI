@@ -27,6 +27,7 @@ Split View each get the layout that fits.
 | Screenshots and the app switcher | Android: blocked (`FLAG_SECURE`), so no screenshot, recording or recent-apps thumbnail shows a patient. iPhone and iPad: the app switcher shows a NalamMesh cover instead of the screen, and so does screen recording or mirroring. |
 | Backups | Excluded on both: Android `allowBackup="false"` and no device transfer; iOS marks the web view's storage as excluded from iCloud and computer backups. A replacement device gets its records from the relay and the district service. |
 | Microphone and voice input | Asked for only when voice input is pressed in OPD triage. The apps transcribe with Bhashini only, through the relay, so voice input shows only where the relay has Bhashini set up; the phone's own speech recognition (Apple's on iOS) is never used, so dictation goes nowhere else. Refused, typing works as before. |
+| Camera | Asked for only when *Scan referral slip* is pressed on Referrals. The picture is read on the device and never kept or sent. Refused, or on a device without a camera, a handheld scanner works in its place. |
 | Plain HTTP | To the relay and district service this build was made for, and on iOS also to local names (see below). Everything else needs HTTPS. |
 
 ## Building
@@ -220,6 +221,8 @@ saved at that moment could be lost.
   version, such as 37.2, and that image's display then crashes in a loop.
   The test opens the app only once the system has heard of the installation:
   heard later, it starts an open app anew and the test loses its page.
+  It also turns off Android's "isn't responding" boxes: one for the emulator's
+  own launcher took the back key that was meant for the app.
 - **iOS**: builds for the simulator and, unsigned, for devices, then opens the
   app on an iPhone and an iPad simulator at four screens, each at its own
   address as when iOS reloads the page, at a screen behind sign-in, which must

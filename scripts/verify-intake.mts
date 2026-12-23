@@ -64,6 +64,13 @@ check('an under-five keeps the age in months that was entered', child.vitals?.ch
 check('an under-five with no age is refused — not assumed 18 months', readIntake({ ...complete, child: true }).vitals === null);
 check('pregnant and under-five together is refused', readIntake({ ...complete, pregnant: true, child: true, childAgeMonths: '12' }).vitals === null);
 
+const delivered = readIntake({ ...complete, recentDelivery: true, dangerSigns: ['POSTPARTUM_BLEEDING', 'REDUCED_FETAL_MOVEMENT'] });
+check('a delivery in the last 42 days carries through', delivered.vitals?.recentDelivery === true && !('isPregnant' in (delivered.vitals ?? {})));
+check('…with the boxes that apply to her, and not those about an unborn baby', delivered.vitals?.dangerSigns?.join() === 'POSTPARTUM_BLEEDING', delivered.vitals?.dangerSigns?.join());
+check('no delivery unless ticked', ok.vitals !== null && !('recentDelivery' in ok.vitals));
+check('pregnant and delivered together is refused', readIntake({ ...complete, pregnant: true, recentDelivery: true }).vitals === null);
+check('under-five and delivered together is refused', readIntake({ ...complete, child: true, childAgeMonths: '12', recentDelivery: true }).vitals === null);
+
 console.log('\n4b. NOT MEASURED, AND AGE');
 const noOximeter = readIntake({ ...complete, spo2: '', unmeasured: ['spo2'] });
 check('SpO2 marked "could not be measured" still registers the patient', noOximeter.vitals !== null && noOximeter.problems.length === 0, JSON.stringify(noOximeter.problems));

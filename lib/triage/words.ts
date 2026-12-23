@@ -5,7 +5,8 @@
  * what the model stores as `reasoning` and `recommendedAction`.
  */
 
-import { assessDangerSigns, dangerSign, type DangerSignId } from '@/lib/triage/dangerSigns';
+import { unrecognisedComplaint } from '@/lib/triage/complaint';
+import { assessDangerSigns, cohortOf, dangerSign, type DangerSignId } from '@/lib/triage/dangerSigns';
 import { missingReadings, vitalLimits, type CoreReading } from '@/lib/triage/readings';
 import type { Language } from '@/stores/languageStore';
 import type { TriageStatus, Vitals } from '@/types/patient';
@@ -37,9 +38,8 @@ export function triageReasons(vitals: Vitals, flags: readonly string[], language
     const forAge = band === 'ADULT' ? ''
         : child ? say(' for this age', ' (इस उम्र के लिए)', ' (या वयासाठी)')
         : say(` for age ${years} years`, ` (${years} वर्ष की आयु के लिए)`, ` (${years} वर्षे वयासाठी)`);
-    const reported = new Map(
-        assessDangerSigns({ ticked: vitals.dangerSigns, text: vitals.injuryType, pregnant: Boolean(vitals.isPregnant), child }).map(d => [d.id, d])
-    );
+    const cohort = cohortOf(vitals, child);
+    const reported = new Map(assessDangerSigns({ ...cohort, ticked: vitals.dangerSigns, text: vitals.injuryType }).map(d => [d.id, d]));
 
     const line = (flag: string): string => {
         switch (flag) {
@@ -63,10 +63,24 @@ export function triageReasons(vitals: Vitals, flags: readonly string[], language
                 );
             }
             case 'HIGH_FEVER': return say(`Temperature ${vitals.temperature}°F, high fever`, `तापमान ${vitals.temperature}°F, तेज़ बुखार`, `तापमान ${vitals.temperature}°F, जास्त ताप`);
+            case 'POSTPARTUM_FEVER': return say(`Temperature ${vitals.temperature}°F after delivery, possible infection`, `प्रसव के बाद तापमान ${vitals.temperature}°F, संक्रमण की आशंका`, `प्रसूतीनंतर तापमान ${vitals.temperature}°F, संसर्गाची शक्यता`);
+            case 'COMPLAINT_NOT_RECOGNISED': {
+                const part = unrecognisedComplaint(vitals.injuryType, cohort) ?? vitals.injuryType;
+                return say(
+                    `Not on the list of everyday complaints: “${part}”. Examine before the patient is treated as routine`,
+                    `सामान्य शिकायतों की सूची में नहीं: “${part}”। मरीज़ को सामान्य मानने से पहले जाँच करें`,
+                    `नेहमीच्या तक्रारींच्या यादीत नाही: “${part}”. रुग्णाला सामान्य समजण्यापूर्वी तपासणी करा`
+                );
+            }
             case 'HYPOGLYCEMIA_CRITICAL': return `${sugar}, ${say('very low, give glucose now', 'बहुत कम, अभी ग्लूकोज़ दें', 'खूप कमी, आत्ताच ग्लुकोज द्या')}`;
             case 'HYPERGLYCEMIA_CRITICAL': return `${sugar}, ${say('very high', 'बहुत अधिक', 'खूप जास्त')}`;
             case 'HYPERGLYCEMIA': return `${sugar}, ${say('high', 'अधिक', 'जास्त')}`;
             case 'HIGH_RISK_MATERNAL':
+                if (cohort.postpartum) {
+                    return (vitals.bloodPressure?.systolic ?? 0) >= 150 || (vitals.bloodPressure?.diastolic ?? 0) >= 95
+                        ? say('High-risk mother after delivery, possible pre-eclampsia', 'प्रसव के बाद उच्च जोखिम माता, प्री-एक्लेम्पसिया की आशंका', 'प्रसूतीनंतर अतिजोखमीची माता, प्री-एक्लॅम्पसियाची शक्यता')
+                        : say('High-risk mother after delivery', 'प्रसव के बाद उच्च जोखिम माता', 'प्रसूतीनंतर अतिजोखमीची माता');
+                }
                 return (vitals.bloodPressure?.systolic ?? 0) >= 150 || (vitals.bloodPressure?.diastolic ?? 0) >= 95
                     ? say('High-risk pregnancy, possible pre-eclampsia', 'उच्च जोखिम गर्भावस्था, प्री-एक्लेम्पसिया की आशंका', 'अतिजोखमीचे गरोदरपण, प्री-एक्लॅम्पसियाची शक्यता')
                     : say('High-risk pregnancy', 'उच्च जोखिम गर्भावस्था', 'अतिजोखमीचे गरोदरपण');

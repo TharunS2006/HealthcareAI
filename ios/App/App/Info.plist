@@ -37,6 +37,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>The camera reads the QR code on a patient's referral slip, so the referral opens without a network. No picture is stored.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>NalamMesh sends referrals and patient records to your facility's relay and the district record service on this network.</string>
 	<key>NSMicrophoneUsageDescription</key>

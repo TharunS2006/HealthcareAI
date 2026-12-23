@@ -16,6 +16,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import NewReferralForm from '@/components/referrals/NewReferralForm';
 import ReferralBoard from '@/components/referrals/ReferralBoard';
 import ReferralDetail from '@/components/referrals/ReferralDetail';
+import ScanSlip from '@/components/referrals/ScanSlip';
 import { Page, PageHead, Section } from '@/components/ui/Page';
 import { can } from '@/lib/auth/permissions';
 import { officeName } from '@/lib/auth/roleNames';
@@ -33,6 +34,7 @@ function Referrals() {
     const params = useSearchParams();
     const [openId, setOpenId] = useState<string | null>(params?.get('id') ?? null);
     const [creating, setCreating] = useState(params?.get('new') === '1');
+    const [scanning, setScanning] = useState(params?.get('scan') === '1');
     const wide = useMediaQuery('(min-width: 1180px)');
 
     // The bell links here with ?id=; follow it when it changes.
@@ -47,11 +49,16 @@ function Referrals() {
     if (!session) return null;
 
     const canCreate = can(session.role, 'referral:create') && Boolean(session.facilityId);
+    const canScan = can(session.role, 'referral:receive') && Boolean(session.facilityId);
     const openReferral = (id: string) => {
         setCreating(false);
         setOpenId(id);
         router.replace(`/referrals?id=${encodeURIComponent(id)}`, { scroll: false });
         if (!wide) window.scrollTo({ top: 0 });
+    };
+    const stopScanning = () => {
+        setScanning(false);
+        if (params?.get('scan')) router.replace('/referrals', { scroll: false });
     };
     const close = () => {
         setOpenId(null);
@@ -75,6 +82,11 @@ function Referrals() {
             title={say('Referrals', 'रेफरल', 'संदर्भ सेवा')}
             note={session.facilityId ? centreLabel(session.facilityId, session.facilityName, language) : officeName(session.role, language)}
         >
+            {canScan && (
+                <button type="button" onClick={() => setScanning(true)} className="btn">
+                    {say('Scan referral slip', 'रेफरल पर्ची स्कैन करें', 'संदर्भ चिठ्ठी स्कॅन करा')}
+                </button>
+            )}
             {canCreate && (
                 <button type="button" onClick={() => { setOpenId(null); setCreating(true); window.scrollTo({ top: 0 }); }} className="btn btn-primary">
                     {say('New referral', 'नया रेफरल', 'नवीन संदर्भ')}
@@ -95,6 +107,7 @@ function Referrals() {
     return (
         <>
             {head}
+            {scanning && canScan && <ScanSlip session={session} onOpened={id => { setScanning(false); openReferral(id); }} onClose={stopScanning} />}
             {openId ? (
                 <div className="grid grid-cols-[minmax(0,21rem)_minmax(0,1fr)] items-start gap-x-5">
                     <ReferralBoard session={session} selectedId={openId} onOpen={openReferral} compact />

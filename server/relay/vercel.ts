@@ -13,6 +13,10 @@
  * @module server/relay/vercel
  */
 
-import { createHostedApp } from './hosted';
+import { createHostedRelay } from './hosted';
 
-export default createHostedApp();
+const relay = createHostedRelay();
+
+export default relay.app;
+/** For the schedule that runs the escalation clock when no device is asking (api/clock.js in the deploy tree). */
+export const runClock = relay.runClock;

@@ -29,6 +29,20 @@ export interface CachedReferral {
     referral: ReferralRecord;
     notifications: NotificationRecord[];
     ts: number;
+    /** Texts to the District Health Officer about it (./clock.ts). Stays on the relay. */
+    alert?: ReferralAlert;
+}
+
+/** Where the relay is with texting the District Health Officer about one sending of a referral. */
+export interface ReferralAlert {
+    sendEventId: string;
+    /** SENDING is a claim, so two servers on one store do not both send it. */
+    state: 'SENDING' | 'SENT' | 'FAILED';
+    /** When this text was claimed (Unix ms). */
+    at: number;
+    /** Texts sent so far, and attempts at the present one. */
+    texts: number;
+    tries: number;
 }
 
 export interface CachedPatient {

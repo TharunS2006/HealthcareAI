@@ -15,7 +15,7 @@ please correct this document.
 | Service | Health | Alert when |
 |---|---|---|
 | District record service (`backend/`, FastAPI) | `GET /health` | non-200 for 2 minutes; `deployment_mode` is not `production`; `records_encrypted` is `false`; `schema_revision` is not the newest migration (`0003` today); `database` is not `postgresql` |
-| Mesh relay (`npm run server`) | `GET /health` | non-200 for 2 minutes; `mode` is not `production`; `store` is `memory`; `signIn` is `not configured`; `tokens` is not the scheme you configured (`EdDSA key pair` with `npm run auth:keygen`); `uptime` drops (an unplanned restart) |
+| Mesh relay (`npm run server`) | `GET /health` | non-200 for 2 minutes; `mode` is not `production`; `store` is `memory`; `signIn` is `not configured`; `tokens` is not the scheme you configured (`EdDSA key pair` with `npm run auth:keygen`); `dhoAlerts` is `not configured` where you set up texts; `uptime` drops (an unplanned restart) |
 | PostgreSQL | `pg_isready` | down, disk over 80 %, replication lag |
 
 What each `/health` reports:
@@ -29,7 +29,7 @@ What each `/health` reports:
 - **Relay:** `status`, `mode` (`production` or `evaluation`), `store`
   (`memory`, `file` or `upstash`), `signIn` (`enabled` or `not configured`),
   `tokens` (`HS256 shared secret` or `EdDSA key pair`), `tokenMinutes`,
-  `origins`, `limits`, `abha`, `bhashini`, `sockets` and `uptime`. It does
+  `origins`, `limits`, `abha`, `bhashini`, `dhoAlerts`, `sockets` and `uptime`. It does
   **not** name its store file; the path is printed in the relay's start-up log
   line (`storeFile`).
 
