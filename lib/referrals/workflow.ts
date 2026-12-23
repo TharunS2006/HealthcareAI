@@ -843,6 +843,24 @@ function unionById<T extends { id: string; at: string }>(a: readonly T[], b: rea
 const latestEventAt = (r: ReferralRecord) =>
     r.timeline.reduce((max, e) => Math.max(max, Date.parse(e.at) || 0), 0);
 
+/** `a` with each step `b` holds too at the earlier of the two times. */
+function atEarlierTimes(a: ReferralRecord, b: ReferralRecord): ReferralRecord {
+    const other = new Map(b.timeline.map(e => [e.id, e.at] as const));
+    if (!a.timeline.some(e => Date.parse(other.get(e.id) ?? e.at) < Date.parse(e.at))) return a;
+    return { ...a, timeline: a.timeline.map(e => (Date.parse(other.get(e.id) ?? e.at) < Date.parse(e.at) ? { ...e, at: other.get(e.id)! } : e)) };
+}
+
+/**
+ * A copy read from the patient's slip, with everything the slip may have cut
+ * put back from the sender's own copy. The steps taken here stay.
+ */
+export function completeSlipCopy(slip: ReferralRecord, senders: ReferralRecord): ReferralRecord {
+    const { toFacilityId, toFacilityName, toFacilityType, routeHistory, referredBy, referredAt } = senders;
+    const fixed = Object.fromEntries(FIXED_AT_CREATION.map(field => [field, senders[field]]));
+    const { fromSlip: _read, ...rest } = slip;
+    return { ...rest, ...fixed, fromFacilityType: senders.fromFacilityType, toFacilityId, toFacilityName, toFacilityType, routeHistory, referredBy, referredAt };
+}
+
 /**
  * Combine two copies of one referral — this device's and one from the mesh.
  *
@@ -850,11 +868,19 @@ const latestEventAt = (r: ReferralRecord) =>
  * the most recent lifecycle event. Timeline, comments and notes are unioned by
  * id, so a comment typed offline on one side is never lost to a status change
  * made on the other.
+ *
+ * A step both hold counts once, at the earlier of its two times. A referral
+ * opened from the patient's slip was delivered then, not when the sender's
+ * phone found signal an hour later; otherwise that later "sent" would count as
+ * the latest step and undo the receiver's answer.
  */
 export function mergeReferral(local: ReferralRecord | undefined, incoming: ReferralRecord): ReferralRecord {
-    const theirs = normalizeReferral(incoming);
+    let theirs = normalizeReferral(incoming);
     if (!local) return theirs;
-    const mine = normalizeReferral(local);
+    let mine = normalizeReferral(local);
+    if (mine.fromSlip && !theirs.fromSlip) mine = completeSlipCopy(mine, theirs);
+    else if (theirs.fromSlip && !mine.fromSlip) theirs = completeSlipCopy(theirs, mine);
+    [mine, theirs] = [atEarlierTimes(mine, theirs), atEarlierTimes(theirs, mine)];
     const tl = latestEventAt(theirs), ml = latestEventAt(mine);
     const base = tl > ml || (tl === ml && theirs.timeline.length > mine.timeline.length) ? theirs : mine;
     const updatedAt = Date.parse(theirs.updatedAt) > Date.parse(mine.updatedAt) ? theirs.updatedAt : mine.updatedAt;
@@ -870,6 +896,8 @@ export function mergeReferral(local: ReferralRecord | undefined, incoming: Refer
 /** Has the incoming copy anything this device does not already hold? */
 export function isNewer(local: ReferralRecord | undefined, incoming: ReferralRecord): boolean {
     if (!local) return true;
+    // The sender's own copy completes one read from the patient's slip.
+    if (local.fromSlip && !incoming.fromSlip) return true;
     const ids = new Set([...local.timeline.map(e => e.id), ...local.comments.map(c => c.id), ...(local.treatmentNotes ?? []).map(n => n.id)]);
     return [...(incoming.timeline ?? []), ...(incoming.comments ?? []), ...(incoming.treatmentNotes ?? [])].some(x => !ids.has(x.id));
 }

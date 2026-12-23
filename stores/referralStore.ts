@@ -34,10 +34,14 @@ import {
     saveNotifications,
     saveReferral,
 } from '@/lib/db';
+import { can } from '@/lib/auth/permissions';
 import { actorOf } from '@/lib/auth/session';
+import { facilityById } from '@/lib/facilities/directory';
+import { readSlipCode } from '@/lib/referrals/slip';
 import { publishReferral, wireOf, type RelayOutcome, type WireActor } from '@/lib/referrals/transport';
 import { queueReferral } from '@/lib/sync/outbox';
 import { REFERRALS_PUSHED_KEY } from '@/lib/sync/syncPoints';
+import { shortFacilityName } from '@/lib/utils/shortFacilityName';
 import { useDirectoryStore } from './directoryStore';
 import { useResourceStore } from './resourceStore';
 import type { StaffSession } from './authStore';
@@ -157,6 +161,12 @@ interface ReferralStore {
     /** Record that a CREATED referral left the device (relay ack, or received by a peer at the target). */
     /** `actor`: who publishes the "sent" step — the creator whose publish was acknowledged; the tab's user by default. */
     confirmDelivery: (referralId: string, via: 'RELAY' | 'LOCAL_PEER', receivedBy?: string, actor?: WireActor | null) => Promise<void>;
+    /**
+     * Open the referral in the QR code on a patient's slip (lib/referrals/slip.ts),
+     * with no network at either end. Only at the facility it is addressed to,
+     * where it counts as delivered.
+     */
+    receiveSlip: (code: string, session: StaffSession) => Promise<StoreResult>;
     markRead: (ids: string[]) => Promise<void>;
     /**
      * A referral from another tab, device or the relay. False when it, or its
@@ -225,6 +235,21 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
         }, delay);
         deferred.set(id, { actor, attempts, timer });
     }
+
+    /** The "sent" step of a referral that reached its destination. Null when nothing in it was ever to be sent. */
+    const delivered = (ref: ReferralRecord, via: 'RELAY' | 'LOCAL_PEER', receivedBy?: string) => {
+        // The send belongs to whoever raised (or re-routed) the referral.
+        const trigger = [...ref.timeline].reverse().find(e => e.action === 'CREATE' || e.action === 'REROUTE');
+        return trigger ? wf.applyAction(ref, {
+            action: 'SEND',
+            actor: trigger.actor,
+            at: new Date().toISOString(),
+            // One id per send, whichever device records it first.
+            eventId: `${ref.id}:send:${trigger.id}`,
+            sentVia: via,
+            ...(receivedBy ? { note: `Received by ${receivedBy} at ${ref.toFacilityName}` } : {}),
+        }) : null;
+    };
 
     /** Step 4. */
     const broadcast = async (next: ReferralRecord, notifications: NotificationRecord[], actor: WireActor | null) => {
@@ -399,18 +424,8 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
         confirmDelivery: async (referralId, via, receivedBy, publisher = null) => {
             const ref = get().referrals.find(r => r.id === referralId);
             if (!ref || ref.status !== 'CREATED') return;
-            // The send belongs to whoever raised (or re-routed) the referral.
-            const trigger = [...ref.timeline].reverse().find(e => e.action === 'CREATE' || e.action === 'REROUTE');
-            if (!trigger) return;
-            const result = wf.applyAction(ref, {
-                action: 'SEND',
-                actor: trigger.actor,
-                at: new Date().toISOString(),
-                // One id per send, whichever device records it first.
-                eventId: `${ref.id}:send:${trigger.id}`,
-                sentVia: via,
-                ...(receivedBy ? { note: `Received by ${receivedBy} at ${ref.toFacilityName}` } : {}),
-            });
+            const result = delivered(ref, via, receivedBy);
+            if (!result) return;
             if (!result.ok) {
                 console.error('Could not record delivery:', result.message);
                 return;
@@ -426,6 +441,42 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
             const outcome = await publishReferral(result.referral, notifications, publisher);
             set(state => ({ delivery: { ...state.delivery, [referralId]: { status: outcome.status, at: new Date().toISOString() } } }));
             if (outcome.status === 'DEFERRED') scheduleRetry(referralId, publisher);
+        },
+
+        receiveSlip: async (code, session) => {
+            const reading = readSlipCode(code, id => {
+                const f = facilityById(id);
+                return f && { id: f.id, name: f.name, type: f.type };
+            });
+            if (!reading.ok) {
+                return {
+                    ok: false,
+                    message: reading.problem === 'NOT_A_SLIP'
+                        ? sayNow('This is not a referral slip code.', 'यह रेफरल पर्ची का कोड नहीं है।', 'हा संदर्भ चिठ्ठीचा कोड नाही.')
+                        : reading.problem === 'NEWER_VERSION'
+                          ? sayNow('This slip is from a newer version of the app. Update the app on this device.', 'यह पर्ची ऐप के नए संस्करण की है। इस डिवाइस पर ऐप अपडेट करें।', 'ही चिठ्ठी ॲपच्या नवीन आवृत्तीची आहे. या उपकरणावरील ॲप अद्ययावत करा.')
+                          : sayNow('The code was not read completely. Scan it again.', 'कोड पूरा नहीं पढ़ा गया। फिर स्कैन करें।', 'कोड पूर्ण वाचला गेला नाही. पुन्हा स्कॅन करा.'),
+                };
+            }
+            const { referral } = reading;
+            if (referral.toFacilityId !== session.facilityId || !can(session.role, 'referral:receive')) {
+                const to = shortFacilityName(referral.toFacilityName);
+                return { ok: false, message: sayNow(`This referral is to ${to}. It can be opened there by staff who receive referrals.`, `यह रेफरल ${to} के लिए है। इसे वहाँ रेफरल लेने वाले कर्मचारी खोल सकते हैं।`, `हा संदर्भ ${to} साठी आहे. तेथील संदर्भ स्वीकारणारे कर्मचारी तो उघडू शकतात.`) };
+            }
+            try {
+                // Already here, from the network or an earlier scan: open that one.
+                const held = get().referrals.find(r => r.id === referral.id) ?? (await storedCopy(referral.id));
+                if (held && held.status !== 'CREATED') return { ok: true, value: held };
+                const result = delivered(held ?? referral, 'LOCAL_PEER', session.name);
+                if (!result?.ok) return { ok: false, message: result?.message ?? '' };
+                const notifications = wf.notificationsFor(result.referral, result.event, directory()).filter(n => n.recipient_user_id !== session.userId);
+                await persist(result.referral, notifications);
+                void broadcast(result.referral, notifications, wire(session));
+                return { ok: true, value: result.referral };
+            } catch (error) {
+                console.error('Failed to save a referral from a slip:', error);
+                return { ok: false, notSaved: true, message: sayNow('Referral not saved on this device. Scan it again.', 'रेफरल इस डिवाइस पर सहेजा नहीं गया। फिर स्कैन करें।', 'संदर्भ या उपकरणावर जतन झाला नाही. पुन्हा स्कॅन करा.') };
+            }
         },
 
         markRead: async (ids) => {
@@ -460,6 +511,8 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                     await saveReferral(merged);
                     // Stored; but if the records locked meanwhile, memory stays empty.
                     if (epoch === lockEpoch) set(state => ({ referrals: [merged, ...state.referrals.filter(r => r.id !== merged.id)] }));
+                    // Opened from the patient's slip, and complete now: the district may have it.
+                    if (local?.fromSlip && !merged.fromSlip) void queueReferral(merged);
                 }
             } catch (error) {
                 // Locked: asked for again once this device's records open (the

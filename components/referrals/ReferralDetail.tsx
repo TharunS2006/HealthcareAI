@@ -32,6 +32,7 @@ import type { StaffSession } from '@/stores/authStore';
 import { useLanguageStore } from '@/stores/languageStore';
 import { useReferralStore } from '@/stores/referralStore';
 import ReferralActions from './ReferralActions';
+import { NotSentNotice, SlipButton } from './ReferralSlip';
 import { RouteLine } from './ReferralState';
 
 function Fact({ label, children }: { label: ReactNode; children: ReactNode }) {
@@ -54,8 +55,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
     const say = useSay();
     const language = useLanguageStore(s => s.language);
     const ref = useReferralStore(s => s.referrals.find(r => r.id === referralId));
-    const delivery = useReferralStore(s => s.delivery[referralId]);
-    const { open, comment, pushPending } = useReferralStore.getState();
+    const { open, comment } = useReferralStore.getState();
     const facilities = useFacilities();
     const availabilityOf = useAvailability();
     const now = useNow(15_000);
@@ -158,24 +158,14 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
 
                     <RouteLine referral={ref} />
 
-                    {ref.status === 'CREATED' && (
-                        <Notice tone="attention" role="status">
-                            <p className="font-semibold">{say('Not sent. Saved on this device only.', 'भेजा नहीं गया। केवल इस डिवाइस पर सहेजा है।', 'पाठवले नाही. फक्त या उपकरणावर जतन केले आहे.')}</p>
-                            <p>
-                                {delivery?.status === 'REFUSED'
-                                    ? say(`Refused by the network: ${delivery.reason}.`, `नेटवर्क ने अस्वीकार किया: ${delivery.reason}।`, `नेटवर्कने नाकारले: ${delivery.reason}.`)
-                                    : say('Will be sent automatically when online.', 'ऑनलाइन होने पर अपने आप भेजा जाएगा।', 'ऑनलाइन झाल्यावर आपोआप पाठवले जाईल.')}
-                                {ref.priority === 'EMERGENCY' && ` ${say('Emergency: inform by phone now.', 'आपातकाल: अभी फ़ोन से सूचित करें।', 'आणीबाणी: आत्ताच फोनवर कळवा.')}`}
-                            </p>
-                            <div className="mt-3 flex flex-wrap gap-2">
-                                {toFacility?.contact && (
-                                    <a href={`tel:${toFacility.contact.replace(/[^\d+]/g, '')}`} className="btn btn-primary btn-sm">
-                                        <Icon name="phone" className="h-4 w-4" />
-                                        {say(`Call ${to}`, `${to} को कॉल करें`, `${to}ला कॉल करा`)}
-                                    </a>
-                                )}
-                                <button type="button" className="btn btn-sm" onClick={() => void pushPending()}>{say('Send again', 'फिर भेजें', 'पुन्हा पाठवा')}</button>
-                            </div>
+                    {ref.status === 'CREATED' && <NotSentNotice referral={ref} />}
+                    {ref.fromSlip && (
+                        <Notice tone="attention">
+                            {say(
+                                `Read from the patient’s slip. The copy from ${from} has not arrived yet; long text may be cut short.`,
+                                `मरीज़ की पर्ची से पढ़ा गया। ${from} की प्रति अभी नहीं आई है; लंबा पाठ कटा हो सकता है।`,
+                                `रुग्णाच्या चिठ्ठीवरून वाचले. ${from}ची प्रत अद्याप आलेली नाही; लांब मजकूर कापलेला असू शकतो.`
+                            )}
                         </Notice>
                     )}
                     {ref.escalation && (ref.status === 'SENT' || ref.status === 'DELIVERED') && (
@@ -247,7 +237,10 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                         {ref.onwardReferralId && (
                             <Fact label={say('Onward referral', 'आगे का रेफरल', 'पुढील संदर्भ')}><button type="button" className="btn-text" onClick={() => onOpenReferral?.(ref.onwardReferralId!)}>{say('View', 'देखें', 'पहा')}</button></Fact>
                         )}
-                        <Fact label={say('Referral No.', 'रेफरल क्र.', 'संदर्भ क्र.')}><span className="tnum">{referralNumber(ref.id)}</span></Fact>
+                        <Fact label={say('Referral No.', 'रेफरल क्र.', 'संदर्भ क्र.')}>
+                            <span className="tnum">{referralNumber(ref.id)}</span>
+                            {senderSide && ref.status !== 'CREATED' && wf.isOpenReferral(ref.status) && <>, <SlipButton referral={ref} className="btn-text" /></>}
+                        </Fact>
                     </dl>
                 </div>
             </section>

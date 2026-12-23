@@ -138,8 +138,12 @@ export function queuePatient(patient: Patient): Promise<void> {
  * lets the receiving team ready the right equipment is the record behind it —
  * vitals, risk flags, history. The two upload independently, so if one arrives
  * without the other the board still shows that someone is coming.
+ *
+ * One read from the patient's slip waits: long text may have been cut, and the
+ * district's record is the sender's copy (stores/referralStore.ts ingest).
  */
 export async function queueReferral(referral: ReferralRecord): Promise<void> {
+    if (referral.fromSlip) return;
     await enqueue({
         id: `referral:${referral.id}`,
         patientId: referral.patientId,

@@ -12,6 +12,7 @@
 import { useRef, useState } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
+import { NotSentNotice, SlipButton } from '@/components/referrals/ReferralSlip';
 import QRWristband from '@/components/shared/QRWristband';
 import Dialog from '@/components/ui/Dialog';
 import Icon from '@/components/ui/Icon';
@@ -24,6 +25,7 @@ import type { TriageResult } from '@/lib/triage/model';
 import { triageAction, triageReasons } from '@/lib/triage/words';
 import { centreLabel } from '@/lib/utils/facilityName';
 import { useLanguageStore } from '@/stores/languageStore';
+import { useReferralStore } from '@/stores/referralStore';
 import type { Facility } from '@/types/facility';
 import type { Patient, ReferralRecord, TriageStatus } from '@/types/patient';
 
@@ -33,7 +35,7 @@ const BAND: Record<TriageStatus, string> = {
     GREEN: 'bg-green text-on-green',
 };
 
-export default function TriageSlip({ result, token, patient, facility, referral, review, onReview, onNext }: {
+export default function TriageSlip({ result, token, patient, facility, referral: raised, review, onReview, onNext }: {
     result: TriageResult;
     token: string;
     patient: Patient;
@@ -56,6 +58,8 @@ export default function TriageSlip({ result, token, patient, facility, referral,
         YELLOW: say('See soon', 'जल्दी देखें', 'लवकर तपासा'),
         GREEN: say('Can wait', 'रुक सकते हैं', 'थांबू शकतात'),
     };
+    // As it stands now: raised a moment ago, it is not sent until the network says so.
+    const referral = useReferralStore(s => s.referrals.find(r => r.id === raised?.id)) ?? raised;
     const sentTo = referral ? centreLabel(referral.toFacilityId, referral.toFacilityName, language) : '';
     const place = result.status === 'RED'
         ? say('Emergency stabilisation', 'आपातकालीन कक्ष', 'आपत्कालीन कक्ष')
@@ -63,6 +67,16 @@ export default function TriageSlip({ result, token, patient, facility, referral,
           ? say('Sub-Centre nurse (ANM or CHO)', 'उप-केंद्र नर्स (ANM या CHO)', 'उपकेंद्र परिचारिका (ANM किंवा CHO)')
           : say('Medical Officer, OPD', 'चिकित्सा अधिकारी, ओपीडी', 'वैद्यकीय अधिकारी, ओपीडी');
     const sex = patient.gender === 'F' ? say('female', 'महिला', 'स्त्री') : patient.gender === 'M' ? say('male', 'पुरुष', 'पुरुष') : say('other', 'अन्य', 'इतर');
+
+    const ambulance = referral && (
+        <>
+            {referral.transportMode === 'AMBULANCE_102'
+                ? <a href="tel:102" className="link">{say('Ambulance: call 102', 'एम्बुलेंस: 102 पर कॉल करें', 'रुग्णवाहिका: 102 वर कॉल करा')}</a>
+                : <a href="tel:108" className="link">{say('Ambulance: call 108', 'एम्बुलेंस: 108 पर कॉल करें', 'रुग्णवाहिका: 108 वर कॉल करा')}</a>}
+            {' | '}
+            <Link href={`/referrals?id=${encodeURIComponent(referral.id)}`} className="link">{say('View referral', 'रेफरल देखें', 'संदर्भ पहा')}</Link>
+        </>
+    );
 
     const check = result.modelCheck;
     const secondOpinion = !check.ran
@@ -111,18 +125,19 @@ export default function TriageSlip({ result, token, patient, facility, referral,
                 />
             </div>
 
-            {referral && (
-                <Notice tone="danger">
-                    <strong className="font-semibold">
-                        {say(`Emergency referral raised to ${sentTo}.`, `${sentTo} को आपातकालीन रेफरल बना दिया गया है।`, `${sentTo}कडे आपत्कालीन संदर्भ तयार केला आहे.`)}
-                    </strong>{' '}
-                    {referral.transportMode === 'AMBULANCE_102'
-                        ? <a href="tel:102" className="link">{say('Ambulance: call 102', 'एम्बुलेंस: 102 पर कॉल करें', 'रुग्णवाहिका: 102 वर कॉल करा')}</a>
-                        : <a href="tel:108" className="link">{say('Ambulance: call 108', 'एम्बुलेंस: 108 पर कॉल करें', 'रुग्णवाहिका: 108 वर कॉल करा')}</a>}
-                    {' | '}
-                    <Link href="/referrals" className="link">{say('View referral', 'रेफरल देखें', 'संदर्भ पहा')}</Link>
+            {referral && (referral.status === 'CREATED' ? (
+                <NotSentNotice referral={referral}><p className="mt-3">{ambulance}</p></NotSentNotice>
+            ) : (
+                <Notice tone="danger" role="status">
+                    <p>
+                        <strong className="font-semibold">
+                            {say(`Emergency referral sent to ${sentTo}.`, `${sentTo} को आपातकालीन रेफरल भेज दिया गया है।`, `${sentTo}कडे आपत्कालीन संदर्भ पाठवला आहे.`)}
+                        </strong>{' '}
+                        {ambulance}
+                    </p>
+                    <div className="mt-3"><SlipButton referral={referral} /></div>
                 </Notice>
-            )}
+            ))}
 
             <Section title={say('Action required', 'आवश्यक कार्रवाई', 'आवश्यक कृती')}>
                 <p className="max-w-text">{triageAction(result.status, result.flagsDetected, language)}</p>

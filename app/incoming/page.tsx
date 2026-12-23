@@ -20,7 +20,7 @@ import Link from 'next/link';
 import Readings from '@/components/shared/Readings';
 import { Empty, Facts, Notice, Page, PageHead } from '@/components/ui/Page';
 import { TriageTag } from '@/components/ui/Tag';
-import { isDistrictWide } from '@/lib/auth/permissions';
+import { can, isDistrictWide } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
 import { useAvailability } from '@/lib/capacity/useAvailability';
 import { prepareFor, type ReadinessItem } from '@/lib/care/equipment';
@@ -132,6 +132,9 @@ export default function IncomingPage() {
                           ? say(`Updated at ${clockTime(state.at, language)}`, `अद्यतन: ${clockTime(state.at, language)}`, `अद्ययावत: ${clockTime(state.at, language)}`)
                           : say(`Last attempt at ${clockTime(state.at, language)}`, `पिछला प्रयास: ${clockTime(state.at, language)}`, `शेवटचा प्रयत्न: ${clockTime(state.at, language)}`)}
                 </p>
+                {pinned && session && can(session.role, 'referral:receive') && (
+                    <Link href="/referrals?scan=1" className="btn">{say('Scan referral slip', 'रेफरल पर्ची स्कैन करें', 'संदर्भ चिठ्ठी स्कॅन करा')}</Link>
+                )}
                 <button type="button" onClick={() => void load()} className="btn">{say('Refresh', 'रीफ़्रेश करें', 'रिफ्रेश करा')}</button>
             </PageHead>
 

@@ -60,6 +60,16 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
-    <!-- RECORD_AUDIO would otherwise hide the app from tablets without a microphone. -->
+    <!--
+        The camera reads the QR code on a patient's referral slip where there is
+        no network (components/referrals/ScanSlip.tsx). Asked for when "Open
+        camera" is pressed; no picture is stored. Refused, the code can be
+        scanned with a handheld scanner.
+    -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- These permissions would otherwise hide the app from tablets without a microphone or a camera. -->
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 </manifest>
