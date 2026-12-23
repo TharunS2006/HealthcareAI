@@ -764,6 +764,24 @@ export function notificationsForComment(ref: ReferralRecord, comment: ReferralCo
     return notify(audience, fakeEvent, ref, 'COMMENT', `${comment.actor.name}, ${short(place)}, about ${ref.patientName}: ${clip(comment.text, 80)}`, comment.actor.userId);
 }
 
+/**
+ * The "sent" step of a referral that reached its destination: the relay, or the
+ * receiving facility. Null when nothing in it was ever to be sent.
+ */
+export function markDelivered(ref: ReferralRecord, at: string, via: 'RELAY' | 'LOCAL_PEER', receivedBy?: string): WorkflowResult | null {
+    // The send belongs to whoever raised (or re-routed) the referral.
+    const trigger = [...ref.timeline].reverse().find(e => e.action === 'CREATE' || e.action === 'REROUTE');
+    return trigger ? applyAction(ref, {
+        action: 'SEND',
+        actor: trigger.actor,
+        at,
+        // One id per send, whichever device records it first.
+        eventId: `${ref.id}:send:${trigger.id}`,
+        sentVia: via,
+        ...(receivedBy ? { note: `Received by ${receivedBy} at ${ref.toFacilityName}` } : {}),
+    }) : null;
+}
+
 // ── the clock ────────────────────────────────────────────────────────────────
 
 export interface SweepUpdate {
@@ -775,9 +793,10 @@ export interface SweepUpdate {
 /**
  * Escalate unanswered Emergencies and release expired reservations.
  *
- * Run by every open app on an interval. Event ids are derived from the
- * referral and the moment being escalated, not random, so two devices running
- * the sweep at the same time produce the same event and the merge keeps one.
+ * Run by every open app on an interval, and by the relay (server/relay/clock.ts)
+ * so that it happens with no app open. Event ids are derived from the referral
+ * and the moment being escalated, not random, so two running the sweep at the
+ * same time produce the same event and the merge keeps one.
  */
 export function sweepReferrals(
     referrals: readonly ReferralRecord[],

@@ -44,7 +44,7 @@ import { REFERRALS_PUSHED_KEY } from '@/lib/sync/syncPoints';
 import { shortFacilityName } from '@/lib/utils/shortFacilityName';
 import { useDirectoryStore } from './directoryStore';
 import { useResourceStore } from './resourceStore';
-import type { StaffSession } from './authStore';
+import { useAuthStore, type StaffSession } from './authStore';
 import type { ReferralRecord } from '@/types/patient';
 import type { NotificationRecord } from '@/types/referral';
 
@@ -236,21 +236,6 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
         deferred.set(id, { actor, attempts, timer });
     }
 
-    /** The "sent" step of a referral that reached its destination. Null when nothing in it was ever to be sent. */
-    const delivered = (ref: ReferralRecord, via: 'RELAY' | 'LOCAL_PEER', receivedBy?: string) => {
-        // The send belongs to whoever raised (or re-routed) the referral.
-        const trigger = [...ref.timeline].reverse().find(e => e.action === 'CREATE' || e.action === 'REROUTE');
-        return trigger ? wf.applyAction(ref, {
-            action: 'SEND',
-            actor: trigger.actor,
-            at: new Date().toISOString(),
-            // One id per send, whichever device records it first.
-            eventId: `${ref.id}:send:${trigger.id}`,
-            sentVia: via,
-            ...(receivedBy ? { note: `Received by ${receivedBy} at ${ref.toFacilityName}` } : {}),
-        }) : null;
-    };
-
     /** Step 4. */
     const broadcast = async (next: ReferralRecord, notifications: NotificationRecord[], actor: WireActor | null) => {
         void queueReferral(next);
@@ -424,7 +409,7 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
         confirmDelivery: async (referralId, via, receivedBy, publisher = null) => {
             const ref = get().referrals.find(r => r.id === referralId);
             if (!ref || ref.status !== 'CREATED') return;
-            const result = delivered(ref, via, receivedBy);
+            const result = wf.markDelivered(ref, new Date().toISOString(), via, receivedBy);
             if (!result) return;
             if (!result.ok) {
                 console.error('Could not record delivery:', result.message);
@@ -467,7 +452,7 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                 // Already here, from the network or an earlier scan: open that one.
                 const held = get().referrals.find(r => r.id === referral.id) ?? (await storedCopy(referral.id));
                 if (held && held.status !== 'CREATED') return { ok: true, value: held };
-                const result = delivered(held ?? referral, 'LOCAL_PEER', session.name);
+                const result = wf.markDelivered(held ?? referral, new Date().toISOString(), 'LOCAL_PEER', session.name);
                 if (!result?.ok) return { ok: false, message: result?.message ?? '' };
                 const notifications = wf.notificationsFor(result.referral, result.event, directory()).filter(n => n.recipient_user_id !== session.userId);
                 await persist(result.referral, notifications);
@@ -555,7 +540,11 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                     console.error('Failed to save an automatic referral change:', error);
                     continue;
                 }
-                void broadcast(u.referral, u.notifications, null);
+                // The relay runs this clock too, and takes a step only from the
+                // referral's own facilities or the district. A device may hold
+                // others (the demonstration referrals): their step stays here.
+                const session = useAuthStore.getState().session;
+                if (!session || wf.canViewReferral(session, u.referral)) void broadcast(u.referral, u.notifications, null);
             }
             return updates.length;
         },

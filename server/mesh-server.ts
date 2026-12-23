@@ -17,6 +17,8 @@ import { tlsFromEnv } from './relay/tls';
 import { storeFromEnv } from './relay/store';
 import { abdmConfigFromEnv, createAbdmClient } from './relay/abha';
 import { bhashiniConfigFromEnv, createBhashiniClient } from './relay/bhashini';
+import { alertsFromEnv } from './relay/alerts';
+import { REFERRAL_TIMING } from '../lib/referrals/config';
 import { durabilityProblem, relayModeFromEnv } from './relay/mode';
 import type { RelayStore } from './relay/store';
 
@@ -71,8 +73,10 @@ const io = new SocketIO({
 const trustProxy = tls.behindProxy || /^(1|true|yes)$/i.test(process.env.NALAMMESH_TRUST_PROXY?.trim() ?? '');
 const abdmConfig = abdmConfigFromEnv();
 const bhashiniConfig = bhashiniConfigFromEnv();
+const { alerts, problem: alertsProblem } = alertsFromEnv();
+if (alertsProblem) console.error(`\nMesh relay: the District Health Officer is not texted. ${alertsProblem}.\n`);
 const relay = createRelay({
-    store, secret, io, log, origins, trustProxy,
+    store, secret, io, log, origins, trustProxy, alerts,
     tokenTtlSeconds: tokenTtlFromEnv(process.env),
     demoAccounts: mode.demoAccounts,
     bootstrapAdmin: mode.bootstrapAdmin,
@@ -107,7 +111,13 @@ httpServer.on('error', (err: NodeJS.ErrnoException) => {
     throw err;
 });
 
+// The escalation clock, whether or not any app is open: at once, for what fell
+// due while the relay was off, then as often as an open app checks.
+const runClock = () => void relay.runClock().catch((error: unknown) => log('The referral clock failed; it runs again', { error: error instanceof Error ? error.message : String(error) }));
+
 httpServer.listen(PORT, () => {
+    runClock();
+    setInterval(runClock, REFERRAL_TIMING.SWEEP_INTERVAL_MS);
     log(`Mesh relay running on port ${PORT}`, { store: store.kind, ...(store.kind === 'file' ? { storeFile: process.env.NALAMMESH_RELAY_STORE_FILE?.trim() } : {}), signIn: secret ? 'enabled' : 'disabled', tokens: !secret ? 'none' : typeof secret === 'string' ? 'HS256' : 'EdDSA', transport: tls.credentials ? 'https' : tls.behindProxy ? 'http behind a TLS proxy' : 'http', origins: describeOrigins(origins), mode: mode.production ? 'production' : 'evaluation' });
     // Public by nature: what an APK reaching this relay over plain HTTP pins as NEXT_PUBLIC_VAULT_ESCROW_KEY.
     if (relay.escrowPublicKey) log('Device recovery key (pin it as NEXT_PUBLIC_VAULT_ESCROW_KEY)', relay.escrowPublicKey);

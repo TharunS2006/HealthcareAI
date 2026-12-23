@@ -18,6 +18,7 @@ import { originAllowed, originPolicyFromEnv } from './origins';
 import { storeFromEnv } from './store';
 import { abdmConfigFromEnv, createAbdmClient } from './abha';
 import { bhashiniConfigFromEnv, createBhashiniClient } from './bhashini';
+import { alertsFromEnv } from './alerts';
 import { relayModeFromEnv } from './mode';
 
 /** The signing key; never the development secret file, which a hosted relay must not fall back to. */
@@ -36,7 +37,17 @@ export function hostedMisconfiguration(env: NodeJS.ProcessEnv): string[] {
     return missing;
 }
 
-export function createHostedApp(env: NodeJS.ProcessEnv = process.env, log: (message: string, data?: object) => void = (message, data) => console.log(JSON.stringify({ message, ...data }))): express.Express {
+type Log = (message: string, data?: object) => void;
+
+export const createHostedApp = (env?: NodeJS.ProcessEnv, log?: Log): express.Express => createHostedRelay(env, log).app;
+
+/**
+ * The hosted relay and its escalation clock (./clock.ts). No instance stays up
+ * to run the clock, so it runs when a device asks for news — every 10 seconds
+ * while any is open — and `runClock` is for a schedule, for when none is
+ * (scripts/build-relay-deploy.sh).
+ */
+export function createHostedRelay(env: NodeJS.ProcessEnv = process.env, log: Log = (message, data) => console.log(JSON.stringify({ message, ...data }))): { app: express.Express; runClock: () => Promise<number> } {
     const missing = hostedMisconfiguration(env);
     const origins = originPolicyFromEnv(env, relayModeFromEnv(env).production);
     if (missing.length > 0) {
@@ -53,13 +64,15 @@ export function createHostedApp(env: NodeJS.ProcessEnv = process.env, log: (mess
             if (req.method === 'OPTIONS') return res.sendStatus(204);
             res.status(503).json({ status: 'misconfigured', error: `The relay is not configured: missing ${missing.join('; ')}.` });
         });
-        return refuse;
+        return { app: refuse, runClock: () => Promise.reject(new Error(`The relay is not configured: missing ${missing.join('; ')}`)) };
     }
 
     const abdmConfig = abdmConfigFromEnv(env);
     const bhashiniConfig = bhashiniConfigFromEnv(env);
+    const { alerts, problem } = alertsFromEnv(env);
+    if (problem) console.error(`Hosted relay: the District Health Officer is not texted. ${problem}`);
     const mode = relayModeFromEnv(env);
-    return createRelay({
+    const relay = createRelay({
         demoAccounts: mode.demoAccounts,
         bootstrapAdmin: mode.bootstrapAdmin,
         store: storeFromEnv(env),
@@ -73,6 +86,9 @@ export function createHostedApp(env: NodeJS.ProcessEnv = process.env, log: (mess
         escrowSecret: env.NALAMMESH_VAULT_ESCROW_SECRET ?? null,
         escrowPreviousSecrets: (env.NALAMMESH_VAULT_ESCROW_SECRET_PREVIOUS ?? '').split(',').filter(Boolean),
         districtDeviceRecords: districtDeviceRecordsFromEnv(env.NALAMMESH_DISTRICT_DEVICE_RECORDS),
+        alerts,
+        clockOnRequests: true,
         log,
-    }).app;
+    });
+    return { app: relay.app, runClock: () => relay.runClock() };
 }

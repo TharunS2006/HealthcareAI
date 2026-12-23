@@ -82,6 +82,7 @@
     "verify:draft-notice": "tsx scripts/verify-draft-notice.mts",
     "verify:honest-copy": "tsx scripts/verify-honest-copy.mts",
     "verify:referral-slip": "tsx scripts/verify-referral-slip.mts",
+    "verify:escalation": "tsx scripts/verify-escalation.mts",
     "verify:referral-ingest": "tsx scripts/verify-referral-ingest.mts",
     "verify:sync-cursors": "tsx scripts/verify-sync-cursors.mts",
     "fetch:rhs": "tsx scripts/fetch-rhs.mts",
