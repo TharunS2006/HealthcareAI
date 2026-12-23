@@ -122,6 +122,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
         v.respiratoryRate ? say(`RR ${v.respiratoryRate}/min`, `श्वसन दर ${v.respiratoryRate}/मि.`, `श्वसन दर ${v.respiratoryRate}/मि.`) : '',
         v.temperature ? say(`temp. ${v.temperature}°F`, `तापमान ${v.temperature}°F`, `तापमान ${v.temperature}°F`) : '',
         v.isPregnant ? (v.gestationalWeeks ? say(`${v.gestationalWeeks} weeks pregnant`, `${v.gestationalWeeks} सप्ताह गर्भवती`, `${v.gestationalWeeks} आठवडे गरोदर`) : say('pregnant', 'गर्भवती', 'गरोदर')) : '',
+        v.recentDelivery ? say('delivered in the last 42 days', 'पिछले 42 दिनों में प्रसव', 'गेल्या 42 दिवसांत प्रसूती') : '',
     ].filter(Boolean).join(', ');
 
     const bed = ref.reservation;

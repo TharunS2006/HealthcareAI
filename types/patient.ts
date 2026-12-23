@@ -37,6 +37,8 @@ export interface Vitals {
     injuryType: string;      // Chief complaint / symptoms / notes
     isPregnant?: boolean;
     gestationalWeeks?: number;
+    /** Delivered in the last 42 days. */
+    recentDelivery?: boolean;
     childAgeMonths?: number;
     /**
      * Age in completed years, so pulse, breathing and blood pressure are judged

@@ -113,6 +113,7 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
     const [respiratoryRate, setRespiratoryRate] = useState(prefill?.respiratoryRate ?? '');
     const [pregnant, setPregnant] = useState(false);
     const [weeks, setWeeks] = useState('');
+    const [delivered, setDelivered] = useState(false);
     const [reason, setReason] = useState(prefill?.reason ?? '');
     const [priority, setPriority] = useState<TriagePriority>(prefill?.priority ?? 'URGENT');
     const [transport, setTransport] = useState<ReferralRecord['transportMode']>(prefill?.transport ?? 'AMBULANCE_108');
@@ -135,13 +136,14 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
         ...(temperature ? { temperature: Number(temperature) } : {}),
         ...(respiratoryRate ? { respiratoryRate: Number(respiratoryRate) } : {}),
         ...(pregnant ? { isPregnant: true, ...(weeks ? { gestationalWeeks: Number(weeks) } : {}) } : {}),
+        ...(delivered && !pregnant ? { recentDelivery: true } : {}),
         injuryType: reason,
     };
 
     const requirements = useMemo(
         () => requirementsFor({ reason, priority, vitals: vitalsDraft, patientAge: typeof ageNum === 'number' && Number.isFinite(ageNum) ? ageNum : undefined }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [reason, priority, spo2, pulse, pregnant, ageNum]
+        [reason, priority, spo2, pulse, pregnant, delivered, ageNum]
     );
 
     const { options, suggested } = useMemo(
@@ -182,6 +184,7 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
             ...(readings.temperature !== undefined ? { temperature: readings.temperature } : {}),
             ...(readings.rr !== undefined ? { respiratoryRate: readings.rr } : {}),
             ...(pregnant ? { isPregnant: true, ...(weeks ? { gestationalWeeks: Number(weeks) } : {}) } : {}),
+            ...(delivered && !pregnant ? { recentDelivery: true } : {}),
             injuryType: reason.trim(),
         };
         const colour: Patient['triageStatus'] = priority === 'EMERGENCY' ? 'RED' : priority === 'URGENT' ? 'YELLOW' : 'GREEN';
@@ -337,6 +340,12 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
                         <label className="flex items-center gap-2">
                             {say('Weeks', 'सप्ताह', 'आठवडे')}
                             <input type="number" inputMode="numeric" min={4} max={44} value={weeks} onChange={e => setWeeks(e.target.value)} className="input tnum w-20" />
+                        </label>
+                    )}
+                    {!pregnant && (
+                        <label className="flex min-h-[2.75rem] cursor-pointer items-center gap-2.5">
+                            <input type="checkbox" checked={delivered} onChange={e => setDelivered(e.target.checked)} className="h-5 w-5" />
+                            {say('Delivered in the last 42 days', 'पिछले 42 दिनों में प्रसव', 'गेल्या 42 दिवसांत प्रसूती')}
                         </label>
                     )}
                 </div>

@@ -17,7 +17,8 @@
 
 import type * as TF from '@tensorflow/tfjs';
 import { Vitals, TriageStatus, TriagePriority, FacilityType } from '@/types/patient';
-import { assessDangerSigns, dangerSign } from '@/lib/triage/dangerSigns';
+import { unrecognisedComplaint } from '@/lib/triage/complaint';
+import { assessDangerSigns, cohortOf, dangerSign, type DangerCohort } from '@/lib/triage/dangerSigns';
 import { missingReadings, vitalLimits } from '@/lib/triage/readings';
 import { triageAction, triageReasons } from '@/lib/triage/words';
 
@@ -340,16 +341,16 @@ function assessClinically(vitals: Vitals): ClinicalAssessment {
     const ageMonths = vitals.childAgeMonths ?? (vitals.ageYears ?? 0) * 12;
     // Danger signs ticked on the form or reported in the complaint, in English,
     // Hindi or Marathi, with plain negations ("no bleeding") ignored.
-    const danger = assessDangerSigns({
-        ticked: vitals.dangerSigns,
-        text: vitals.injuryType,
-        pregnant: !!vitals.isPregnant,
-        child: isChild,
-    });
-    const criticalSign = (cohort: 'PREGNANT' | 'CHILD') =>
-        danger.some(d => d.level === 'critical' && ['ANY', cohort].includes(dangerSign(d.id)?.cohort ?? ''));
+    const cohort = cohortOf(vitals, isChild);
+    const danger = assessDangerSigns({ ...cohort, ticked: vitals.dangerSigns, text: vitals.injuryType });
+    const criticalSign = (...cohorts: DangerCohort[]) =>
+        danger.some(d => d.level === 'critical' && ['ANY', ...cohorts].includes(dangerSign(d.id)?.cohort ?? ''));
 
-    const isHighRiskMaternal = !!(vitals.isPregnant && (sys >= 150 || dia >= 95 || criticalSign('PREGNANT')));
+    // Pregnant, or delivered in the last 42 days: eclampsia, bleeding and
+    // infection kill as many mothers after the birth as before it.
+    const postpartumFever = Boolean(cohort.postpartum) && temp >= 100.4;
+    const isHighRiskMaternal = (cohort.pregnant || Boolean(cohort.postpartum))
+        && (sys >= 150 || dia >= 95 || postpartumFever || criticalSign('MATERNAL', 'PREGNANT', 'POSTPARTUM'));
     // Under-fives: low SpO2 or a general danger sign. A young infant (< 2 months)
     // with fever is a possible serious bacterial infection (IMNCI). Fast breathing
     // is judged against the child's age in assessChildVitals, not a single cut-off.
@@ -392,7 +393,8 @@ function assessClinically(vitals: Vitals): ClinicalAssessment {
     const missing = missingReadings(vitals);
     if (missing.length > 0) cautionFlags.push('ASSESSMENT_INCOMPLETE');
 
-    if (temp >= 102.5) cautionFlags.push('HIGH_FEVER');
+    if (postpartumFever) criticalFlags.push('POSTPARTUM_FEVER');
+    else if (temp >= 102.5) cautionFlags.push('HIGH_FEVER');
 
     if (glucose <= 55) criticalFlags.push('HYPOGLYCEMIA_CRITICAL');
     else if (glucose >= 280) criticalFlags.push('HYPERGLYCEMIA_CRITICAL');
@@ -404,6 +406,10 @@ function assessClinically(vitals: Vitals): ClinicalAssessment {
 
     if (vitals.consciousness === 'UNRESPONSIVE' || vitals.consciousness === 'PAIN') criticalFlags.push('CONSCIOUSNESS_CRITICAL');
     else if (vitals.consciousness === 'VOICE') cautionFlags.push('CONSCIOUSNESS_ALTERED');
+
+    // A complaint the rules cannot read is not a routine one (./complaint.ts).
+    // Beside a RED result it would only distract.
+    if (criticalFlags.length === 0 && unrecognisedComplaint(vitals.injuryType, cohort) !== null) cautionFlags.push('COMPLAINT_NOT_RECOGNISED');
 
     const flagsDetected = [...criticalFlags, ...cautionFlags];
     return {

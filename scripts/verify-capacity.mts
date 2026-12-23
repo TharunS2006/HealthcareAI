@@ -51,6 +51,26 @@ const frac = req('Road traffic accident — closed fracture right tibia', 'EMERG
 check('fracture → emergency bed, X-ray, orthopaedics', frac.bed?.ward === 'EMERGENCY' && eq(frac) === 'XRAY' && sp(frac) === 'ORTHOPAEDICS');
 const age = req('Acute gastroenteritis with severe dehydration', 'EMERGENCY');
 check('an unspecific Emergency still asks for an emergency bed and an admitting clinician', age.bed?.ward === 'EMERGENCY' && sp(age) === 'GENERAL_MEDICINE');
+// The reason is written in the worker's language: what it needs must not depend on which.
+const same = (label: string, texts: string[], want: (r: any) => boolean, extra: Record<string, unknown> = {}) => {
+    for (const text of texts) {
+        const r = req(text, 'EMERGENCY', extra);
+        check(`${label}: "${text}"`, want(r), `${r.bed?.ward} | ${eq(r)} | ${sp(r)}`);
+    }
+};
+same('bleeding after delivery → maternity bed, obstetrician, blood bank',
+    ['Heavy bleeding after delivery', 'बाळंतपणानंतर जास्त रक्तस्त्राव', 'डिलीवरी के बाद ज्यादा खून', 'प्रसूतीनंतर रक्तस्राव'],
+    r => r.bed?.ward === 'MATERNITY' && sp(r).includes('OBSTETRICS') && eq(r).includes('BLOOD_BANK'));
+same('pregnant → maternity bed, obstetrician', ['गरोदर, 34 आठवडे', 'गर्भवती महिला'], r => r.bed?.ward === 'MATERNITY' && sp(r).includes('OBSTETRICS'));
+same('difficulty in breathing → oxygen', ['Breathlessness', 'श्वास घेता येत नाही', 'सांस लेने में तकलीफ'], r => eq(r).includes('OXYGEN'));
+same('chest pain → ICU bed', ['Chest pain', 'छातीत दुखत आहे', 'सीने में दर्द'], r => r.bed?.ward === 'ICU');
+same('fracture → emergency bed, X-ray, orthopaedics', ['अपघात, पायाचे हाड मोडले', 'सड़क दुर्घटना, पैर की हड्डी टूटी', 'पायाला फ्रॅक्चर'], r => r.bed?.ward === 'EMERGENCY' && eq(r) === 'XRAY' && sp(r) === 'ORTHOPAEDICS');
+same('head injury → emergency bed, X-ray, surgeon', ['डोक्याला मार लागला', 'सिर में चोट'], r => r.bed?.ward === 'EMERGENCY' && eq(r) === 'XRAY' && sp(r) === 'GENERAL_SURGERY');
+same('burn → emergency bed, surgeon', ['Burns on face and chest', 'चेहरा भाजला', 'आग से जल गया'], r => r.bed?.ward === 'EMERGENCY' && sp(r) === 'GENERAL_SURGERY');
+const ticked = req('Emergency', 'EMERGENCY', { vitals: { spo2: 98, heartRate: 100, injuryType: '', recentDelivery: true, dangerSigns: ['POSTPARTUM_BLEEDING'] } });
+check('a delivery and a sign that were only ticked count too', ticked.bed?.ward === 'MATERNITY' && eq(ticked).includes('BLOOD_BANK'), `${ticked.bed?.ward} ${eq(ticked)}`);
+check('contraceptives are not a pregnancy', req('गर्भनिरोधक गोळ्या हव्या', 'ROUTINE').bed?.ward !== 'MATERNITY');
+
 check('every requirement explains itself', [pe, sam, hypoxic, foot, frac].every(r => [...r.equipment, ...r.specialists].every((x: any) => x.reason.length > 0)));
 
 // ---------------------------------------------------------------------------
