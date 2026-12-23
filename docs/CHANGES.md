@@ -4,6 +4,33 @@ This lists everything changed on branch `claude/exciting-goodall-3vpqgq`, compar
 
 **Where this leaves the project.** The software side is done and tested end to end in production mode, but NalamMesh is **not yet cleared for real patients**. That needs approvals only the team and the health department can obtain: a licence, clinical validation, CDSCO, a CERT-In audit, government hosting and ABDM certification. See [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md). The licence file was **not** changed. It still reserves all rights, and changing it is the team's decision.
 
+## Update, 23 December 2026 — three gaps in the emergency path closed
+
+A review of the project as a judge would see it found three places where an emergency could be missed. Each is fixed here, with a test that failed before the fix.
+
+**A complaint the app does not know is never routine**
+
+- "बाळंतपणानंतर जास्त रक्तस्त्राव" (heavy bleeding after delivery), "श्वास घेता येत नाही" (cannot breathe), "Road accident, head injury" and "Burns on face and chest" came out Green when the readings were normal and no box was ticked. They now come out Red.
+- **New danger signs, each with a box on the form:** a serious injury, a severe burn, and heavy bleeding or infection after a delivery, with a box for a delivery in the last 42 days. The signs already there know many more Hindi, Marathi and Roman-letter phrases.
+- **A part of the complaint that is neither an everyday symptom nor a danger sign makes the patient at least Yellow,** and the slip quotes it, so words the lists lack are read by a person. Code: `lib/triage/complaint.ts`.
+- **The beds, blood bank and specialists asked for** follow the same signs, so a Hindi or Marathi reason asks for what an English one does. Code: `lib/capacity/requirements.ts`.
+- The phrases need a clinician who speaks Hindi and Marathi to review them, like the rest of the rules.
+
+**A referral reaches the hospital with no network at either end**
+
+- **The slip that travels with the patient carries the referral in a QR code.** The receiving facility scans it with the device's camera or a handheld scanner ("Scan referral slip" on Referrals), opens the referral and answers it, all offline. When either side finds signal the two copies join, and the sender's own words replace what the slip had to cut. Code: `lib/referrals/slip.ts`, `components/referrals/ScanSlip.tsx`.
+- **A referral that has not been sent says so.** The triage slip used to say that an emergency referral had been raised while it still waited on the phone. It now says "Not sent yet", that the hospital does not know of the patient, and to phone them, with a call button and a text message ready to send that does not name the patient.
+- The relay takes a slip's copy only from the facility it is addressed to, and marks it. A step that two devices recorded counts at the earlier of its two times, so a late "sent" no longer undoes the hospital's answer.
+
+**The 10-minute escalation no longer needs an open app**
+
+- **The relay runs the clock itself:** every 30 seconds on a facility's server, also for what fell due while it was off. The hosted relay runs it whenever a device asks for news, and on a schedule when no device is open. Code: `server/relay/clock.ts`.
+- **The District Health Officer can be texted.** Set `NALAMMESH_DHO_ALERT_PHONES` and one message service (`server/relay/alerts.ts`): up to three texts, ten minutes apart, that name the referral and the hospital to phone but not the patient. One that fails is tried again. Without a service nobody is texted, and the relay's `/health` says `dhoAlerts: not configured`.
+- A referral that reached the relay counts as sent even if the phone lost signal before recording it, and a phone whose clock is ahead cannot hold the ten minutes back.
+- Devices no longer send the relay clock steps for referrals between other facilities. It refused them, with a red message on screen soon after sign-in.
+
+**Tests.** `npm run verify` has 65 suites; `verify:referral-slip` and `verify:escalation` are new.
+
 ## Update, 23 December 2026 — the published version joined with this one
 
 The version on the website since 11 December 2026 had been uploaded from a computer with about a month of work that was not in this repository, while the updates of December below were on GitHub only. This update joins the two, so that neither is lost. The screens, the wording and the design are those of 22 December; what follows came from the published version and is now part of them.

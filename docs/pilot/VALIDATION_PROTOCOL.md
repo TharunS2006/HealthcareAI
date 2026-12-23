@@ -95,11 +95,13 @@ From `assessClinically()` in `lib/triage/model.ts`. Any RED-level flag makes the
 | HYPOGLYCEMIA_CRITICAL | Blood glucose 55 mg/dL or lower | RED |
 | HYPERGLYCEMIA_CRITICAL | Blood glucose 280 mg/dL or more | RED |
 | HYPERGLYCEMIA | Blood glucose 180–279 mg/dL | caution |
-| HIGH_RISK_MATERNAL | Pregnant, with systolic 150+ or diastolic 95+ mmHg, or "headache", "bleeding" or "eclampsia" in the complaint | RED |
-| HIGH_RISK_PEDIATRIC | Child aged 60 months or under, with respiratory rate 40+, SpO₂ below 92%, temperature above 102 °F, or "malnutrition" or "unconscious" in the complaint | RED |
+| HIGH_RISK_MATERNAL | Pregnant, or delivered in the last 42 days, with systolic 150+ or diastolic 95+ mmHg or a maternal danger sign; after a delivery, also temperature 100.4 °F or more | RED |
+| HIGH_RISK_PEDIATRIC | Child under five with SpO₂ below 92% or a danger sign for children; under two months, also temperature 99.5 °F or more, or below 95.9 °F | RED |
 | CONSCIOUSNESS_CRITICAL | AVPU: responds to pain only, or unresponsive | RED |
 | CONSCIOUSNESS_ALTERED | AVPU: responds to voice only | caution |
 
 **Also for the committee:**
-- When a reading is not taken, the rules use a healthy-adult value in its place: SpO₂ 96%, pulse 80, BP 120/80, temperature 98.6 °F, glucose 100 mg/dL, respiratory rate 16. A missing reading therefore never raises a flag. The OPD form requires some readings and lets others be marked not measured (`lib/triage/intake.ts`), so the committee should decide which readings must be mandatory.
-- The complaint keywords are matched in English only.
+- The limits in the table are an adult's. Pulse, breathing rate and blood pressure are judged by age for children (`vitalLimits` in `lib/triage/readings.ts`, `assessChildVitals` in `lib/triage/model.ts`).
+- The danger signs, each with its box on the form and its phrases in English, Hindi and Marathi, are in `lib/triage/dangerSigns.ts`. All are RED except swelling of the face or hands in pregnancy, which is a caution. A clinician who speaks Hindi and Marathi should review the phrases.
+- A part of the complaint that is neither an everyday symptom nor a danger sign makes the result at least YELLOW (`lib/triage/complaint.ts`). The committee should review its list of everyday symptoms: it decides what may be GREEN.
+- A reading that is not taken raises no flag of its own, but SpO₂, pulse, breathing rate, or blood pressure from age five, not taken makes the result at least YELLOW. The OPD form requires some readings and lets others be marked not measured (`lib/triage/intake.ts`), so the committee should decide which readings must be mandatory.
