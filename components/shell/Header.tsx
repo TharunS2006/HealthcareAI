@@ -276,9 +276,9 @@ function DemonstrationNotice() {
                 </span>
                 <span className="hidden md:inline">
                     {say(
-                        'The patients and staff are fictional. Do not enter real patients. This is a student prototype, not an official Government of Maharashtra website.',
-                        'मरीज़ और कर्मचारी काल्पनिक हैं। वास्तविक मरीज़ की जानकारी न भरें। यह छात्रों का प्रोटोटाइप है, महाराष्ट्र सरकार की आधिकारिक वेबसाइट नहीं।',
-                        'रुग्ण व कर्मचारी काल्पनिक आहेत. खऱ्या रुग्णाची माहिती भरू नका. हा विद्यार्थ्यांचा नमुना आहे, महाराष्ट्र शासनाचे अधिकृत संकेतस्थळ नाही.'
+                        `The patients and staff are fictional. Do not enter real patients. This is a student prototype, not an official ${dep('government', 'en')} website.`,
+                        `मरीज़ और कर्मचारी काल्पनिक हैं। वास्तविक मरीज़ की जानकारी न भरें। यह छात्रों का प्रोटोटाइप है, ${dep('government', 'hi')} की आधिकारिक वेबसाइट नहीं।`,
+                        `रुग्ण व कर्मचारी काल्पनिक आहेत. खऱ्या रुग्णाची माहिती भरू नका. हा विद्यार्थ्यांचा नमुना आहे, ${dep('government', 'mr')} यांचे अधिकृत संकेतस्थळ नाही.`
                     )}
                 </span>{' '}
                 <DemoTools />

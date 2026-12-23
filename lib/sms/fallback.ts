@@ -19,7 +19,7 @@ export function compressPatientData(patient: Patient): string {
         ? `${patient.vitals.bloodPressure.systolic}/${patient.vitals.bloodPressure.diastolic}`
         : 'N/A';
 
-    const vitalsShort = `${patient.vitals.spo2},${patient.vitals.heartRate},${bp},${patient.vitals.consciousness?.charAt(0) || 'U'}`;
+    const vitalsShort = `${patient.vitals.spo2 > 0 ? patient.vitals.spo2 : 'NA'},${patient.vitals.heartRate},${bp},${patient.vitals.consciousness?.charAt(0) || 'U'}`;
 
     // Injury: truncate to 15 chars, remove spaces
     const injuryShort = patient.vitals.injuryType

@@ -45,6 +45,7 @@ export default function HighRiskPatients({ patients }: { patients: readonly Pati
                     <tbody>
                         {shown.map(p => {
                             const bp = p.vitals.bloodPressure;
+                            const readings = [bp?.systolic && `BP ${bp.systolic}/${bp.diastolic}`, p.vitals.spo2 > 0 && `SpO2 ${p.vitals.spo2}%`].filter(Boolean).join(', ');
                             return (
                                 <tr key={p.id}>
                                     <th scope="row">
@@ -54,7 +55,7 @@ export default function HighRiskPatients({ patients }: { patients: readonly Pati
                                     </th>
                                     <td className="max-sm:mt-1">
                                         {clinicalSummary(p, language)}
-                                        {bp?.systolic ? <span className="block text-ink-2">{`BP ${bp.systolic}/${bp.diastolic}, SpO₂ ${p.vitals.spo2}%`}</span> : null}
+                                        {readings && <span className="block text-ink-2">{readings}</span>}
                                     </td>
                                     <td className="max-sm:mt-1 max-sm:text-ink-2">
                                         {p.registeredAtFacilityId ? centreLabel(p.registeredAtFacilityId, p.registeredAtFacilityId, language) : p.village}

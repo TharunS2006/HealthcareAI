@@ -3,9 +3,9 @@
  * opens each device's recovery copy of its data key (lib/security/vault.ts).
  *
  * The key pair is derived from a secret the relay already keeps —
- * NALAMMESH_VAULT_ESCROW_SECRET, or NALAMMESH_AUTH_SECRET when that is unset —
- * so nothing new has to be stored, and every instance of a hosted relay derives
- * the same pair. Changing the secret changes the pair: devices notice the new
+ * NALAMMESH_VAULT_ESCROW_SECRET, or the key it signs tokens with when that is
+ * unset (./auth.ts authKeyMaterial) — so nothing new has to be stored, and every
+ * instance of a hosted relay derives the same pair. Changing the secret changes the pair: devices notice the new
  * key id at their next check-in and seal a fresh recovery copy to it, and a
  * copy sealed to the old pair can no longer be opened. Set the escrow secret
  * separately to rotate sign-in tokens without that.

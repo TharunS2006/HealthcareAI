@@ -23,8 +23,8 @@ import { Section } from '@/components/ui/Page';
 import { ROLE_HOME } from '@/lib/auth/permissions';
 import { CARE_NEEDS } from '@/lib/data/careNeeds';
 import { DOCUMENTS } from '@/lib/data/documents';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { SCHEMES } from '@/lib/data/schemes';
+import { facilitiesInUse, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { STAFF_SERVICES } from '@/lib/nav';
 import { useAuthStore } from '@/stores/authStore';
@@ -77,14 +77,13 @@ function FindAFacility() {
     const say = useSay();
     const router = useRouter();
     const language = useLanguageStore(s => s.language);
-    const { facilities: stored, loadAll } = useFacilityStore();
+    const loadAll = useFacilityStore(s => s.loadAll);
+    const network = facilitiesInUse(useFacilities());
     const [query, setQuery] = useState('');
 
     useEffect(() => {
         void loadAll();
     }, [loadAll]);
-    // The list the app ships with, until this device's own has loaded.
-    const network = stored.length > 0 ? stored : FACILITY_NETWORK;
 
     const search = (event: React.FormEvent) => {
         event.preventDefault();

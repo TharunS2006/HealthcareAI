@@ -22,7 +22,18 @@ export type AbhaAnswer<T> =
     | { ok: true; value: T }
     | { ok: false; kind: 'unavailable' | 'not-configured' | 'refused'; message: string };
 
-const CITIZEN_KEY = 'nalammesh-citizen';
+/**
+ * Earlier builds kept the verified citizen — ABHA name, masked number and
+ * address — in sessionStorage under this key, in plain text, and nothing ever
+ * read it back. The answer now lives only in the page that asked; clear what
+ * an earlier build left behind in this tab.
+ */
+const RETIRED_CITIZEN_KEY = 'nalammesh-citizen';
+try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(RETIRED_CITIZEN_KEY);
+} catch {
+    /* storage blocked: then nothing was written there either */
+}
 
 const notReached = () => sayNow(
     'The ABHA service did not answer. Check the connection and try again.',
@@ -55,20 +66,5 @@ export const requestAbhaOtp = (abhaNumber: string) => post<{ txnId: string; mess
 export async function verifyAbhaOtp(txnId: string, otp: string): Promise<AbhaAnswer<VerifiedAbha>> {
     const answer = await post<{ verified: boolean; account: Omit<VerifiedAbha, 'verifiedAt'> }>('/api/abha/verify', { txnId, otp });
     if (!answer.ok) return answer;
-    const citizen: VerifiedAbha = { ...answer.value.account, verifiedAt: new Date().toISOString() };
-    try {
-        sessionStorage.setItem(CITIZEN_KEY, JSON.stringify(citizen));
-    } catch {
-        /* private mode: verified for this page only */
-    }
-    return { ok: true, value: citizen };
-}
-
-/** The citizen verified in this tab, if any. */
-export function verifiedCitizen(): VerifiedAbha | null {
-    try {
-        return JSON.parse(sessionStorage.getItem(CITIZEN_KEY) ?? 'null') as VerifiedAbha | null;
-    } catch {
-        return null;
-    }
+    return { ok: true, value: { ...answer.value.account, verifiedAt: new Date().toISOString() } };
 }

@@ -18,8 +18,8 @@ import { can, isStaffRole } from '@/lib/auth/permissions';
 import { roleName } from '@/lib/auth/roleNames';
 import { useSession } from '@/lib/auth/session';
 import { reportingBaseUrl } from '@/lib/cloudEndpoint';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { getAuditLog } from '@/lib/db';
+import { useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { fetchAccessLog, type AccessLogEntry, type AccessLogResult } from '@/lib/sync/cloudRecords';
 import { centreLabel } from '@/lib/utils/facilityName';
@@ -60,6 +60,7 @@ export default function AuditPage() {
 function DeviceLog() {
     const say = useSay();
     const language = useLanguageStore(s => s.language);
+    const facilities = useFacilities();
     const [entries, setEntries] = useState<AuditLogEntry[] | null>(null);
     const [kind, setKind] = useState<AuditKind | 'ALL'>('ALL');
     const [centre, setCentre] = useState('ALL');
@@ -93,7 +94,7 @@ function DeviceLog() {
                     <span className="label">{say('Facility', 'केंद्र', 'संस्था')}</span>
                     <select value={centre} onChange={e => { setCentre(e.target.value); setShown(PAGE); }} className="input">
                         <option value="ALL">{say('All facilities', 'सभी केंद्र', 'सर्व संस्था')}</option>
-                        {FACILITY_NETWORK.map(f => <option key={f.id} value={f.id}>{centreLabel(f.id, f.name, language)}</option>)}
+                        {facilities.map(f => <option key={f.id} value={f.id}>{centreLabel(f.id, f.name, language)}</option>)}
                     </select>
                 </label>
             </div>

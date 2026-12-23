@@ -20,8 +20,9 @@ import { Facts, Notice, Page, PageHead, Section } from '@/components/ui/Page';
 import { can } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
 import { PRODUCTION } from '@/lib/config/mode';
-import { FACILITY_NETWORK, SEED_TELECONSULT as CONSULT } from '@/lib/data/facilities';
+import { SEED_TELECONSULT as CONSULT } from '@/lib/data/facilities';
 import { shortName } from '@/lib/data/levels';
+import { facilityById, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { centreLabel } from '@/lib/utils/facilityName';
 import { useLanguageStore } from '@/stores/languageStore';
@@ -67,8 +68,9 @@ function WorkedExample() {
     const staff = useSession();
     // A specialist advises. The referral is raised by the centre the patient is
     // at, by someone who may raise referrals there.
-    const from = staff && can(staff.role, 'referral:create') && staff.facilityId ? FACILITY_NETWORK.find(f => f.id === staff.facilityId) : undefined;
-    const hospital = FACILITY_NETWORK.find(f => f.id === 'dh-district');
+    const facilities = useFacilities();
+    const from = staff && can(staff.role, 'referral:create') ? facilityById(staff.facilityId, facilities) : undefined;
+    const hospital = facilities.find(f => f.type === 'DH' && !f.retired);
 
     const [advice, setAdvice] = useState(CONSULT.consultationNotes ?? '');
     const [medicines, setMedicines] = useState<Medicine[]>(

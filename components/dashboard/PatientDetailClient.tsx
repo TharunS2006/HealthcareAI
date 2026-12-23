@@ -28,7 +28,7 @@ import { can, canAccessRoute, isDistrictWide, ROLE_HOME } from '@/lib/auth/permi
 import { useSession } from '@/lib/auth/session';
 import { riskName } from '@/lib/care/riskNames';
 import { consentStatus } from '@/lib/consent/dataConsent';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { facilityById, useFacilities } from '@/lib/facilities/directory';
 import { getPatient } from '@/lib/db';
 import { useSay } from '@/lib/hooks/useSay';
 import { statusWord } from '@/lib/referrals/words';
@@ -50,6 +50,7 @@ export default function PatientDetailClient() {
     const { patients, loadPatients } = usePatientStore();
     const referrals = useReferralStore(s => s.referrals);
     const diagnostics = useFacilityStore(s => s.diagnostics);
+    const facilities = useFacilities();
     const loadFacilityData = useFacilityStore(s => s.loadAll);
     const [patient, setPatient] = useState<Patient | null>(null);
     const [status, setStatus] = useState<'loading' | 'found' | 'not-found'>('loading');
@@ -146,7 +147,7 @@ export default function PatientDetailClient() {
     const sex = patient.gender === 'F' ? say('female', 'महिला', 'स्त्री') : patient.gender === 'M' ? say('male', 'पुरुष', 'पुरुष') : say('other', 'अन्य', 'इतर');
     const timeline = patientTimeline(patient, referrals, diagnostics, language).reverse();
     const days = [...new Set(timeline.map(event => event.at.toDateString()))].map(day => timeline.filter(event => event.at.toDateString() === day));
-    const registeredAt = patient.registeredAtFacilityId ? FACILITY_NETWORK.find(f => f.id === patient.registeredAtFacilityId) : undefined;
+    const registeredAt = facilityById(patient.registeredAtFacilityId, facilities);
     const risks = patient.highRiskFlags ?? [];
     const consent = consentStatus(patient);
     const due = risks.filter(flag => flag.nextFollowUpDate);
@@ -188,7 +189,7 @@ export default function PatientDetailClient() {
             <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_18rem]">
                 <div className="min-w-0 space-y-5">
                     <Section title={say('Vital signs', 'जाँच के आँकड़े', 'तपासणीचे आकडे')} aside={say(`At registration, ${dateTime(patient.timestamp, language)}`, `पंजीकरण के समय, ${dateTime(patient.timestamp, language)}`, `नोंदणीच्या वेळी, ${dateTime(patient.timestamp, language)}`)}>
-                        <Readings vitals={patient.vitals} />
+                        <Readings vitals={patient.vitals} age={patient.age} />
                         {complaint && <p className="mt-3 max-w-text"><strong className="font-semibold text-brand">{say('Chief complaint:', 'मुख्य शिकायत:', 'मुख्य तक्रार:')}</strong> {complaint}</p>}
                     </Section>
                 </div>

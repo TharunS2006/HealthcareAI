@@ -12,7 +12,7 @@
  */
 
 const { recallTasksFrom, recordFollowUpVisit, FOLLOW_UP_INTERVAL_DAYS } = await import('../lib/followup/recall');
-const { SEED_PATIENTS } = await import('../lib/data/facilities');
+const SEED_PATIENTS = (await import('../lib/data/facilities')).seedPatients();
 type HighRiskFlag = NonNullable<(typeof SEED_PATIENTS)[number]['highRiskFlags']>[number];
 
 let failures = 0;

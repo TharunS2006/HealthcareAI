@@ -18,7 +18,7 @@ import { useReferralStore } from '@/stores/referralStore';
 import { useResourceStore } from '@/stores/resourceStore';
 import { useDirectoryStore } from '@/stores/directoryStore';
 import { useFacilityStore } from '@/stores/facilityStore';
-import { onSyncMessage, startTransport, identityHeaders } from '@/lib/referrals/transport';
+import { onSyncMessage, startTransport, identityHeaders, type SyncMessage } from '@/lib/referrals/transport';
 import { setIdentityProvider } from '@/lib/sync/cloudRecords';
 import { flushOutbox } from '@/lib/sync/outbox';
 import { REFERRAL_TIMING } from '@/lib/referrals/config';
@@ -46,6 +46,32 @@ export function DeliveryReceiver({ session }: { session: StaffSession | null }) 
     }, [referrals, session, confirmDelivery]);
 
     return null;
+}
+
+/**
+ * Hand a change from the mesh to the store that keeps it, and answer whether
+ * it was stored. The answer is what holds the catch-up cursor
+ * (lib/referrals/transport.ts applyBatch): a referral this device failed to
+ * save must be asked for again, or a receiving PHC never sees that emergency.
+ * Resources, tickets and the staff and facility directories come whole in
+ * every catch-up, so a failed save of one of those is mended by the next.
+ */
+export function storeSyncMessage(message: SyncMessage, reload: () => Promise<unknown>): Promise<boolean | void> | void {
+    switch (message.kind) {
+        case 'referral':
+            return useReferralStore.getState().ingest(message.referral, message.notifications);
+        case 'resources':
+            return useResourceStore.getState().ingestResources(message.resources);
+        case 'ticket':
+            return useResourceStore.getState().ingestTicket(message.ticket);
+        case 'user':
+            return useDirectoryStore.getState().ingest(message.user);
+        case 'facility':
+            return useFacilityStore.getState().ingest(message.facility);
+        case 'reset':
+            void reload();
+            return;
+    }
 }
 
 export default function ReferralRuntime() {
@@ -87,25 +113,7 @@ export default function ReferralRuntime() {
 
         setIdentityProvider(() => identityHeaders());
 
-        const unsubscribe = onSyncMessage(message => {
-            switch (message.kind) {
-                case 'referral':
-                    // Returned, not dropped: a catch-up moves its point only once this is stored.
-                    return useReferralStore.getState().ingest(message.referral, message.notifications);
-                case 'resources':
-                    void useResourceStore.getState().ingestResources(message.resources);
-                    break;
-                case 'ticket':
-                    void useResourceStore.getState().ingestTicket(message.ticket);
-                    break;
-                case 'user':
-                    void useDirectoryStore.getState().ingest(message.user);
-                    break;
-                case 'reset':
-                    void loadAll();
-                    break;
-            }
-        });
+        const unsubscribe = onSyncMessage(message => storeSyncMessage(message, loadAll));
 
         const stopTransport = startTransport(() => {
             if (ready) void useReferralStore.getState().pushPending();

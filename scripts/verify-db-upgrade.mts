@@ -50,8 +50,9 @@ for (const level of ['info', 'warn', 'error'] as const) {
 }
 
 const DB = await import('../lib/db');
-const { FACILITY_NETWORK, SEED_PATIENTS } = await import('../lib/data/facilities');
-const { SEED_REFERRALS } = await import('../lib/data/referralSeed');
+const { FACILITY_NETWORK, seedPatients } = await import('../lib/data/facilities');
+const SEED_PATIENTS = seedPatients();
+const SEED_REFERRALS = (await import('../lib/data/referralSeed')).seedReferrals();
 const { SEED_USERS } = await import('../lib/auth/users');
 const { SEED_RESOURCES } = await import('../lib/data/resources');
 const { normalizeReferral } = await import('../lib/referrals/workflow');

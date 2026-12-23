@@ -14,16 +14,14 @@ import CentresTable from '@/components/dashboard/CentresTable';
 import OpenReferrals from '@/components/dashboard/OpenReferrals';
 import { Section } from '@/components/ui/Page';
 import { useAvailability, useNow } from '@/lib/capacity/useAvailability';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
-import { useFacilityStore } from '@/stores/facilityStore';
 import { useReferralStore } from '@/stores/referralStore';
 
 export default function ReferralCommand({ scopeFacilityId }: { scopeFacilityId?: string }) {
     const say = useSay();
     const all = useReferralStore(s => s.referrals);
-    const stored = useFacilityStore(s => s.facilities);
-    const facilities = stored.length ? stored : FACILITY_NETWORK;
+    const facilities = useFacilities();
     const availabilityOf = useAvailability();
     const now = useNow(30_000);
 

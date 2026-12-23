@@ -15,7 +15,7 @@ import { getAppointments, saveAppointment, updateAppointmentStatus, saveQueueEnt
 import { v4 as uuidv4 } from 'uuid';
 import { nextTokenNumber } from '@/lib/queue/token';
 import { useQueueStore } from '@/stores/queueStore';
-import { queueAppointment, queueQueueEntry } from '@/lib/sync/outbox';
+import { changeStamp } from '@/lib/sync/clock';
 
 interface AppointmentStore {
     appointments: Appointment[];
@@ -47,11 +47,10 @@ export const useAppointmentStore = create<AppointmentStore>((set, get) => ({
 
     addAppointment: async (booked) => {
         // Stamped, so the district service and a restoring device keep the newest copy.
-        const appt: Appointment = { ...booked, updatedAt: new Date().toISOString() };
+        const appt: Appointment = { ...booked, updatedAt: changeStamp() };
         set(state => ({ appointments: [appt, ...state.appointments.filter(a => a.id !== appt.id)] }));
         try {
             await saveAppointment(appt);
-            void queueAppointment(appt);
             toast.success(sayNow(`Appointment booked: ${appt.patientName}`, `अपॉइंटमेंट दर्ज: ${appt.patientName}`, `भेट नोंदवली: ${appt.patientName}`));
         } catch (error) {
             console.error('Failed to save appointment:', error);
@@ -66,7 +65,7 @@ export const useAppointmentStore = create<AppointmentStore>((set, get) => ({
             appointments: state.appointments.map(a => (a.id === id ? { ...a, status } : a)),
         }));
         try {
-            void queueAppointment(await updateAppointmentStatus(id, status));
+            await updateAppointmentStatus(id, status);
             toast.success(sayNow(`Appointment ${status === 'CANCELLED' ? 'cancelled' : 'confirmed'}`, status === 'CANCELLED' ? 'अपॉइंटमेंट रद्द हुआ' : 'अपॉइंटमेंट पक्का हुआ', status === 'CANCELLED' ? 'भेट रद्द झाली' : 'भेट निश्चित झाली'));
         } catch (error) {
             console.error('Failed to update appointment:', error);
@@ -95,7 +94,7 @@ export const useAppointmentStore = create<AppointmentStore>((set, get) => ({
             priority: 'ROUTINE',
             chiefComplaint: `Appointment, ${appt.department}`,
             status: 'WAITING',
-            updatedAt: new Date().toISOString(),
+            updatedAt: changeStamp(),
         };
 
         const previous = get().appointments;
@@ -107,8 +106,7 @@ export const useAppointmentStore = create<AppointmentStore>((set, get) => ({
 
         try {
             await saveQueueEntry(token);
-            void queueQueueEntry(token);
-            void queueAppointment(await updateAppointmentStatus(appt.id, 'CONVERTED_TO_TOKEN', { tokenId: token.id }));
+            await updateAppointmentStatus(appt.id, 'CONVERTED_TO_TOKEN', { tokenId: token.id });
             toast.success(sayNow(`Token ${token.tokenNumber} issued: ${appt.patientName}`, `टोकन ${token.tokenNumber} जारी: ${appt.patientName}`, `टोकन ${token.tokenNumber} दिला: ${appt.patientName}`));
             return token.tokenNumber;
         } catch (error) {

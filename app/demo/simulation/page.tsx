@@ -28,6 +28,7 @@ import NewReferralForm, { type ReferralFormPrefill } from '@/components/referral
 import ReferralBoard from '@/components/referrals/ReferralBoard';
 import ReferralDetail from '@/components/referrals/ReferralDetail';
 import { DeliveryReceiver } from '@/components/referrals/ReferralRuntime';
+import DraftTranslationNotice from '@/components/shared/DraftTranslationNotice';
 import { can } from '@/lib/auth/permissions';
 import { roleName } from '@/lib/auth/roleNames';
 import { SessionProvider } from '@/lib/auth/session';
@@ -35,7 +36,8 @@ import { relaySignIn } from '@/lib/auth/signIn';
 import { DEMO_PIN } from '@/lib/auth/users';
 import { availabilityFor, capacityCheck } from '@/lib/capacity/availability';
 import { requirementsFor } from '@/lib/capacity/requirements';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { facilityById, useFacilities } from '@/lib/facilities/directory';
+import { useFramed } from '@/lib/hooks/useFramed';
 import { useSay, type Say } from '@/lib/hooks/useSay';
 import { REFERRAL_TIMING } from '@/lib/referrals/config';
 import * as wf from '@/lib/referrals/workflow';
@@ -45,6 +47,7 @@ import { useDirectoryStore } from '@/stores/directoryStore';
 import { useLanguageStore } from '@/stores/languageStore';
 import { useReferralStore } from '@/stores/referralStore';
 import { useResourceStore } from '@/stores/resourceStore';
+import type { Facility } from '@/types/facility';
 import { WARD_LABELS } from '@/types/resources';
 
 type View = { mode: 'board' } | { mode: 'form'; prefill?: ReferralFormPrefill; signal?: number } | { mode: 'detail'; id: string };
@@ -67,10 +70,10 @@ const stepsIn = (say: Say): { word: string; line: string }[] => [
 
 type PaneToken = { token: string; expiresAt: number };
 
-function sessionFor(userId: string, users: ReturnType<typeof useDirectoryStore.getState>['users'], auth?: PaneToken): StaffSession | null {
+function sessionFor(userId: string, users: ReturnType<typeof useDirectoryStore.getState>['users'], facilities: readonly Facility[], auth?: PaneToken): StaffSession | null {
     const u = users.find(x => x.id === userId);
     if (!u) return null;
-    const f = FACILITY_NETWORK.find(x => x.id === u.facilityId);
+    const f = facilityById(u.facilityId, facilities);
     return {
         userId: u.id,
         name: u.name,
@@ -157,6 +160,7 @@ function Steps({ step, steps }: { step: number; steps: { word: string }[] }) {
 export default function TwoUserDemoPage() {
     const say = useSay();
     const users = useDirectoryStore(s => s.users);
+    const facilities = useFacilities();
     const viewer = useAuthStore(s => s.session);
     // Each pane signs in to the network as its own user, with the public demo
     // PIN, so the relay accepts each pane's actions under that user's token. If
@@ -175,11 +179,12 @@ export default function TwoUserDemoPage() {
         });
         return () => { cancelledSignIn = true; };
     }, []);
-    const left = useMemo(() => sessionFor(LEFT_USER, users, paneAuth.left), [users, paneAuth.left]);
-    const right = useMemo(() => sessionFor(RIGHT_USER, users, paneAuth.right), [users, paneAuth.right]);
+    const left = useMemo(() => sessionFor(LEFT_USER, users, facilities, paneAuth.left), [users, facilities, paneAuth.left]);
+    const right = useMemo(() => sessionFor(RIGHT_USER, users, facilities, paneAuth.right), [users, facilities, paneAuth.right]);
 
     const [leftView, setLeftView] = useState<View>({ mode: 'board' });
     const [rightView, setRightView] = useState<View>({ mode: 'board' });
+    const framed = useFramed();
     const [step, setStep] = useState(-1);
     const [running, setRunning] = useState(false);
     const [fast, setFast] = useState(false);
@@ -374,6 +379,8 @@ export default function TwoUserDemoPage() {
                     ? <button type="button" onClick={() => { cancelled.current = true; }} className="btn btn-primary">{say('Stop', 'रोकें', 'थांबवा')}</button>
                     : <button type="button" onClick={() => void runScript()} className="btn btn-primary">{say('Run complete referral', 'पूरा रेफरल चलाएँ', 'संपूर्ण संदर्भ चालवा')}</button>}
             </PageHead>
+            {/* The panes are staff screens whoever opens the page. The frame says this only to signed-in staff. */}
+            {!framed && <SessionProvider session={left}><DraftTranslationNotice className="mb-4" /></SessionProvider>}
 
             <div className="box mb-5 p-4">
                 <Steps step={step} steps={steps} />

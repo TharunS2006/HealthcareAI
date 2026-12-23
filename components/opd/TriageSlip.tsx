@@ -67,8 +67,10 @@ export default function TriageSlip({ result, token, patient, facility, referral,
     const check = result.modelCheck;
     const secondOpinion = !check.ran
         ? check.reason === 'NOT_FOR_CHILDREN'
-            ? say('On-device model: not used for children under five.', 'डिवाइस मॉडल: पाँच साल से छोटे बच्चों के लिए लागू नहीं।', 'उपकरणावरील मॉडेल: पाच वर्षांखालील बालकांसाठी लागू नाही.')
-            : say('On-device model: not available on this device.', 'डिवाइस मॉडल: इस डिवाइस पर उपलब्ध नहीं।', 'उपकरणावरील मॉडेल: या उपकरणावर उपलब्ध नाही.')
+            ? say('On-device model: not used for patients under 18.', 'डिवाइस मॉडल: 18 वर्ष से कम आयु के मरीज़ों के लिए लागू नहीं।', 'उपकरणावरील मॉडेल: 18 वर्षांखालील रुग्णांसाठी लागू नाही.')
+            : check.reason === 'INCOMPLETE_VITALS'
+              ? say('On-device model: not used, because a vital sign could not be measured.', 'डिवाइस मॉडल: एक माप नहीं लिया जा सका, इसलिए उपयोग नहीं हुआ।', 'उपकरणावरील मॉडेल: एक मोजमाप घेता आले नाही, म्हणून वापरले नाही.')
+              : say('On-device model: not available on this device.', 'डिवाइस मॉडल: इस डिवाइस पर उपलब्ध नहीं।', 'उपकरणावरील मॉडेल: या उपकरणावर उपलब्ध नाही.')
         : check.agreement === 'AGREES'
           ? say('On-device model: same level.', 'डिवाइस मॉडल: यही स्तर।', 'उपकरणावरील मॉडेल: हाच स्तर.')
           : check.agreement === 'HIGHER'

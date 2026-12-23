@@ -11,6 +11,9 @@
  * device (lib/security/vault.ts): the PIN must open them with no network at
  * all, as it must for an ANM whose phone restarted out of signal.
  *
+ * Before the server stops it also publishes "a new version" under an open tab,
+ * whose next click must end on the page and not on the page's raw data file.
+ *
  * It needs an evaluation build (the default: it has the demo accounts) and a
  * Chromium that Playwright can launch, as check:a11y does.
  */
@@ -36,6 +39,9 @@ async function isFile(p) {
     try { return (await stat(p)).isFile() ? p : null; } catch { return null; }
 }
 
+// Once a new version is published, an open tab cannot use the data files it fetches:
+// they name parts of the app that this tab does not have.
+let newVersion = false;
 const server = createServer(async (req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
     const base = join(ROOT, path);
@@ -46,7 +52,8 @@ const server = createServer(async (req, res) => {
         return;
     }
     res.writeHead(200, { 'content-type': TYPES[extname(found)] ?? 'application/octet-stream' });
-    res.end(await readFile(found));
+    if (newVersion && extname(found) === '.txt') res.end((await readFile(found, 'utf8')).replace(/:I\[\d+,/g, ':I[999999999,'));
+    else res.end(await readFile(found));
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const BASE = `http://127.0.0.1:${server.address().port}`;
@@ -84,6 +91,17 @@ try {
     });
     console.log(` service worker ${installed ? 'installed' : 'DID NOT INSTALL'}: ${cache.name ?? 'no cache'} — ${cache.pages} pages, ${cache.build} build files`);
     if (!installed) failed += 1;
+
+    // Published under an open tab. The tab reads the page's data file, cannot use it, and must not show it.
+    newVersion = true;
+    const open = await context.newPage();
+    await open.goto(`${BASE}/`);
+    await open.locator('a[href="/feedback"]').last().click();
+    const arrived = await open.waitForURL(`${BASE}/feedback`, { timeout: 15000 }).then(() => open.locator('h1').first().innerText({ timeout: 15000 }), () => '').catch(() => '');
+    console.log(` ${arrived ? 'PASS' : 'FAIL'} a tab open while a new version is published goes on to the page it asked for${arrived ? '' : ` — ended on ${new URL(open.url()).pathname}`}`);
+    if (!arrived) failed += 1;
+    await open.close();
+    newVersion = false;
 
     // Offline for real: no new connections, and the open ones dropped.
     server.close();
@@ -129,5 +147,5 @@ try {
 
 console.log(failed === 0
     ? `\nAll ${ROUTES.length} screens open offline after install, with every file they need.\n`
-    : `\n${failed} problem(s): the app does not fully work offline.\n`);
+    : `\n${failed} problem(s): see the lines marked FAIL.\n`);
 process.exit(failed === 0 ? 0 : 1);

@@ -16,14 +16,15 @@ import { Empty, Notice, Page, PageHead, Section } from '@/components/ui/Page';
 import { appointmentWord, clinicWord, slotWord } from '@/lib/appointments/words';
 import { can, canAccessRoute, isDistrictWide } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { shortName } from '@/lib/data/levels';
+import { facilitiesInUse, firstFacilityId, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { weekday } from '@/lib/utils/time';
 import { useAppointmentStore } from '@/stores/appointmentStore';
 import { useLanguageStore } from '@/stores/languageStore';
 import { usePatientStore } from '@/stores/patientStore';
 import { APPOINTMENT_DEPARTMENTS, APPOINTMENT_SLOTS, type Appointment, type AppointmentSource } from '@/types/appointment';
+import type { Facility } from '@/types/facility';
 
 const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const inDays = (n: number) => {
@@ -35,7 +36,8 @@ const inDays = (n: number) => {
 /** How many can still be booked at a centre for one hour of one day. */
 function useFreePlaces(facilityId: string) {
     const appointments = useAppointmentStore(s => s.appointments);
-    const facility = FACILITY_NETWORK.find(f => f.id === facilityId) ?? FACILITY_NETWORK[0];
+    const facilities = useFacilities();
+    const facility = facilities.find(f => f.id === facilityId) ?? facilities[0];
     // Two patients an hour for each doctor posted there, and never fewer than two.
     const places = Math.max(2, facility.staff.doctors * 2);
     const left = (date: string, slot: string) =>
@@ -53,7 +55,9 @@ export default function AppointmentsPage() {
     const session = useSession();
     const pinned = session?.facilityId && !isDistrictWide(session.role) ? session.facilityId : null;
     const seesRecords = session !== null && can(session.role, 'patient:view');
-    const [facilityId, setFacilityId] = useState(pinned ?? 'phc-bhamragad');
+    const facilities = useFacilities();
+    // District roles start on the first PHC, where most bookings are made.
+    const [facilityId, setFacilityId] = useState(() => pinned ?? firstFacilityId('PHC', facilities));
     useEffect(() => {
         if (pinned) setFacilityId(pinned);
     }, [pinned]);
@@ -65,7 +69,7 @@ export default function AppointmentsPage() {
     }, [loadPatients, loadAppointments]);
 
     const today = isoDay(new Date());
-    const facility = FACILITY_NETWORK.find(f => f.id === facilityId) ?? FACILITY_NETWORK[0];
+    const facility = facilities.find(f => f.id === facilityId) ?? facilities[0];
 
     const days = useMemo(() => {
         const list = appointments
@@ -97,7 +101,7 @@ export default function AppointmentsPage() {
             <PageHead title={say('Appointments', 'अपॉइंटमेंट', 'भेटीच्या वेळा')} note={pinned ? shortName(facility, language) : undefined}>
                 {!pinned && (
                     <select value={facilityId} onChange={e => setFacilityId(e.target.value)} aria-label={say('Facility', 'केंद्र', 'संस्था')} className="input w-auto">
-                        {FACILITY_NETWORK.map(f => <option key={f.id} value={f.id}>{shortName(f, language)}</option>)}
+                        {facilitiesInUse(facilities).map(f => <option key={f.id} value={f.id}>{shortName(f, language)}</option>)}
                     </select>
                 )}
                 {canAccessRoute(session?.role ?? null, '/queue') && <Link href="/queue" className="btn">{say('OPD queue', 'ओपीडी कतार', 'ओपीडी रांग')}</Link>}
@@ -151,18 +155,17 @@ export default function AppointmentsPage() {
                 )}
             </Section>
 
-            {booking && <BookingDialog facilityId={facilityId} onClose={() => setBooking(false)} />}
+            {booking && <BookingDialog facility={facility} onClose={() => setBooking(false)} />}
         </Page>
     );
 }
 
-function BookingDialog({ facilityId, onClose }: { facilityId: string; onClose: () => void }) {
+function BookingDialog({ facility, onClose }: { facility: Facility; onClose: () => void }) {
     const say = useSay();
     const language = useLanguageStore(s => s.language);
     const patients = usePatientStore(s => s.patients);
     const addAppointment = useAppointmentStore(s => s.addAppointment);
-    const { places, left } = useFreePlaces(facilityId);
-    const facility = FACILITY_NETWORK.find(f => f.id === facilityId) ?? FACILITY_NETWORK[0];
+    const { places, left } = useFreePlaces(facility.id);
 
     const today = isoDay(new Date());
     const [patientId, setPatientId] = useState('');

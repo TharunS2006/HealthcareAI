@@ -43,6 +43,7 @@ export default function NotificationBell({ session, onOpenReferral, align = 'rig
 
     const mine = useMemo(() => all.filter(n => n.recipient_user_id === session.userId), [all, session.userId]);
     const unread = mine.filter(n => !n.is_read);
+    const shown = unread.length > 99 ? '99+' : String(unread.length);
 
     useEffect(() => setSound(alertSoundEnabled()), []);
 
@@ -76,16 +77,24 @@ export default function NotificationBell({ session, onOpenReferral, align = 'rig
                 type="button"
                 onClick={() => setOpen(o => !o)}
                 className={`touch-target relative inline-flex h-10 w-10 items-center justify-center rounded ${onBar ? 'hover:bg-bar-dark' : 'border border-line-strong text-brand hover:bg-brand-tint'}`}
-                aria-label={say(`Notifications, ${unread.length} unread`, `सूचनाएँ, ${unread.length} अपठित`, `सूचना, ${unread.length} न वाचलेल्या`)}
                 aria-expanded={open}
                 aria-haspopup="true"
             >
                 <Icon name="bell" className="h-6 w-6" />
+                {/* Named by its own text, "Notifications, 21 unread", so what a screen
+                    reader says always contains the count on screen, "99+" included,
+                    even while a new one is arriving (WCAG 2.1 SC 2.5.3). */}
+                <span className="sr-only">
+                    {unread.length > 0
+                        ? say('Notifications, ', 'सूचनाएँ, ', 'सूचना, ')
+                        : say('Notifications, none unread', 'सूचनाएँ, कोई अपठित नहीं', 'सूचना, न वाचलेली एकही नाही')}
+                </span>
                 {unread.length > 0 && (
                     <span className={`tnum absolute right-0 top-0 flex h-[1.125rem] min-w-[1.125rem] items-center justify-center rounded-full px-1 text-xs font-semibold leading-none ${urgent ? 'bg-red text-on-red ring-1 ring-on-bar' : 'bg-page text-ink ring-1 ring-bar'}`}>
-                        {unread.length > 99 ? '99+' : unread.length}
+                        {shown}
                     </span>
                 )}
+                {unread.length > 0 && <span className="sr-only">{say(' unread', ' अपठित', ' न वाचलेल्या')}</span>}
             </button>
 
             {open && (

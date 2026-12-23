@@ -64,7 +64,7 @@ export default function NetworkSignIn() {
                     type="password"
                     inputMode="numeric"
                     autoComplete="current-password"
-                    maxLength={6}
+                    maxLength={8}
                     value={pin}
                     onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
                     className="input input-sm w-24"

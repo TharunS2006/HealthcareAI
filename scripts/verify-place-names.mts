@@ -41,8 +41,8 @@ function check(label: string, condition: boolean, detail = ''): void {
 }
 
 const today: Record<string, any[]> = {
-    facilities: F.FACILITY_NETWORK, patients: F.SEED_PATIENTS, queue: F.SEED_QUEUE, medicineStock: F.SEED_MEDICINES,
-    diagnostics: F.SEED_DIAGNOSTICS, appointments: F.SEED_APPOINTMENTS, referrals: R.SEED_REFERRALS, notifications: R.SEED_NOTIFICATIONS,
+    facilities: F.FACILITY_NETWORK, patients: F.seedPatients(), queue: F.SEED_QUEUE, medicineStock: F.SEED_MEDICINES,
+    diagnostics: F.SEED_DIAGNOSTICS, appointments: F.SEED_APPOINTMENTS, referrals: R.seedReferrals(), notifications: R.seedNotifications(),
     facilityResources: S.SEED_RESOURCES, maintenanceLog: S.SEED_MAINTENANCE,
 };
 const keyOf = (store: string, r: any) => (store === 'facilityResources' ? r.facilityId : r.id);
@@ -166,7 +166,7 @@ const ROUGH: Record<string, [number, number]> = {
 const stillOut = Object.entries(ROUGH).filter(([id, [lat, lng]]) => {
     const now = F.FACILITY_NETWORK.find(f => f.id === id)!;
     const facility = restorePlaceNames('facilities', { ...now, location: { ...now.location, lat, lng } });
-    const patient = F.SEED_PATIENTS.find(p => p.registeredAtFacilityId === id);
+    const patient = F.seedPatients().find(p => p.registeredAtFacilityId === id);
     const home = patient && restorePlaceNames('patients', { ...patient, gps: { lat, lng } });
     return JSON.stringify(facility) !== JSON.stringify(now) || JSON.stringify(home) !== JSON.stringify(patient);
 });

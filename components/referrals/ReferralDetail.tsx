@@ -22,14 +22,13 @@ import { capacityCheck, suggestAlternatives } from '@/lib/capacity/availability'
 import { requirementsFor } from '@/lib/capacity/requirements';
 import { useAvailability, useNow } from '@/lib/capacity/useAvailability';
 import { wardWord } from '@/lib/capacity/words';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { facilityById, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { actionWord, noteText, reasonWord, referralNumber, transportWord } from '@/lib/referrals/words';
 import * as wf from '@/lib/referrals/workflow';
 import { centreFullName, centreLabel } from '@/lib/utils/facilityName';
 import { clockTime, dateTime, duration, durationAgo } from '@/lib/utils/time';
 import type { StaffSession } from '@/stores/authStore';
-import { useFacilityStore } from '@/stores/facilityStore';
 import { useLanguageStore } from '@/stores/languageStore';
 import { useReferralStore } from '@/stores/referralStore';
 import ReferralActions from './ReferralActions';
@@ -57,8 +56,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
     const ref = useReferralStore(s => s.referrals.find(r => r.id === referralId));
     const delivery = useReferralStore(s => s.delivery[referralId]);
     const { open, comment, pushPending } = useReferralStore.getState();
-    const stored = useFacilityStore(s => s.facilities);
-    const facilities = stored.length ? stored : FACILITY_NETWORK;
+    const facilities = useFacilities();
     const availabilityOf = useAvailability();
     const now = useNow(15_000);
     const [message, setMessage] = useState('');
@@ -73,7 +71,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
         const requirements = requirementsFor(wf.requirementInputOf(ref));
         const target = availabilityOf(ref.toFacilityId);
         const check = capacityCheck(requirements, target);
-        const origin = facilities.find(f => f.id === ref.fromFacilityId) ?? FACILITY_NETWORK.find(f => f.id === ref.fromFacilityId);
+        const origin = facilityById(ref.fromFacilityId, facilities);
         const declined = [ref.toFacilityId, ...(ref.routeHistory ?? []).map(h => h.facilityId)];
         const alternatives = origin ? suggestAlternatives(requirements, origin, facilities, availabilityOf, declined) : [];
         return { requirements, target, check, alternatives };

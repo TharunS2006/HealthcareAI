@@ -18,6 +18,7 @@
  */
 
 import { create } from 'zustand';
+import { newReferralId } from '@/lib/ids';
 import { VaultLockedError } from '@/lib/security/vault';
 import { v4 as uuidv4 } from 'uuid';
 import toast from 'react-hot-toast';
@@ -113,10 +114,14 @@ function mergeLoaded(stored: ReferralRecord[], inMemory: ReferralRecord[]): Refe
     return [...byId.values()];
 }
 
-function referralId(): string {
-    const d = new Date();
-    const ymd = `${d.getFullYear() % 100}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-    return `REF-${ymd}-${uuidv4().slice(0, 5).toUpperCase()}`;
+/** The stored copy of one referral. One that will not open (a damaged row) counts as none, so the copy from the mesh replaces it. */
+async function storedCopy(id: string): Promise<ReferralRecord | undefined> {
+    try {
+        return await getReferral(id);
+    } catch (error) {
+        if (error instanceof VaultLockedError) throw error;
+        return undefined;
+    }
 }
 
 interface ReferralStore {
@@ -132,11 +137,8 @@ interface ReferralStore {
     loadReferrals: () => Promise<void>;
     /** The records locked: what is in memory is no longer what this device may show or push. */
     unload: () => void;
-    /**
-     * Raise a referral. With no session — the public 108 / 102 SOS screen — it is
-     * raised by the automatic dispatch actor instead of a named user.
-     */
-    create: (input: Omit<NewReferralInput, 'id' | 'eventId' | 'at'>, session: StaffSession | null) => Promise<StoreResult>;
+    /** Raise a referral, always as the signed-in user: nothing raises one automatically. */
+    create: (input: Omit<NewReferralInput, 'id' | 'eventId' | 'at'>, session: StaffSession) => Promise<StoreResult>;
     act: (
         referralId: string,
         input: Omit<ActionInput, 'actor' | 'at' | 'eventId'> & { eventId?: string },
@@ -156,7 +158,11 @@ interface ReferralStore {
     /** `actor`: who publishes the "sent" step — the creator whose publish was acknowledged; the tab's user by default. */
     confirmDelivery: (referralId: string, via: 'RELAY' | 'LOCAL_PEER', receivedBy?: string, actor?: WireActor | null) => Promise<void>;
     markRead: (ids: string[]) => Promise<void>;
-    /** Merge a copy from the mesh. Resolves false when it could not be stored, so a catch-up asks for it again. */
+    /**
+     * A referral from another tab, device or the relay. False when it, or its
+     * notifications, could not be stored here: the catch-up cursor then stays
+     * put and the relay sends it again (lib/referrals/transport.ts applyBatch).
+     */
     ingest: (referral: ReferralRecord, notifications: NotificationRecord[]) => Promise<boolean>;
     /** Run the escalation / reservation clock. Returns how many referrals it changed. */
     sweep: (
@@ -287,10 +293,9 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
         },
 
         create: async (input, session) => {
-            const actor = session ? actorOf(session) : { ...wf.SYSTEM_ACTOR, name: '108 / 102 Emergency Dispatch' };
             const result = wf.createReferral(
-                { ...input, id: referralId(), eventId: uuidv4(), at: new Date().toISOString() },
-                actor
+                { ...input, id: newReferralId(), eventId: uuidv4(), at: new Date().toISOString() },
+                actorOf(session)
             );
             if (!result.ok) return { ok: false, message: result.message };
             try {
@@ -445,10 +450,11 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
             const epoch = lockEpoch;
             let local = get().referrals.find(r => r.id === referral.id);
             try {
-                // Until this device's referrals are in memory, memory is not what
-                // is stored: judge the copy against the stored one, so an older
-                // copy from the mesh never replaces a newer one made here.
-                if (!get().loaded) local = (await getReferral(referral.id)) ?? local;
+                // Memory is not always what is stored: this tab may not have
+                // loaded its referrals yet, or another tab may have stored one
+                // it has not seen. Judge the copy against the stored one then,
+                // so an older copy from the mesh never replaces a newer one.
+                if (!local || !get().loaded) local = (await storedCopy(referral.id)) ?? local;
                 if (wf.isNewer(local, referral)) {
                     const merged = wf.mergeReferral(local, referral);
                     await saveReferral(merged);

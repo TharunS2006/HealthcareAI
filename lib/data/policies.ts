@@ -120,7 +120,7 @@ export const POLICIES: Record<string, PolicyDoc> = {
                 heading: 'Standards',
                 body: [
                     'The portal is designed as per the Guidelines for Indian Government Websites (GIGW 3.0) and the Web Content Accessibility Guidelines (WCAG) 2.1, level AA.',
-                    'It is available in English, Hindi (हिन्दी) and Marathi (मराठी). The language is selected in the bar at the top of the page. These policy pages are in English only.',
+                    'The language is selected in the bar at the top of the page: English, Hindi (हिन्दी) or Marathi (मराठी).',
                 ],
             },
             {
@@ -135,6 +135,7 @@ export const POLICIES: Record<string, PolicyDoc> = {
             {
                 heading: 'Known limitations',
                 body: [
+                    'The Hindi and Marathi texts are drafts and have not yet been reviewed. The policy pages are in English only.',
                     'Some wide tables for staff scroll sideways on a small phone.',
                     'Difficulties in using this portal may be reported to the nodal officer. See Grievance redressal.',
                     OFFICER,

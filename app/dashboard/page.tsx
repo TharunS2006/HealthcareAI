@@ -25,6 +25,7 @@ import { computeTravelSavings, scoreAllFacilities } from '@/lib/analytics/facili
 import { isDistrictWide } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
 import { dep, hasDistrict } from '@/lib/config/deployment';
+import { facilitiesInUse, useFacilities } from '@/lib/facilities/directory';
 import { useDistrictOverview } from '@/lib/hooks/useDistrictOverview';
 import { useSay } from '@/lib/hooks/useSay';
 import { centreLabel } from '@/lib/utils/facilityName';
@@ -44,7 +45,8 @@ export default function CommandCentrePage() {
     const { patients, loadPatients } = usePatientStore();
     const { referrals, loadReferrals } = useReferralStore();
     const { queue, loadQueue } = useQueueStore();
-    const { facilities, medicines, loadAll } = useFacilityStore();
+    const { medicines, loadAll } = useFacilityStore();
+    const facilities = useFacilities();
     const [view, setView] = useState<View>('NOW');
 
     useEffect(() => {
@@ -62,7 +64,7 @@ export default function CommandCentrePage() {
     const overview = 'overview' in source ? source.overview : null;
     const onDevice = useMemo(() => districtFigures(patients, referrals, queue, medicines), [patients, referrals, queue, medicines]);
     const figures = useMemo(() => (overview ? figuresFromOverview(overview) : onDevice), [overview, onDevice]);
-    const scorecards = useMemo(() => scoreAllFacilities(facilities), [facilities]);
+    const scorecards = useMemo(() => scoreAllFacilities(facilitiesInUse(facilities)), [facilities]);
     // This needs where each patient lives, which only the device knows.
     const travel = useMemo(() => computeTravelSavings(patients, referrals, facilities), [patients, referrals, facilities]);
 

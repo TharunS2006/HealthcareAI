@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Notice, Section } from '@/components/ui/Page';
+import { useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { saveTextFile } from '@/lib/native/files';
 import { mergeRecords, pilotCsv, pilotSummary } from '@/lib/pilot/metrics';
@@ -31,6 +32,7 @@ export default function PilotStudyPanel() {
     const referrals = useReferralStore(s => s.referrals);
     const referralsLoaded = useReferralStore(s => s.loaded);
     const loadReferrals = useReferralStore(s => s.loadReferrals);
+    const facilities = useFacilities();
 
     useEffect(() => {
         if (patients.length === 0) void loadPatients();
@@ -65,7 +67,7 @@ export default function PilotStudyPanel() {
     const download = async () => {
         setSaveFailed(false);
         try {
-            await saveTextFile(`nalammesh-pilot-${new Date().toISOString().slice(0, 10)}.csv`, pilotCsv(data.patients, data.referrals), 'text/csv;charset=utf-8');
+            await saveTextFile(`nalammesh-pilot-${new Date().toISOString().slice(0, 10)}.csv`, pilotCsv(data.patients, data.referrals, {}, facilities), 'text/csv;charset=utf-8');
         } catch {
             setSaveFailed(true);
         }

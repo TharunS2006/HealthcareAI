@@ -47,6 +47,16 @@ export interface Facility {
     ambulanceAvailable: number;
     meshNodeId?: string;
     isOnline: boolean;
+    /**
+     * Closed or merged: no longer offered as a referral destination or a
+     * posting. The entry stays, so records that name it still show its name.
+     * Facilities are retired, never deleted.
+     */
+    retired?: boolean;
+    /** When the network's facility directory last changed this entry (the relay's clock). Unset: as this build shipped it. */
+    updatedAt?: string;
+    /** Who changed it, as the relay's sign-in knew them. */
+    updatedBy?: { userId: string; name: string };
 }
 
 export interface QueueEntry {
@@ -117,6 +127,8 @@ export interface DiagnosticOrder {
     completedAt?: Date | string;
     normalRange?: string;
     labNotes?: string;
+    /** When this order last changed on a device (ISO); see QueueEntry.updatedAt. */
+    updatedAt?: string;
 }
 
 export interface TeleconsultSession {

@@ -24,6 +24,7 @@ import {
 import { can, isDistrictWide } from '@/lib/auth/permissions';
 import { auditActorOf } from '@/lib/auth/session';
 import { publishResources, publishTicket, wireOf, type WireActor } from '@/lib/referrals/transport';
+import { changeStamp } from '@/lib/sync/clock';
 import type { StaffSession } from './authStore';
 import type {
     FacilityResources,
@@ -114,7 +115,7 @@ export const useResourceStore = create<ResourceStore>((set, get) => {
                 wards: line
                     ? current.wards.map(w => (w.ward === ward ? { ward, total, occupied } : w))
                     : [...current.wards, { ward, total, occupied }],
-                updatedAt: new Date().toISOString(),
+                updatedAt: changeStamp(),
                 updatedBy: session.name,
             };
             await saveResources(next, `${ward} BEDS → ${occupied}/${total}`);
@@ -132,7 +133,7 @@ export const useResourceStore = create<ResourceStore>((set, get) => {
                 staffOnDuty: has
                     ? current.staffOnDuty.map(s => (s.specialty === specialty ? { specialty, count } : s))
                     : [...current.staffOnDuty, { specialty, count }],
-                updatedAt: new Date().toISOString(),
+                updatedAt: changeStamp(),
                 updatedBy: session.name,
             };
             await saveResources(next, `STAFF ${specialty} → ${count}`);
@@ -162,6 +163,7 @@ export const useResourceStore = create<ResourceStore>((set, get) => {
                 reportedAt: new Date().toISOString(),
                 reportedBy: session.name,
                 ...(input.expectedRepairDate ? { expectedRepairDate: input.expectedRepairDate } : {}),
+                updatedAt: changeStamp(),
             };
             await saveMaintenanceTicket(ticket, 'REPORTED');
             putTicket(ticket);
@@ -181,6 +183,7 @@ export const useResourceStore = create<ResourceStore>((set, get) => {
                 assignedTo: assignee.trim(),
                 assignedAt: new Date().toISOString(),
                 ...(expectedRepairDate ? { expectedRepairDate } : {}),
+                updatedAt: changeStamp(),
             };
             await saveMaintenanceTicket(next, `ASSIGNED → ${next.assignedTo}`);
             putTicket(next);
@@ -198,6 +201,7 @@ export const useResourceStore = create<ResourceStore>((set, get) => {
                 resolvedAt: new Date().toISOString(),
                 resolvedBy: session.name,
                 ...(note.trim() ? { resolutionNote: note.trim() } : {}),
+                updatedAt: changeStamp(),
             };
             await saveMaintenanceTicket(next, 'RESOLVED');
             putTicket(next);

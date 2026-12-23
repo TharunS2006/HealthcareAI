@@ -119,7 +119,7 @@ export default function ReferralActions({ referral: ref, session, now, requireme
         const phone = toFacility?.contact;
         const where = check.bedWard ? say(`the ${bedWardName} ward`, `${bedWardName} वार्ड`, `${bedWardName} विभाग`) : say('reception', 'स्वागत कक्ष', 'स्वागत कक्ष');
         return say(
-            `Report to ${where} at ${ref.toFacilityName}. Bring the referral slip, an ID and any reports.${phone ? ` Call ${phone} when you leave.` : ''}`,
+            `Report to ${where} at ${to}. Bring the referral slip, an ID and any reports.${phone ? ` Call ${phone} when you leave.` : ''}`,
             `${to} में ${where} पहुँचें। रेफरल पर्ची, पहचान पत्र और रिपोर्ट साथ लाएँ।${phone ? ` निकलते समय ${phone} पर फ़ोन करें।` : ''}`,
             `${to} येथील ${where} येथे या. संदर्भ चिठ्ठी, ओळखपत्र व अहवाल सोबत आणा.${phone ? ` निघताना ${phone} वर फोन करा.` : ''}`
         );

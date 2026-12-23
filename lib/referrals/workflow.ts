@@ -137,8 +137,12 @@ export const ACTION_RULES: Record<ReferralAction, ActionRule> = {
     RESERVATION_EXPIRED: { permission: null, side: 'SYSTEM', from: ['ACCEPTED'], to: 'SAME' },
 };
 
-/** Actions the SYSTEM actor may take besides the clock's own: 108 dispatch raises and sends. */
-const SYSTEM_MAY: readonly ReferralAction[] = ['CREATE', 'SEND', 'EMERGENCY_ESCALATION', 'RESERVATION_EXPIRED'];
+/**
+ * The only actions with no named author: the escalation / expiry clock's own.
+ * Nothing raises or sends a referral automatically — there is no 108 / 102
+ * link — so a CREATE or SEND always belongs to a signed-in user.
+ */
+const SYSTEM_MAY: readonly ReferralAction[] = ['EMERGENCY_ESCALATION', 'RESERVATION_EXPIRED'];
 
 export type WorkflowErrorCode =
     | 'FORBIDDEN'
@@ -276,15 +280,12 @@ export interface NewReferralInput {
     clinicalSummary?: string;
     vitals?: Vitals;
     parentReferralId?: string;
-    /** 108 / 102 dispatch: the ambulance is already on its way as the referral is raised. */
-    dispatch?: { vehicleNo?: string; etaMinutes?: number };
 }
 
 export function createReferral(input: NewReferralInput, actor: ReferralActor): WorkflowResult {
-    if (actor.role !== 'SYSTEM') {
-        if (!can(actor.role, 'referral:create')) return refuse('FORBIDDEN', `${actor.role} may not create referrals`);
-        if (actor.facilityId !== input.from.id) return refuse('WRONG_FACILITY', 'A referral is raised from your own facility');
-    }
+    if (actor.role === 'SYSTEM') return refuse('FORBIDDEN', 'A referral is raised by a signed-in user, never automatically');
+    if (!can(actor.role, 'referral:create')) return refuse('FORBIDDEN', `${actor.role} may not create referrals`);
+    if (actor.facilityId !== input.from.id) return refuse('WRONG_FACILITY', 'A referral is raised from your own facility');
     if (input.to.id === input.from.id) return refuse('INVALID', 'Choose a different facility to refer to');
     if (input.to.type === 'SC') return refuse('INVALID', 'A Sub Centre does not receive referrals');
     if (input.reason.trim().length < 3) return refuse('MISSING_REASON', 'Enter the clinical reason for referral');
@@ -296,7 +297,7 @@ export function createReferral(input: NewReferralInput, actor: ReferralActor): W
         toStatus: 'CREATED',
         at: input.at,
         actor,
-        note: `${PRIORITY_NAME[input.priority]} referral to ${input.to.name}${input.dispatch ? ', ambulance already on the way' : ''}`,
+        note: `${PRIORITY_NAME[input.priority]} referral to ${input.to.name}`,
     };
     const referral: ReferralRecord = {
         id: input.id,
@@ -324,13 +325,6 @@ export function createReferral(input: NewReferralInput, actor: ReferralActor): W
         parentReferralId: input.parentReferralId,
         timeline: [event],
         comments: [],
-        ...(input.dispatch
-            ? {
-                inTransitAt: input.at,
-                ...(input.dispatch.vehicleNo ? { ambulanceVehicleNo: input.dispatch.vehicleNo } : {}),
-                ...(typeof input.dispatch.etaMinutes === 'number' ? { etaMinutes: input.dispatch.etaMinutes } : {}),
-            }
-            : {}),
     };
     return { ok: true, referral, event };
 }
@@ -1001,6 +995,79 @@ export function normalizeReferral(raw: ReferralRecord): ReferralRecord {
     };
 }
 
+/**
+ * A step normalizeReferral rebuilt for a pre-lifecycle record (no real author)
+ * — exactly as it builds one: its id, action, statuses and facility. Anything
+ * else that merely looks rebuilt (a `:legacy:` id, a "legacy" actor) is judged
+ * like any other event, and fails as an automatic step the clock never takes.
+ */
+export function isRebuiltLegacyEvent(ref: ReferralRecord, event: ReferralEvent): boolean {
+    if (event.actor.userId !== 'legacy' || event.actor.role !== 'SYSTEM') return false;
+    const base = `${ref.id}:legacy:`;
+    if (event.id === `${base}create`) {
+        return event.action === 'CREATE' && event.fromStatus === null && event.toStatus === 'CREATED' && event.actor.facilityId === ref.fromFacilityId;
+    }
+    if (event.id === `${base}send`) {
+        return event.action === 'SEND' && event.fromStatus === 'CREATED' && event.toStatus === 'SENT' && event.actor.facilityId === ref.fromFacilityId;
+    }
+    const last = REBUILT_LAST_STEP[event.toStatus];
+    return Boolean(last) && event.id === `${base}${last!.toLowerCase()}` && event.action === last
+        && event.fromStatus === 'SENT' && event.actor.facilityId === ref.toFacilityId;
+}
+
+/** Steps that move the status (not the ones that record something at the same status). */
+const movesStatus = (e: ReferralEvent) => Boolean(ACTION_RULES[e.action]) && ACTION_RULES[e.action].to !== 'SAME';
+
+/**
+ * The status a timeline's steps lead to: the longest run of status-changing
+ * steps from the CREATE, each starting at the status the one before ended on.
+ * Followed by status, not by time — each step's time is its own device's clock,
+ * so a receiving phone a few minutes slow would otherwise put its "opened"
+ * before the "sent". Two answers made at once from the same status (an accept
+ * on one phone, a reject on another) leave a branch; the longer run wins, then
+ * the one whose last step is later. Null when no run starts (no CREATE).
+ */
+export function statusFromTimeline(timeline: readonly ReferralEvent[]): ReferralStatus | null {
+    const moves = timeline.filter(movesStatus).filter(e => e.toStatus === ACTION_RULES[e.action].to);
+    const used = new Set<number>();
+    let best: { length: number; end: ReferralStatus | null; lastAt: number } = { length: 0, end: null, lastAt: -Infinity };
+    // Histories are a few dozen steps; the budget only stops a crafted tangle.
+    let budget = 20_000;
+    const walk = (status: ReferralStatus | null, length: number, lastAt: number) => {
+        if (--budget < 0) return;
+        let extended = false;
+        const tried = new Set<string>();
+        for (let i = 0; i < moves.length; i++) {
+            const e = moves[i];
+            // Two steps making the same move (a SEND recorded on both sides) are one choice.
+            if (used.has(i) || e.fromStatus !== status || tried.has(`${e.action}>${e.toStatus}`)) continue;
+            tried.add(`${e.action}>${e.toStatus}`);
+            extended = true;
+            used.add(i);
+            walk(e.toStatus, length + 1, Date.parse(e.at) || 0);
+            used.delete(i);
+        }
+        if (!extended && (length > best.length || (length === best.length && lastAt > best.lastAt))) best = { length, end: status, lastAt };
+    };
+    walk(null, 0, -Infinity);
+    return best.length > 0 ? best.end : null;
+}
+
+/** Fields fixed when a referral is raised: no later step changes them (createReferral sets them, applyAction never does). */
+const FIXED_AT_CREATION = [
+    'patientId', 'patientName', 'patientAge', 'patientGender', 'fromFacilityId', 'fromFacilityName',
+    'priority', 'reason', 'clinicalSummary', 'vitalsAtReferral', 'transportMode', 'parentReferralId', 'referredByUserId',
+] as const;
+
+/** JSON with sorted keys, so two copies of the same vitals compare equal whatever order their keys arrived in. */
+function stable(value: unknown): string | undefined {
+    if (value === undefined) return undefined;
+    if (value === null || typeof value !== 'object') return JSON.stringify(value);
+    if (Array.isArray(value)) return `[${value.map(v => stable(v) ?? 'null').join(',')}]`;
+    const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stable(v)}`).join(',')}}`;
+}
+
 // ── relay-side checking ──────────────────────────────────────────────────────
 
 /**
@@ -1008,34 +1075,99 @@ export function normalizeReferral(raw: ReferralRecord): ReferralRecord {
  * so an event forged with a role that lacks the right — an ANM "accepting" her
  * own referral — is refused at the network rather than landing on every peer.
  *
- * `known` is the relay's last copy, or undefined if it has none; then only the
- * newest event is judged, since older history may predate the relay's cache.
+ * `known` is the relay's last copy, or undefined if it has none. Every event
+ * the relay has not seen is judged — for a new referral that is all of them,
+ * so a forged CREATE cannot hide behind a legitimate last step.
+ *
+ * Every step must also follow from the history: a referral starts with one
+ * CREATE; any other step starts at a status an earlier status-changing step
+ * reached and ends where its rule says; and the referral's own status must be
+ * one its steps reached. So a clock step cannot stand in for a referral that
+ * was never raised, nor carry it to a status nobody moved it to.
+ *
+ * For a referral the relay holds, what was fixed at raising (patient, sending
+ * facility, priority, reason) cannot change, and the receiving facility
+ * changes only through a re-routing in the same publish. Receiving-side steps
+ * are judged against the relay's receiver, not the one the publisher wrote.
+ *
+ * Steps normalizeReferral rebuilt for a pre-lifecycle record have no real
+ * author, so their roles are not judged here; whether the relay takes them at
+ * all is its own rule (server/relay/app.ts).
  */
 export function verifyPublishedReferral(known: ReferralRecord | undefined, published: ReferralRecord): { ok: true } | Refusal {
     const ref = normalizeReferral(published);
     if (!ref.timeline.length) return refuse('INVALID', 'Referral has no timeline');
-    const knownIds = new Set(known?.timeline.map(e => e.id) ?? []);
-    const fresh = known ? ref.timeline.filter(e => !knownIds.has(e.id)) : ref.timeline.slice(-1);
+    const held = known ? normalizeReferral(known) : undefined;
+    const knownById = new Map((held?.timeline ?? []).map(e => [e.id, e] as const));
+    const fresh = ref.timeline.filter(e => !knownById.has(e.id));
+    // The relay keeps its own copy of a step it already has.
+    const timeline = [...knownById.values(), ...fresh];
+
+    if (held) {
+        for (const field of FIXED_AT_CREATION) {
+            if (stable(ref[field]) !== stable(held[field])) {
+                return refuse('INVALID', `The referral's ${field} is fixed when it is raised and cannot be changed`);
+            }
+        }
+    }
+
+    // Who has been the receiver. For a referral the relay holds, its own record
+    // decides, unless this publish re-routes it.
+    const reroutes = fresh.filter(e => e.action === 'REROUTE');
+    const historyIds = (r: ReferralRecord) => (r.routeHistory ?? []).map(h => h.facilityId);
+    let sides: Pick<ReferralRecord, 'fromFacilityId' | 'toFacilityId' | 'routeHistory'> = ref;
+    if (held && reroutes.length === 0) {
+        sides = held;
+        // A copy that predates a re-routing the relay holds is only behind; one
+        // that has every re-routing and still names another receiver is not.
+        const behind = held.timeline.some(e => e.action === 'REROUTE' && !ref.timeline.some(x => x.id === e.id));
+        if (!behind && (ref.toFacilityId !== held.toFacilityId || JSON.stringify(historyIds(ref)) !== JSON.stringify(historyIds(held)))) {
+            return refuse('INVALID', 'The receiving facility changes only by re-routing the referral');
+        }
+    } else if (held) {
+        const before = historyIds(held), after = historyIds(ref);
+        const extends_ = after.length === before.length + reroutes.length && before.every((id, i) => after[i] === id) && after[before.length] === held.toFacilityId;
+        if (!extends_ || ref.toFacilityId === ref.fromFacilityId) return refuse('INVALID', 'The re-routing history does not follow from the referral\'s');
+    } else if (historyIds(ref).length !== ref.timeline.filter(e => e.action === 'REROUTE').length) {
+        return refuse('INVALID', 'The re-routing history does not match the referral\'s steps');
+    }
+
+    const creates = timeline.filter(e => e.action === 'CREATE');
+    if (!held && creates.length !== 1) return refuse('INVALID', creates.length ? 'A referral is raised only once' : 'A referral the network has not seen must start with its CREATE');
+    if (held && fresh.some(e => e.action === 'CREATE')) return refuse('INVALID', 'A referral is raised only once');
+    // Statuses some status-changing step reached. A step that records something
+    // without moving the status (an escalation, say) reaches nothing new.
+    const reached = new Set(timeline.filter(movesStatus).map(e => e.toStatus));
 
     for (const event of fresh) {
-        if (event.actor.userId === 'legacy') continue;
         const rule = ACTION_RULES[event.action];
         if (!rule) return refuse('INVALID', `Unknown action ${event.action}`);
+        if (event.action === 'CREATE') {
+            if (event.fromStatus !== null || event.toStatus !== 'CREATED') return refuse('ILLEGAL_TRANSITION', 'A CREATE starts the referral at CREATED');
+        } else {
+            if (event.fromStatus === null || !reached.has(event.fromStatus)) {
+                return refuse('ILLEGAL_TRANSITION', `${event.action} from ${event.fromStatus ?? 'nothing'} does not follow from the referral's steps`);
+            }
+            const to = rule.to === 'SAME' ? event.fromStatus : rule.to;
+            if (event.toStatus !== to) return refuse('ILLEGAL_TRANSITION', `${event.action} ends at ${to}, not ${event.toStatus}`);
+        }
+        if (isRebuiltLegacyEvent(ref, event)) continue;
+        if (event.fromStatus !== null && !rule.from.includes(event.fromStatus)) {
+            return refuse('ILLEGAL_TRANSITION', `${event.action} from ${event.fromStatus} is not allowed`);
+        }
         if (event.actor.role === 'SYSTEM') {
-            if (!SYSTEM_MAY.includes(event.action)) return refuse('FORBIDDEN', `${event.action} cannot be automatic`);
+            if (!SYSTEM_MAY.includes(event.action) || rule.side !== 'SYSTEM') return refuse('FORBIDDEN', `${event.action} cannot be automatic`);
             continue;
         }
         if (!rule.permission || !can(event.actor.role as StaffRole, rule.permission)) {
             return refuse('FORBIDDEN', `${event.actor.role} may not ${ACTION_LABELS[event.action].toLowerCase()}`);
         }
         const fid = event.actor.facilityId;
-        const receiverSide = fid === ref.toFacilityId || Boolean(ref.routeHistory?.some(h => h.facilityId === fid));
-        const sideOk = rule.side === 'SENDER' ? fid === ref.fromFacilityId : receiverSide;
+        const receiverSide = fid === sides.toFacilityId || Boolean(sides.routeHistory?.some(h => h.facilityId === fid));
+        const sideOk = rule.side === 'SENDER' ? fid === sides.fromFacilityId : receiverSide;
         if (!sideOk) return refuse('WRONG_FACILITY', `${event.actor.name} is not at the facility that may ${ACTION_LABELS[event.action].toLowerCase()}`);
-        if (event.fromStatus !== null && !rule.from.includes(event.fromStatus)) {
-            return refuse('ILLEGAL_TRANSITION', `${event.action} from ${event.fromStatus} is not allowed`);
-        }
     }
+    if (!reached.has(ref.status)) return refuse('INVALID', `No step in the referral's history moved it to ${ref.status}`);
 
     const knownComments = new Set(known?.comments.map(c => c.id) ?? []);
     for (const c of ref.comments.filter(c => !knownComments.has(c.id))) {

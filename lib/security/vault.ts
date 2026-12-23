@@ -45,9 +45,10 @@
  *
  * HONEST LIMITS
  * -------------
- *   - A PIN is 4–6 digits. Someone who copies this device's storage and has a
- *     fast computer can try every PIN offline — the PIN hash the device keeps
- *     for offline sign-in (lib/auth/pin.ts) was already that weak point. What
+ *   - A PIN is 6 to 8 digits (4 to 6 if set under the earlier rule). Someone
+ *     who copies this device's storage and has a fast computer can try every
+ *     PIN offline — the PIN hash the device keeps for offline sign-in
+ *     (lib/auth/pin.ts) was already that weak point. What
  *     this changes is that the records are no longer readable by anyone who
  *     merely opens the storage. A hardware-backed key (the Android Keystore) is
  *     the step that closes the offline guess, and is not built here.
@@ -930,7 +931,7 @@ export async function openVaultWithColleague(colleagueUserId: string, pin: strin
     if (dataKey) return { ok: true };
     if (holdsDemonstrationRecords()) return { ok: false, message: demonstrationMessage() };
     const limit = colleagueLimit();
-    if (Date.now() < limit.lockedUntil) return { ok: false, message: pinWords.tooMany() };
+    if (Date.now() < limit.lockedUntil) return { ok: false, message: pinWords.tooMany(limit.lockedUntil - Date.now()) };
     if (colleagueUserId === EVALUATION_COPY) return { ok: false, message: notOpenedHere() };
     const wrap = await getWrap(colleagueUserId);
     if (!wrap) return { ok: false, message: notOpenedHere() };
@@ -939,7 +940,7 @@ export async function openVaultWithColleague(colleagueUserId: string, pin: strin
         const failures = limit.failures + 1;
         if (failures >= COLLEAGUE_MAX_FAILURES) {
             setColleagueLimit({ failures: 0, lockedUntil: Date.now() + COLLEAGUE_WAIT_MS });
-            return { ok: false, message: pinWords.tooMany() };
+            return { ok: false, message: pinWords.tooMany(COLLEAGUE_WAIT_MS) };
         }
         setColleagueLimit({ failures, lockedUntil: 0 });
         return { ok: false, message: pinWords.wrong(COLLEAGUE_MAX_FAILURES - failures) };

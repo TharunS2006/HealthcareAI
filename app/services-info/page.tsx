@@ -16,10 +16,10 @@ import Link from 'next/link';
 import ClinicDays from '@/components/public/ClinicDays';
 import { Facts, Page, PageHead, Section } from '@/components/ui/Page';
 import { useSession } from '@/lib/auth/session';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { LEVELS, placeOf } from '@/lib/data/levels';
 import { freeEssentialMedicinesAt, getEntitlements } from '@/lib/data/patientServices';
 import { serviceName } from '@/lib/data/serviceNames';
+import { facilitiesInUse, firstFacilityId, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { useFacilityStore } from '@/stores/facilityStore';
 import { useLanguageStore } from '@/stores/languageStore';
@@ -28,13 +28,13 @@ export default function ServicesInfoPage() {
     const say = useSay();
     const language = useLanguageStore(s => s.language);
     const session = useSession();
-    const { facilities: stored, medicines, loadAll } = useFacilityStore();
+    const { medicines, loadAll } = useFacilityStore();
     useEffect(() => {
         void loadAll();
     }, [loadAll]);
 
-    const network = stored.length > 0 ? stored : FACILITY_NETWORK;
-    const [facilityId, setFacilityId] = useState(FACILITY_NETWORK.find(f => f.type === 'PHC')?.id ?? '');
+    const network = facilitiesInUse(useFacilities());
+    const [facilityId, setFacilityId] = useState(() => firstFacilityId('PHC', network));
     const facility = network.find(f => f.id === facilityId) ?? network[0];
 
     const { lines } = getEntitlements(facility.type);

@@ -18,6 +18,7 @@ import { useEffect, useState } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 import { onOutboxChange, outboxSummary, type OutboxSummary } from '@/lib/sync/outbox';
 import { onVaultChange } from '@/lib/security/vault';
+import { syncedNow } from '@/lib/sync/clock';
 import { unsentWarning } from '@/lib/sync/unsentWarning';
 import { onUnreadableChange, unreadableRecordCount } from '@/lib/db';
 import { useSay } from '@/lib/hooks/useSay';
@@ -28,7 +29,7 @@ export default function UnsentWarning() {
     const say = useSay();
     const signedIn = useAuthStore(s => Boolean(s.session && !s.session.locked));
     const [summary, setSummary] = useState<OutboxSummary | null>(null);
-    const [now, setNow] = useState(() => Date.now());
+    const [now, setNow] = useState(() => syncedNow().getTime());
     const [unreadable, setUnreadable] = useState(0);
 
     useEffect(() => {
@@ -43,7 +44,7 @@ export default function UnsentWarning() {
             const next = await outboxSummary();
             if (!alive) return;
             setSummary(next);
-            setNow(Date.now());
+            setNow(syncedNow().getTime());
         };
         void read();
         const timer = window.setInterval(() => void read(), CHECK_EVERY_MS);

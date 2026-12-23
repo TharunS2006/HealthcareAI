@@ -15,7 +15,7 @@
 
 const { qrMatrix, qrSvg } = await import('../lib/qr');
 const { recordNumber } = await import('../lib/utils/recordNumber');
-const { SEED_PATIENTS } = await import('../lib/data/facilities');
+const SEED_PATIENTS = (await import('../lib/data/facilities')).seedPatients();
 const jsQR = (await import('jsqr')).default;
 
 let failures = 0;
@@ -70,6 +70,7 @@ check('the quiet zone is there (4 modules each side)', /viewBox="0 0 (\d+) \1"/.
 console.log('\n3. NUMBER');
 check('"p-gad-1001" is 1001', recordNumber('p-gad-1001') === '1001', recordNumber('p-gad-1001'));
 check('"PAT-1A2B3C4D" is 1A2B3C4D', recordNumber('PAT-1A2B3C4D') === '1A2B3C4D', recordNumber('PAT-1A2B3C4D'));
+check('today\'s longer ids are read out in fours', recordNumber('PAT-9F86D081884C7D65') === '9F86 D081 884C 7D65', recordNumber('PAT-9F86D081884C7D65'));
 check('an id with no dash is itself', recordNumber('8f14e45f') === '8F14E45F', recordNumber('8f14e45f'));
 const numbers = SEED_PATIENTS.map(p => recordNumber(p.id));
 check('no two sample patients share a number', new Set(numbers).size === numbers.length, numbers.join(' '));

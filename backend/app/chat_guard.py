@@ -216,7 +216,7 @@ def chat_access(request: Request) -> ChatCaller:
             # every request with a sign-in error nobody can fix by signing in.
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
-                "CHAT_REQUIRE_SIGN_IN is set but NALAMMESH_AUTH_SECRET is not, so no "
+                "CHAT_REQUIRE_SIGN_IN is set but neither NALAMMESH_AUTH_PUBLIC_KEY nor NALAMMESH_AUTH_SECRET is, so no "
                 "session token can be checked. Set the relay's secret on this service.",
             )
         raise HTTPException(

@@ -13,6 +13,7 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import FacilityListStamp from '@/components/facilities/FacilityListStamp';
 import FacilityMap, { onMap } from '@/components/public/FacilityMap';
 import Icon from '@/components/ui/Icon';
 import { Empty, Facts, Page, PageHead, Section } from '@/components/ui/Page';
@@ -20,10 +21,10 @@ import { canAccessRoute } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
 import { dep } from '@/lib/config/deployment';
 import { CARE_NEEDS, meetsNeed, needsMatching } from '@/lib/data/careNeeds';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { LEVELS, levelOf, levelRank, placeOf } from '@/lib/data/levels';
 import { serviceName } from '@/lib/data/serviceNames';
 import { clinicHours } from '@/lib/data/patientServices';
+import { facilitiesInUse, useFacilities } from '@/lib/facilities/directory';
 import { useSay, type Say } from '@/lib/hooks/useSay';
 import { useFacilityStore } from '@/stores/facilityStore';
 import { useLanguageStore, type Language } from '@/stores/languageStore';
@@ -76,12 +77,13 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
         if (id) goToRow(id);
     }, [id]);
 
-    const { facilities: stored, loadAll } = useFacilityStore();
+    const loadAll = useFacilityStore(s => s.loadAll);
     useEffect(() => {
         void loadAll();
     }, [loadAll]);
-    // The list the app ships with, until this device's own has loaded.
-    const network = stored.length > 0 ? stored : FACILITY_NETWORK;
+    // A facility no longer in use offers nothing to find.
+    const all = useFacilities();
+    const network = useMemo(() => facilitiesInUse(all), [all]);
 
     const found = useMemo(() => {
         const q = search.trim().toLowerCase();
@@ -136,6 +138,7 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
             {/* A facility's record opens in the list, under its name. The map stays in view beside
                 it, larger where there is room: not beside the staff menu, nor with larger text. */}
             <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] lg:gap-6 [@container(min-width:76rem)]:grid-cols-[minmax(0,1fr)_30rem]">
+                <div className="min-w-0">
                 <Section
                     id="centres"
                     title={say('List of health facilities', 'स्वास्थ्य केंद्रों की सूची', 'आरोग्य संस्थांची यादी')}
@@ -195,6 +198,8 @@ function Directory({ query, need, type, id }: { query: string; need: string; typ
                         </div>
                     )}
                 </Section>
+                <FacilityListStamp className="mt-2" />
+                </div>
 
                 {onMap(found) && (
                     <Section id="map" title={say('Map', 'नक्शा', 'नकाशा')} className="lg:sticky lg:top-[calc(var(--header-h)+var(--sat)+1rem)]">

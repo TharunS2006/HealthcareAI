@@ -16,18 +16,19 @@ import Dialog from '@/components/ui/Dialog';
 import { Empty, Page, PageHead, Section } from '@/components/ui/Page';
 import { isDistrictWide } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { fullName } from '@/lib/data/levels';
 import { recallTasksFrom, recordFollowUpVisit, type Cohort, type RecallTask } from '@/lib/followup/recall';
+import { facilityById, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { openSmsComposer } from '@/lib/sms/fallback';
 import { centreLabel } from '@/lib/utils/facilityName';
 import { fullDate, shortDate } from '@/lib/utils/time';
 import { useLanguageStore, type Language } from '@/stores/languageStore';
 import { usePatientStore } from '@/stores/patientStore';
+import type { Facility } from '@/types/facility';
 
-function reminder(task: RecallTask, language: Language): string {
-    const facility = FACILITY_NETWORK.find(f => f.id === task.registeredAtFacilityId);
+function reminder(task: RecallTask, language: Language, facilities: readonly Facility[]): string {
+    const facility = facilityById(task.registeredAtFacilityId, facilities);
     const centre = facility ? fullName(facility, language) : '';
     if (language === 'mr') {
         const place = centre || 'आपल्या आरोग्य केंद्रात';
@@ -58,6 +59,7 @@ export default function FollowUpPage() {
     const language = useLanguageStore(s => s.language);
     const session = useSession();
     const { patients, loadPatients, addPatient } = usePatientStore();
+    const facilities = useFacilities();
 
     const [cohort, setCohort] = useState<'ALL' | Cohort>('ALL');
     const [search, setSearch] = useState('');
@@ -192,7 +194,7 @@ export default function FollowUpPage() {
                                             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
                                                 {!task.visited && <button type="button" onClick={() => void recordVisit(task)} className="btn btn-sm">{say('Record visit', 'मुलाक़ात दर्ज करें', 'भेट नोंदवा')}</button>}
                                                 {task.phone && (
-                                                    <button type="button" onClick={() => setMessage({ task, language: 'mr', text: reminder(task, 'mr') })} className="btn-text">
+                                                    <button type="button" onClick={() => setMessage({ task, language: 'mr', text: reminder(task, 'mr', facilities) })} className="btn-text">
                                                         {opened.has(task.id) ? say('SMS opened', 'SMS खोला गया', 'SMS उघडला') : say('SMS', 'SMS', 'SMS')}
                                                     </button>
                                                 )}
@@ -221,7 +223,7 @@ export default function FollowUpPage() {
                     <Segmented
                         label={say('Language of the message', 'संदेश की भाषा', 'संदेशाची भाषा')}
                         value={message.language}
-                        onChange={lang => setMessage({ ...message, language: lang, text: reminder(message.task, lang) })}
+                        onChange={lang => setMessage({ ...message, language: lang, text: reminder(message.task, lang, facilities) })}
                         options={[{ value: 'mr', label: 'मराठी' }, { value: 'hi', label: 'हिन्दी' }, { value: 'en', label: 'English' }]}
                         className="mb-4 max-w-sm"
                     />

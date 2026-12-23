@@ -27,20 +27,27 @@ import type { ReferralRecord } from '@/types/patient';
 import type { NotificationRecord } from '@/types/referral';
 import type { FacilityResources, MaintenanceTicket } from '@/types/resources';
 import type { StaffUser } from '@/lib/auth/users';
+import type { Facility } from '@/types/facility';
 
 export type SyncMessage =
     | { kind: 'referral'; referral: ReferralRecord; notifications: NotificationRecord[] }
     | { kind: 'resources'; resources: FacilityResources }
     | { kind: 'ticket'; ticket: MaintenanceTicket }
     | { kind: 'user'; user: StaffUser }
+    | { kind: 'facility'; facility: Facility }
     | { kind: 'reset' };
 
 export type RelayOutcome =
-    | { status: 'ACKED' }
+    /** `reply`: what the relay answered with, e.g. the facility entry as it stored it. */
+    | { status: 'ACKED'; reply?: Record<string, unknown> }
     | { status: 'REFUSED'; reason: string }
     /** The change includes another user's that has not reached the relay yet — retry shortly. */
     | { status: 'DEFERRED'; reason: string }
-    | { status: 'UNAVAILABLE' };
+    /**
+     * Not taken. `noAnswer`: the change went out but no answer came in time,
+     * so the relay may have taken it after all.
+     */
+    | { status: 'UNAVAILABLE'; noAnswer?: true };
 
 /**
  * The answers with which the relay says no (server/relay/app.ts): a bad
@@ -67,16 +74,19 @@ export function wireOf(s: StaffSession | null): WireActor | null {
 }
 
 const CHANNEL_NAME = 'nalammesh-sync';
+/** How often a signed-out device asks for the facility list (signed in, every catch-up carries it). */
+const FACILITY_REFRESH_MS = 5 * 60_000;
 const LAST_SEEN_KEY = REFERRAL_SYNC_KEY;
 
 /**
  * A subscriber may return whether the message is now stored on this device:
- * `false`, or a throw, means it is not. Returning nothing counts as handled.
+ * `false`, or a throw, means it is not. Returning nothing counts as stored.
  */
 export type SyncHandler = (message: SyncMessage) => void | boolean | Promise<void | boolean>;
 
 let channel: BroadcastChannel | null = null;
 const handlers = new Set<SyncHandler>();
+
 
 /**
  * Hand a message to every subscriber. Each is called at once, as before; the
@@ -195,9 +205,14 @@ async function toRelay(event: string, path: string, payload: object, actor: Wire
     const socket = socketOrNull();
     if (socket?.connected && token === own) {
         return new Promise(resolve => {
-            socket.timeout(5000).emit(event, payload, (err: Error | null, ack?: { ok: boolean; reason?: string; retry?: boolean }) => {
-                if (err) resolve({ status: 'UNAVAILABLE' });
-                else if (ack?.ok) resolve({ status: 'ACKED' });
+            socket.timeout(5000).emit(event, payload, (err: Error | null, ack?: { ok: boolean; reason?: string; retry?: boolean; signIn?: boolean }) => {
+                if (err) resolve({ status: 'UNAVAILABLE', noAnswer: true });
+                else if (ack?.ok) resolve({ status: 'ACKED', reply: ack as Record<string, unknown> });
+                // The socket's session is no longer accepted: as HTTP 401.
+                else if (ack?.signIn) {
+                    tokenRejected(token);
+                    resolve({ status: 'UNAVAILABLE' });
+                }
                 else if (ack?.retry) resolve({ status: 'DEFERRED', reason: ack.reason ?? 'Waiting for another change to arrive' });
                 else resolve({ status: 'REFUSED', reason: ack?.reason ?? 'Refused by the relay' });
             });
@@ -213,8 +228,8 @@ async function toRelay(event: string, path: string, payload: object, actor: Wire
             },
             6000
         );
-        if (response.ok) return { status: 'ACKED' };
         const body = (await response.json().catch(() => ({}))) as { error?: string; retry?: boolean };
+        if (response.ok) return { status: 'ACKED', reply: body as Record<string, unknown> };
         if (response.status === 401) {
             tokenRejected(token);
             return { status: 'UNAVAILABLE' };
@@ -222,8 +237,9 @@ async function toRelay(event: string, path: string, payload: object, actor: Wire
         if (response.status === 409 && body.retry) return { status: 'DEFERRED', reason: body.error ?? 'Waiting for another change to arrive' };
         if (RELAY_REFUSAL_STATUSES.has(response.status)) return { status: 'REFUSED', reason: body.error ?? `HTTP ${response.status}` };
         return { status: 'UNAVAILABLE' };
-    } catch {
-        return { status: 'UNAVAILABLE' };
+    } catch (error) {
+        // Timed out waiting: the request went, the answer did not come.
+        return (error as Error | null)?.name === 'AbortError' ? { status: 'UNAVAILABLE', noAnswer: true } : { status: 'UNAVAILABLE' };
     }
 }
 
@@ -250,9 +266,58 @@ export function publishTicket(ticket: MaintenanceTicket, actor: WireActor | null
     return toRelay('ticket:publish', '/api/tickets/publish', { ticket }, actor);
 }
 
-export function publishUser(user: StaffUser, actor: WireActor | null): Promise<RelayOutcome> {
-    getChannel()?.postMessage({ kind: 'user', user } satisfies SyncMessage);
-    return toRelay('user:publish', '/api/users/publish', { user }, actor);
+/**
+ * The relay owns the directory: other tabs hear of a change only once the
+ * relay has accepted it, so a refused or unsent edit changes nothing on this
+ * device (stores/directoryStore.ts).
+ */
+export async function publishUser(user: StaffUser, actor: WireActor | null): Promise<RelayOutcome> {
+    const outcome = await toRelay('user:publish', '/api/users/publish', { user }, actor);
+    if (outcome.status === 'ACKED') getChannel()?.postMessage({ kind: 'user', user } satisfies SyncMessage);
+    return outcome;
+}
+
+/** What became of a Super Admin's change to a directory the relay owns (staff or facilities). */
+export type DirectoryWrite =
+    /** The relay accepted it. `storedHere` is false when this device's own copy could not be written — the next sync brings it. */
+    | { ok: true; storedHere: boolean }
+    /** Nothing changed anywhere. */
+    | { ok: false; kind: 'UNREACHABLE' | 'NEEDS_SIGN_IN' }
+    /**
+     * Sent, but the relay did not answer in time: it may have taken the change.
+     * Nothing changed on this device; the next catch-up shows which it was.
+     */
+    | { ok: false; kind: 'NO_ANSWER' }
+    | { ok: false; kind: 'REFUSED'; reason: string };
+
+/**
+ * Why a directory change was not taken, from the relay's answer — null when it
+ * was. One reading for the staff and the facility directory, so the Super
+ * Admin's screen says the same thing for both.
+ */
+export function directoryNotTaken(outcome: RelayOutcome, actor: WireActor): Exclude<DirectoryWrite, { ok: true }> | null {
+    if (outcome.status === 'ACKED') return null;
+    if (outcome.status === 'REFUSED' || outcome.status === 'DEFERRED') return { ok: false, kind: 'REFUSED', reason: outcome.reason };
+    // The relay answered 401 and the token was dropped: it was reached, the session was not accepted.
+    const s = useAuthStore.getState().session;
+    const tokenKept = s?.userId === actor.userId && Boolean(s.token) && (s.tokenExpiresAt ?? 0) > Date.now();
+    if (!tokenKept) return { ok: false, kind: 'NEEDS_SIGN_IN' };
+    return { ok: false, kind: outcome.noAnswer ? 'NO_ANSWER' : 'UNREACHABLE' };
+}
+
+/**
+ * Add (`create`) or change a facility in the network's directory, which the
+ * relay owns like the staff directory: other tabs hear of it only once the
+ * relay has accepted it. `facility` is the entry as the relay stored it, with
+ * its clock and the signed-in user as the stamp, once ACKED; the one sent before.
+ */
+export async function publishFacility(facility: Facility, create: boolean, actor: WireActor | null): Promise<{ outcome: RelayOutcome; facility: Facility }> {
+    const outcome = await toRelay('facility:publish', '/api/facilities/publish', { facility, create }, actor);
+    if (outcome.status !== 'ACKED') return { outcome, facility };
+    const kept = outcome.reply?.facility as Facility | undefined;
+    const stored = kept && kept.id === facility.id ? kept : facility;
+    getChannel()?.postMessage({ kind: 'facility', facility: stored } satisfies SyncMessage);
+    return { outcome, facility: stored };
 }
 
 /**
@@ -270,28 +335,38 @@ interface CatchUpBatch {
     resources?: FacilityResources[];
     tickets?: MaintenanceTicket[];
     users?: StaffUser[];
+    /** The whole facility directory, every time — also to a signed-out socket (it is public). */
+    facilities?: Facility[];
     serverTime?: number;
 }
 
+/** Only things shaped like a facility entry are handed to the store. */
+const facilityShaped = (f: unknown): f is Facility =>
+    Boolean(f) && typeof (f as Facility).id === 'string' && typeof (f as Facility).type === 'string' && typeof (f as Facility).name === 'string';
+
 /**
- * Apply what the relay sent; `cursor` is the key of the user who asked, read when they asked.
+ * Apply what the relay sent; `cursor` is the key of the user who asked, read
+ * when they asked. Resolves whether everything the point stands for is stored.
  *
  * The catch-up point moves only once every referral in the batch is stored on
  * this device. Moving it first lost referrals: a page closed or reloaded in the
  * moment between (a new phone's first sign-in, then straight to another screen)
  * left the point past a referral that was never saved, so the relay was never
- * asked for it again. Capacity, tickets and the directory come whole with every
- * batch, so they do not hold the point back. Exported for verify:referral-catchup.
+ * asked for it again. Capacity, tickets and the staff and facility directories
+ * come whole with every batch, so they do not hold the point back: the next one
+ * mends a failed save. Exported for verify:referral-catchup and verify:sync-cursors.
  */
-export async function applyBatch(batch: CatchUpBatch | undefined, cursor: string | null): Promise<void> {
-    if (!batch) return;
+export async function applyBatch(batch: CatchUpBatch | undefined, cursor: string | null): Promise<boolean> {
+    if (!batch) return false;
     const referrals = Promise.all((batch.referrals ?? []).map(r =>
         dispatch({ kind: 'referral', referral: r.referral, notifications: r.notifications ?? [] })));
     batch.resources?.forEach(resources => void dispatch({ kind: 'resources', resources }));
     batch.tickets?.forEach(ticket => void dispatch({ kind: 'ticket', ticket }));
     batch.users?.forEach(user => void dispatch({ kind: 'user', user }));
-    const stored = await referrals;
-    if (typeof batch.serverTime === 'number' && stored.every(Boolean)) writeLastSeen(cursor, batch.serverTime);
+    if (Array.isArray(batch.facilities)) batch.facilities.filter(facilityShaped).forEach(facility => void dispatch({ kind: 'facility', facility }));
+    const complete = (await referrals).every(Boolean);
+    if (complete && typeof batch.serverTime === 'number') writeLastSeen(cursor, batch.serverTime);
+    return complete;
 }
 
 /**
@@ -323,12 +398,14 @@ export function startTransport(onReachable: () => void): () => void {
     const onResources = (m: { resources: FacilityResources }) => void dispatch({ kind: 'resources', resources: m.resources });
     const onTicket = (m: { ticket: MaintenanceTicket }) => void dispatch({ kind: 'ticket', ticket: m.ticket });
     const onUser = (m: { user: StaffUser }) => void dispatch({ kind: 'user', user: m.user });
+    const onFacility = (m: { facility?: unknown }) => { if (facilityShaped(m?.facility)) void dispatch({ kind: 'facility', facility: m.facility }); };
 
     socket.on('connect', catchUp);
     socket.on('referral:update', onReferral);
     socket.on('resources:update', onResources);
     socket.on('ticket:update', onTicket);
     socket.on('user:update', onUser);
+    socket.on('facility:update', onFacility);
     if (socket.connected) catchUp();
 
     // What arrived while this device's records were locked could not be stored,
@@ -354,6 +431,22 @@ export function startTransport(onReachable: () => void): () => void {
     // With no token there is nothing to fetch, so the poll only checks the
     // relay is there — which is what offers the user a network sign-in.
     let polling = false;
+    // Signed out, the poll fetches nothing else: the facility list is public, and
+    // the sign-in screen and /facilities need the network's, not only this build's.
+    let facilitiesAt = 0;
+    const refreshFacilities = async () => {
+        if (Date.now() - facilitiesAt < FACILITY_REFRESH_MS) return;
+        facilitiesAt = Date.now();
+        try {
+            const response = await fetchWithTimeout(`${relayBaseUrl()}/api/facilities`, {}, 6000);
+            if (!response.ok) return;
+            const body = (await response.json()) as { facilities?: unknown };
+            const list = Array.isArray(body.facilities) ? body.facilities.filter(facilityShaped) : [];
+            await Promise.all(list.map(facility => dispatch({ kind: 'facility', facility })));
+        } catch {
+            facilitiesAt = 0; // not reached: the list this device holds stands, and the next poll asks again
+        }
+    };
     const poll = async () => {
         if (socket.connected || polling) return;
         polling = true;
@@ -366,7 +459,10 @@ export function startTransport(onReachable: () => void): () => void {
             if (!token) {
                 const health = await fetchWithTimeout(`${relayBaseUrl()}/health`, {}, 4000);
                 if (!relayUsesSockets()) reportRelayReachable(health.ok);
-                if (health.ok) redial();
+                if (health.ok) {
+                    redial();
+                    void refreshFacilities();
+                }
                 return;
             }
             const cursor = lastSeenKey();
@@ -379,7 +475,8 @@ export function startTransport(onReachable: () => void): () => void {
             if (response.status === 401) return tokenRejected(token);
             if (!response.ok) return;
             redial();
-            await applyBatch((await response.json()) as CatchUpBatch, cursor);
+            // Not awaited: a store that never answers must not stop the polling.
+            void applyBatch((await response.json()) as CatchUpBatch, cursor);
             onReachable();
         } catch {
             if (!relayUsesSockets()) reportRelayReachable(false);
@@ -399,5 +496,6 @@ export function startTransport(onReachable: () => void): () => void {
         socket.off('resources:update', onResources);
         socket.off('ticket:update', onTicket);
         socket.off('user:update', onUser);
+        socket.off('facility:update', onFacility);
     };
 }

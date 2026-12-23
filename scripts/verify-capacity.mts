@@ -16,7 +16,7 @@
 const { requirementsFor } = await import('../lib/capacity/requirements');
 const A = await import('../lib/capacity/availability');
 const { SEED_RESOURCES, SEED_MAINTENANCE } = await import('../lib/data/resources');
-const { SEED_REFERRALS } = await import('../lib/data/referralSeed');
+const SEED_REFERRALS = (await import('../lib/data/referralSeed')).seedReferrals();
 const { FACILITY_NETWORK } = await import('../lib/data/facilities');
 
 let failures = 0;

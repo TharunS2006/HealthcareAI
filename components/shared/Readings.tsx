@@ -1,7 +1,8 @@
 /**
  * The vital signs that were taken, side by side, with the ones the triage
- * rules worry about marked in words as well as in red. A reading nobody took
- * is left out, not shown as zero.
+ * rules worry about for a patient of this age marked in words as well as in
+ * red. A reading nobody took is left out, not shown as zero, and one that
+ * could not be taken is named under the others.
  */
 
 'use client';
@@ -10,21 +11,22 @@ import { useSay } from '@/lib/hooks/useSay';
 import { consciousnessSeverity, pressureSeverity, severityOf, type Severity } from '@/lib/triage/readings';
 import type { Vitals } from '@/types/patient';
 
-export default function Readings({ vitals, className = '' }: { vitals: Vitals | undefined; className?: string }) {
+export default function Readings({ vitals, age, className = '' }: { vitals: Vitals | undefined; /** In years, for a record whose readings do not carry it. */ age?: number; className?: string }) {
     const say = useSay();
     const v = vitals ?? ({} as Vitals);
+    const who = { ageYears: v.ageYears ?? age, childAgeMonths: v.childAgeMonths };
     const taken: { label: string; value: string; severity?: Severity }[] = [];
     const add = (label: string, value: string | false | undefined, severity?: Severity) => {
         if (value) taken.push({ label, value, severity });
     };
 
     // 0 is how a reading nobody took is stored.
-    add('SpO2', v.spo2 > 0 && `${v.spo2}%`, severityOf('spo2', v.spo2));
-    add(say('Pulse', 'नाड़ी', 'नाडी'), v.heartRate > 0 && String(v.heartRate), severityOf('pulse', v.heartRate));
-    add(say('Blood pressure', 'रक्तचाप', 'रक्तदाब'), v.bloodPressure && `${v.bloodPressure.systolic}/${v.bloodPressure.diastolic}`, pressureSeverity(v.bloodPressure?.systolic, v.bloodPressure?.diastolic));
-    add(say('Respiratory rate', 'श्वसन दर', 'श्वसन दर'), !!v.respiratoryRate && String(v.respiratoryRate), severityOf('breathing', v.respiratoryRate));
-    add(say('Temperature', 'तापमान', 'तापमान'), !!v.temperature && `${v.temperature}°F`, severityOf('temperature', v.temperature));
-    add(say('Blood sugar', 'रक्त शर्करा', 'रक्तातील साखर'), !!v.bloodGlucose && `${v.bloodGlucose} mg/dL`, severityOf('glucose', v.bloodGlucose));
+    add('SpO2', v.spo2 > 0 && `${v.spo2}%`, severityOf('spo2', v.spo2, who));
+    add(say('Pulse', 'नाड़ी', 'नाडी'), v.heartRate > 0 && String(v.heartRate), severityOf('pulse', v.heartRate, who));
+    add(say('Blood pressure', 'रक्तचाप', 'रक्तदाब'), v.bloodPressure && `${v.bloodPressure.systolic}/${v.bloodPressure.diastolic}`, pressureSeverity(v.bloodPressure?.systolic, v.bloodPressure?.diastolic, who));
+    add(say('Respiratory rate', 'श्वसन दर', 'श्वसन दर'), !!v.respiratoryRate && String(v.respiratoryRate), severityOf('breathing', v.respiratoryRate, who));
+    add(say('Temperature', 'तापमान', 'तापमान'), !!v.temperature && `${v.temperature}°F`, severityOf('temperature', v.temperature, who));
+    add(say('Blood sugar', 'रक्त शर्करा', 'रक्तातील साखर'), !!v.bloodGlucose && `${v.bloodGlucose} mg/dL`, severityOf('glucose', v.bloodGlucose, who));
     add(say('Consciousness', 'चेतना', 'शुद्ध'), v.consciousness && {
         ALERT: say('Alert', 'सजग', 'सजग'),
         VOICE: say('Voice', 'आवाज़', 'आवाज'),
@@ -32,6 +34,12 @@ export default function Readings({ vitals, className = '' }: { vitals: Vitals | 
         UNRESPONSIVE: say('Unresponsive', 'बेहोश', 'बेशुद्ध'),
     }[v.consciousness], consciousnessSeverity(v.consciousness));
     add(say('Pregnant', 'गर्भवती', 'गरोदर'), !!v.gestationalWeeks && say(`${v.gestationalWeeks} weeks`, `${v.gestationalWeeks} सप्ताह`, `${v.gestationalWeeks} आठवडे`));
+
+    const missing = (v.notMeasured ?? []).map(reading => ({
+        spo2: 'SpO2',
+        bloodPressure: say('blood pressure', 'रक्तचाप', 'रक्तदाब'),
+        respiratoryRate: say('respiratory rate', 'श्वसन दर', 'श्वसन दर'),
+    })[reading]).join(', ');
 
     if (taken.length === 0) return <p className={`text-ink-2 ${className}`}>{say('No vital signs recorded.', 'जीवन संकेत दर्ज नहीं।', 'जीवनचिन्हांची नोंद नाही.')}</p>;
 
@@ -50,6 +58,7 @@ export default function Readings({ vitals, className = '' }: { vitals: Vitals | 
                     </div>
                 ))}
             </dl>
+            {missing && <p className="border-t border-line px-4 py-1.5 text-sm text-ink-2">{say('Could not be measured', 'मापा नहीं जा सका', 'मोजता आले नाही')}: {missing}</p>}
         </div>
     );
 }

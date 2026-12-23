@@ -10,12 +10,12 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import PatientDetailClient from '@/components/dashboard/PatientDetailClient';
-import { SEED_PATIENTS } from '@/lib/data/facilities';
+import { demoPatientRouteIds } from '@/lib/data/facilities';
 
 export const metadata: Metadata = { title: 'Patient record' };
 
 export function generateStaticParams() {
-    return [{ id: 'demo' }, ...SEED_PATIENTS.map(p => ({ id: p.id }))];
+    return [{ id: 'demo' }, ...demoPatientRouteIds().map(id => ({ id }))];
 }
 
 export default function PatientDetailPage() {

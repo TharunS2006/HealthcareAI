@@ -24,8 +24,8 @@ import { capacityCheck, holdsBed, occupancyPct } from '@/lib/capacity/availabili
 import { requirementsFor } from '@/lib/capacity/requirements';
 import { useAvailability, useNow } from '@/lib/capacity/useAvailability';
 import { equipmentWord, needLine, shiftWord, specialtyWord, wardWord } from '@/lib/capacity/words';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { shortName } from '@/lib/data/levels';
+import { firstFacilityId, useFacilities } from '@/lib/facilities/directory';
 import { useSay, type Say } from '@/lib/hooks/useSay';
 import * as wf from '@/lib/referrals/workflow';
 import { centreLabel } from '@/lib/utils/facilityName';
@@ -56,14 +56,14 @@ export default function FacilityResourcesPage() {
     const loaded = useResourceStore(s => s.loaded);
     const store = useResourceStore.getState();
     const referrals = useReferralStore(s => s.referrals);
-    const stored = useFacilityStore(s => s.facilities);
-    const facilities = stored.length ? stored : FACILITY_NETWORK;
+    const facilities = useFacilities();
     const availabilityOf = useAvailability();
     const now = useNow(30_000);
 
     const selectable = useMemo(() => facilities.filter(f => f.type !== 'SC'), [facilities]);
     const pinned = session?.facilityId && !isDistrictWide(session.role) ? session.facilityId : null;
-    const [facilityId, setFacilityId] = useState<string>(pinned ?? 'dh-district');
+    // District roles start on the district hospital, the facility with the most beds to report.
+    const [facilityId, setFacilityId] = useState<string>(() => pinned ?? firstFacilityId('DH', facilities));
     useEffect(() => {
         if (pinned) setFacilityId(pinned);
     }, [pinned]);

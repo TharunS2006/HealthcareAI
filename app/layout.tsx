@@ -13,6 +13,7 @@ import "@fontsource/noto-sans-devanagari/devanagari-600.css";
 import "@fontsource/noto-sans-devanagari/devanagari-700.css";
 import "./globals.css";
 import { PRODUCTION } from "@/lib/config/mode";
+import { authorityAttribution, DEPLOYMENT, hasDistrict } from "@/lib/config/deployment";
 import Header from "@/components/shell/Header";
 import Footer from "@/components/shell/Footer";
 import AppFrame from "@/components/shell/AppFrame";
@@ -48,19 +49,19 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
     // Only a build the department deploys may carry its name in the title.
     title: PRODUCTION
-        ? "NalamMesh, Public Health Department, Government of Maharashtra"
-        : "NalamMesh: rural health services portal, Ahilyanagar district (prototype)",
+        ? `NalamMesh, ${authorityAttribution('en')}`
+        : `NalamMesh: rural health services portal${hasDistrict() ? `, ${DEPLOYMENT.district.en} district` : ''} (prototype)`,
     description: PRODUCTION
-        ? "Directory of government health facilities, services and clinic days. OPD registration, triage, referral and follow-up for health staff, with or without a network. Public Health Department, Government of Maharashtra."
-        : "A Smart India Hackathon 2026 prototype (PS 26133). Directory of government health facilities, services and clinic days; OPD registration, triage, referral and follow-up for health staff, with or without a network. Not an official Government of Maharashtra website.",
+        ? `Directory of government health facilities, services and clinic days. OPD registration, triage, referral and follow-up for health staff, with or without a network. ${authorityAttribution('en')}.`
+        : `A Smart India Hackathon 2026 prototype (PS 26133). Directory of government health facilities, services and clinic days; OPD registration, triage, referral and follow-up for health staff, with or without a network. Not an official ${DEPLOYMENT.government.en} website.`,
     manifest: "/manifest.json",
     // Declared, so browsers use it instead of asking for a /favicon.ico that does not exist.
     icons: { icon: "/icon-192.png", apple: "/icon-192.png" },
     keywords: [
-        "NalamMesh", "National Health Mission", "Government of Maharashtra",
-        "सार्वजनिक आरोग्य विभाग", "ABDM", "FHIR R4", "OPD Triage",
-        "Ahilyanagar", "eSanjeevani", "108 Ambulance", "Public Healthcare",
-    ],
+        "NalamMesh", DEPLOYMENT.programme.en, DEPLOYMENT.government.en,
+        DEPLOYMENT.authority.mr, "ABDM", "FHIR R4", "OPD Triage",
+        DEPLOYMENT.district.en, "eSanjeevani", "108 Ambulance", "Public Healthcare",
+    ].filter(Boolean),
 };
 
 export default function RootLayout({
@@ -86,7 +87,7 @@ export default function RootLayout({
             <body className="flex min-h-[100dvh] flex-col font-sans antialiased">
                 {/* First thing the Tab key reaches (GIGW, WCAG 2.4.1). */}
                 <a href="#main-content" className="skip-to-content">
-                    मुख्य मजकुराकडे जा (Skip to main content)
+                    <span lang="mr">मुख्य मजकुराकडे जा</span> <span lang="en">(Skip to main content)</span>
                 </a>
 
                 <NativeDeepLink />

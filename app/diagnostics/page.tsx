@@ -16,8 +16,8 @@ import Field from '@/components/ui/Field';
 import { Empty, Page, PageHead, Section } from '@/components/ui/Page';
 import { can, scopeToFacility } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { shortName } from '@/lib/data/levels';
+import { facilitiesInUse, facilityById, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { LAB_TESTS, nearestLab, testName } from '@/lib/lab/tests';
 import { centreLabel } from '@/lib/utils/facilityName';
@@ -57,7 +57,7 @@ export default function DiagnosticsPage() {
     const text = query.trim().toLowerCase();
     const shown = orders.filter(d => (view === 'ALL' || (view === 'OPEN') === isOpen(d))
         && (!text || d.patientName.toLowerCase().includes(text) || testName(d.testName, language).toLowerCase().includes(text)));
-    const here = FACILITY_NETWORK.find(f => f.id === session?.facilityId);
+    const here = facilityById(session?.facilityId, useFacilities());
     const seesRecords = session !== null && can(session.role, 'patient:view');
 
     const advance = async (order: DiagnosticOrder) => {
@@ -210,10 +210,11 @@ function OrderDialog({ onClose }: { onClose: () => void }) {
     const session = useSession();
     const patients = usePatientStore(s => s.patients);
     const addDiagnosticOrder = useFacilityStore(s => s.addDiagnosticOrder);
-    const here = FACILITY_NETWORK.find(f => f.id === session?.facilityId);
+    const facilities = useFacilities();
+    const here = facilityById(session?.facilityId, facilities);
     const [patientId, setPatientId] = useState('');
     const [code, setCode] = useState(LAB_TESTS[0].code);
-    const [labId, setLabId] = useState(nearestLab(LAB_TESTS[0], here).facility?.id ?? FACILITY_NETWORK[0].id);
+    const [labId, setLabId] = useState(() => nearestLab(LAB_TESTS[0], here, facilities).facility?.id ?? facilities[0]?.id ?? '');
     const [notes, setNotes] = useState('');
     const [error, setError] = useState<string | null>(null);
     const test = LAB_TESTS.find(t => t.code === code) ?? LAB_TESTS[0];
@@ -222,7 +223,7 @@ function OrderDialog({ onClose }: { onClose: () => void }) {
         event.preventDefault();
         // An order is for the patient the worker chose, never whoever is first on the device.
         const patient = patients.find(p => p.id === patientId);
-        const lab = FACILITY_NETWORK.find(f => f.id === labId);
+        const lab = facilityById(labId, facilities);
         if (!patient || !lab) {
             setError(say('Select the patient', 'मरीज़ चुनें', 'रुग्ण निवडा'));
             return;
@@ -275,7 +276,7 @@ function OrderDialog({ onClose }: { onClose: () => void }) {
                         onChange={e => {
                             setCode(e.target.value);
                             const chosen = LAB_TESTS.find(t => t.code === e.target.value);
-                            const lab = chosen && nearestLab(chosen, here).facility;
+                            const lab = chosen && nearestLab(chosen, here, facilities).facility;
                             if (lab) setLabId(lab.id);
                         }}
                         className="input"
@@ -285,7 +286,7 @@ function OrderDialog({ onClose }: { onClose: () => void }) {
                 </Field>
                 <Field label={say('Laboratory', 'प्रयोगशाला', 'प्रयोगशाळा')} htmlFor="lab-place">
                     <select id="lab-place" value={labId} onChange={e => setLabId(e.target.value)} className="input">
-                        {FACILITY_NETWORK.filter(f => test.doneAt.includes(f.type) || test.sampleAt?.includes(f.type)).map(f => <option key={f.id} value={f.id}>{shortName(f, language)}</option>)}
+                        {facilitiesInUse(facilities).filter(f => test.doneAt.includes(f.type) || test.sampleAt?.includes(f.type)).map(f => <option key={f.id} value={f.id}>{shortName(f, language)}</option>)}
                     </select>
                 </Field>
                 <Field label={say('Remarks', 'टिप्पणी', 'शेरा')} optional={say('optional', 'वैकल्पिक', 'ऐच्छिक')} htmlFor="lab-notes">

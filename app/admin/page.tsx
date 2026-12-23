@@ -1,9 +1,13 @@
 /**
  * Users, roles and centres, for the Super Admin.
  *
- * Users are added, moved, given another role or switched off here. Each change
- * is written to the audit trail and sent to every device, so a Medical Officer
- * posted today receives referrals today. What a role may do is only shown:
+ * Users are added, moved, given another role or switched off here, and a
+ * facility's name, officer and phone are kept up to date. Both lists belong to
+ * the network. A change goes to the relay first, which writes it to the audit
+ * trail, and is made on this device only once the relay has taken it: a
+ * Medical Officer posted today receives referrals today on every device, an
+ * account that is switched off stops signing in everywhere, and a change that
+ * did not get there says so. What a role may do is only shown:
  * lib/auth/permissions.ts decides it, for the screens, the relay and the
  * district service together, so this page cannot disagree with them.
  */
@@ -17,6 +21,7 @@ import Dialog from '@/components/ui/Dialog';
 import Field from '@/components/ui/Field';
 import Icon from '@/components/ui/Icon';
 import { Empty, Notice, Page, PageHead, Section } from '@/components/ui/Page';
+import { notStoredHere, notTaken } from '@/lib/auth/directoryWords';
 import { permissionWord } from '@/lib/auth/permissionWords';
 import {
     can,
@@ -27,15 +32,15 @@ import {
     type Permission,
     type StaffRole,
 } from '@/lib/auth/permissions';
-import { hashPin, PIN_PATTERN } from '@/lib/auth/pin';
+import { hashPin, pinProblem } from '@/lib/auth/pin';
 import { officeName, roleName } from '@/lib/auth/roleNames';
 import { useSession } from '@/lib/auth/session';
 import type { StaffUser } from '@/lib/auth/users';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { shortName } from '@/lib/data/levels';
+import { facilitiesInUse, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { wireOf } from '@/lib/referrals/transport';
-import { useDirectoryStore } from '@/stores/directoryStore';
+import { editForRelay, useDirectoryStore } from '@/stores/directoryStore';
 import { useFacilityStore } from '@/stores/facilityStore';
 import { useLanguageStore } from '@/stores/languageStore';
 import type { Facility } from '@/types/facility';
@@ -46,8 +51,7 @@ export default function AdminPage() {
     const say = useSay();
     const session = useSession();
     const users = useDirectoryStore(s => s.users);
-    const stored = useFacilityStore(s => s.facilities);
-    const facilities = stored.length ? stored : FACILITY_NETWORK;
+    const facilities = useFacilities();
     const [view, setView] = useState<'USERS' | 'ROLES' | 'CENTRES'>('USERS');
     if (!session) return null;
 
@@ -104,7 +108,7 @@ function Users({ facilities }: { facilities: readonly Facility[] }) {
                 <button
                     type="button"
                     className="btn btn-primary ml-auto max-sm:mt-3"
-                    onClick={() => setEditing({ isNew: true, user: { id: `u-${Date.now().toString(36)}`, name: '', role: 'ANM', facilityId: facilities.find(f => ROLE_FACILITY_TIERS.ANM.includes(f.type))?.id ?? null, staffId: '', active: true } })}
+                    onClick={() => setEditing({ isNew: true, user: { id: `u-${Date.now().toString(36)}`, name: '', role: 'ANM', facilityId: facilitiesInUse(facilities).find(f => ROLE_FACILITY_TIERS.ANM.includes(f.type))?.id ?? null, staffId: '', active: true } })}
                 >
                     {say('Add a user', 'उपयोगकर्ता जोड़ें', 'वापरकर्ता जोडा')}
                 </button>
@@ -162,9 +166,12 @@ function UserForm({ user, isNew, facilities, onClose }: { user: StaffUser; isNew
     /** A PIN typed here is hashed before it is saved, and never stored as typed. */
     const [pin, setPin] = useState('');
     const [wrong, setWrong] = useState<{ field: 'name' | 'staffId' | 'posting' | 'pin' | 'active' | 'save'; text: string } | null>(null);
+    /** Waiting for the relay. A second press would only send the same change again. */
+    const [saving, setSaving] = useState(false);
 
     const levels = ROLE_FACILITY_TIERS[draft.role];
-    const centresFor = (role: StaffRole) => facilities.filter(f => ROLE_FACILITY_TIERS[role].includes(f.type));
+    // Nobody new is posted at a facility no longer in use; whoever is there already may stay.
+    const centresFor = (role: StaffRole) => facilities.filter(f => ROLE_FACILITY_TIERS[role].includes(f.type) && (!f.retired || f.id === user.facilityId));
     const centre = (id: string | null) => {
         const f = facilities.find(x => x.id === id);
         return f ? shortName(f, language) : id ?? '';
@@ -184,15 +191,20 @@ function UserForm({ user, isNew, facilities, onClose }: { user: StaffUser; isNew
         if (taken) return setWrong({ field: 'staffId', text: say(`Staff ID already assigned to ${taken.name}.`, `यह स्टाफ़ आईडी ${taken.name} के नाम पर है।`, `हा स्टाफ आयडी ${taken.name} यांच्या नावे आहे.`) });
         if (levels.length > 0 && !centresFor(u.role).some(f => f.id === u.facilityId)) return setWrong({ field: 'posting', text: say('Select a facility for this role.', 'इस भूमिका के लिए केंद्र चुनें।', 'या भूमिकेसाठी संस्था निवडा.') });
         if (!u.active && u.id === session.userId) return setWrong({ field: 'active', text: say('Your own account cannot be deactivated.', 'अपना खाता निष्क्रिय नहीं किया जा सकता।', 'स्वतःचे खाते निष्क्रिय करता येत नाही.') });
-        if (pin && !PIN_PATTERN.test(pin)) return setWrong({ field: 'pin', text: say('The PIN must have 4 to 6 digits.', 'पिन 4 से 6 अंकों का होना चाहिए।', 'पिन 4 ते 6 अंकी असावा.') });
+        const weak = pin ? pinProblem(pin, say) : null;
+        if (weak) return setWrong({ field: 'pin', text: weak });
         // Only a new account needs a PIN. A device holds the PINs of its own
         // centre only, and the relay keeps the stored one when an edit sends
         // none, so moving someone or switching them off must not ask for it.
         if (isNew && !pin) return setWrong({ field: 'pin', text: say('PIN is required for a new user.', 'नए उपयोगकर्ता के लिए पिन आवश्यक है।', 'नवीन वापरकर्त्यासाठी पिन आवश्यक आहे.') });
+        setSaving(true);
         try {
-            if (pin) u.pinHash = await hashPin(pin);
-            await upsert(u, wireOf(session)!);
-            toast.success(say(`${u.name} saved`, `${u.name} सहेजा गया`, `${u.name} जतन केले`));
+            // Without a new PIN no hash is sent at all, and the relay keeps its own (editForRelay).
+            const result = await upsert(editForRelay(u, pin ? await hashPin(pin) : null), wireOf(session)!);
+            // Not on the network: the form stays open, with what was typed, to try again.
+            if (!result.ok) return setWrong({ field: 'save', text: notTaken(result, say) });
+            toast.success(say(`${u.name} saved on the network`, `${u.name} नेटवर्क पर सहेजा गया`, `${u.name} नेटवर्कवर जतन केले`));
+            if (!result.storedHere) toast(notStoredHere(say), { duration: 8000 });
             const left = users.some(x => x.id !== u.id && x.active && x.role === user.role && x.facilityId === user.facilityId);
             if (!isNew && user.facilityId && !left && (!u.active || u.facilityId !== user.facilityId || u.role !== user.role)) {
                 const role = roleName(user.role, language), at = centre(user.facilityId);
@@ -205,6 +217,8 @@ function UserForm({ user, isNew, facilities, onClose }: { user: StaffUser; isNew
             onClose();
         } catch (e) {
             setWrong({ field: 'save', text: say(`Not saved. ${(e as Error).message}`, `सहेजा नहीं गया। ${(e as Error).message}`, `जतन झाले नाही. ${(e as Error).message}`) });
+        } finally {
+            setSaving(false);
         }
     };
 
@@ -214,7 +228,7 @@ function UserForm({ user, isNew, facilities, onClose }: { user: StaffUser; isNew
             onClose={onClose}
             footer={<>
                 <button type="button" className="btn" onClick={onClose}>{say('Cancel', 'रद्द करें', 'रद्द करा')}</button>
-                <button type="submit" form="user-form" className="btn btn-primary">{isNew ? say('Add user', 'जोड़ें', 'जोडा') : say('Save changes', 'बदलाव सहेजें', 'बदल जतन करा')}</button>
+                <button type="submit" form="user-form" disabled={saving} className="btn btn-primary">{saving ? say('Saving', 'सहेज रहे हैं', 'जतन करत आहे') : isNew ? say('Add user', 'जोड़ें', 'जोडा') : say('Save changes', 'बदलाव सहेजें', 'बदल जतन करा')}</button>
             </>}
         >
             <form id="user-form" noValidate className="space-y-4" onSubmit={e => { e.preventDefault(); setWrong(null); void save(); }}>
@@ -241,10 +255,10 @@ function UserForm({ user, isNew, facilities, onClose }: { user: StaffUser; isNew
                 <Field
                     label={isNew ? say('PIN', 'पिन', 'पिन') : say('New PIN (blank: no change)', 'नया पिन (ख़ाली: कोई बदलाव नहीं)', 'नवीन पिन (रिकामे: बदल नाही)')}
                     htmlFor="user-pin"
-                    hint={say('4 to 6 digits', '4 से 6 अंक', '4 ते 6 अंक')}
+                    hint={say('6 to 8 digits', '6 से 8 अंक', '6 ते 8 अंक')}
                     error={error('pin')}
                 >
-                    <input id="user-pin" className="input w-40" type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ''))} />
+                    <input id="user-pin" className="input w-40" type="password" inputMode="numeric" autoComplete="new-password" maxLength={8} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ''))} />
                 </Field>
                 <div>
                     <label className="flex items-center gap-3 py-1">
@@ -333,14 +347,16 @@ function Centres({ facilities }: { facilities: readonly Facility[] }) {
                                     <tr key={f.id}>
                                         <th scope="row">
                                             <span className="max-sm:text-lg">{shortName(f, language)}</span>
-                                            {!f.isOnline && <span className="block text-sm font-normal text-ink-2">{say('No network connection', 'नेटवर्क कनेक्शन नहीं', 'नेटवर्क जोडणी नाही')}</span>}
+                                            {f.retired
+                                                ? <span className="block text-sm font-normal text-ink-2">{say('No longer in use', 'अब उपयोग में नहीं', 'आता वापरात नाही')}</span>
+                                                : !f.isOnline && <span className="block text-sm font-normal text-ink-2">{say('No network connection', 'नेटवर्क कनेक्शन नहीं', 'नेटवर्क जोडणी नाही')}</span>}
                                         </th>
                                         <td><span className="text-ink-2 sm:hidden">{say('Officer in charge', 'प्रभारी अधिकारी', 'प्रभारी अधिकारी')}: </span>{f.medicalOfficerInCharge}</td>
                                         <td className="whitespace-nowrap"><span className="text-ink-2 sm:hidden">{say('Phone', 'फ़ोन', 'फोन')}: </span>{f.contact}</td>
                                         <td>
                                             <span className="text-ink-2 sm:hidden">{say('Users', 'उपयोगकर्ता', 'वापरकर्ते')}: </span>
                                             {staff.length === 0
-                                                ? <span className="font-medium text-red">{say('Nil', 'शून्य', 'नाही')}</span>
+                                                ? <span className={f.retired ? undefined : 'font-medium text-red'}>{say('Nil', 'शून्य', 'नाही')}</span>
                                                 : staff.map(u => <span key={u.id} className="block">{u.name}, <span className="text-ink-2">{roleName(u.role, language)}</span></span>)}
                                         </td>
                                         <td className="max-sm:mt-2">
@@ -360,21 +376,25 @@ function Centres({ facilities }: { facilities: readonly Facility[] }) {
 
 function CentreForm({ centre, onClose }: { centre: Facility; onClose: () => void }) {
     const say = useSay();
-    const saveFacility = useFacilityStore(s => s.saveFacility);
+    const session = useSession()!;
+    const publishFacility = useFacilityStore(s => s.publishFacility);
     const language = useLanguageStore(s => s.language);
     const [draft, setDraft] = useState(centre);
-    const [wrong, setWrong] = useState<string | null>(null);
+    const [wrong, setWrong] = useState<{ field: 'name' | 'phone' | 'save'; text: string } | null>(null);
+    const [saving, setSaving] = useState(false);
+    const error = (field: NonNullable<typeof wrong>['field']) => (wrong?.field === field ? wrong.text : null);
 
     const save = async () => {
-        const name = draft.name.trim();
-        if (name.length < 3) return setWrong(say('Name is required.', 'नाम आवश्यक है।', 'नाव आवश्यक आहे.'));
-        try {
-            await saveFacility({ ...draft, name });
-            toast.success(say(`${name} saved`, `${name} सहेजा गया`, `${name} जतन केले`));
-            onClose();
-        } catch (e) {
-            setWrong(say(`Not saved. ${(e as Error).message}`, `सहेजा नहीं गया। ${(e as Error).message}`, `जतन झाले नाही. ${(e as Error).message}`));
-        }
+        const name = draft.name.trim(), contact = draft.contact.trim();
+        if (name.length < 3) return setWrong({ field: 'name', text: say('Name is required.', 'नाम आवश्यक है।', 'नाव आवश्यक आहे.') });
+        if (!contact) return setWrong({ field: 'phone', text: say('Phone number is required.', 'फ़ोन नंबर आवश्यक है।', 'फोन क्रमांक आवश्यक आहे.') });
+        setSaving(true);
+        const result = await publishFacility({ ...draft, name, contact }, false, wireOf(session)!);
+        setSaving(false);
+        if (!result.ok) return setWrong({ field: 'save', text: notTaken(result, say) });
+        toast.success(say(`${name} saved on the network`, `${name} नेटवर्क पर सहेजा गया`, `${name} नेटवर्कवर जतन केले`));
+        if (!result.storedHere) toast(notStoredHere(say), { duration: 8000 });
+        onClose();
     };
 
     return (
@@ -383,23 +403,27 @@ function CentreForm({ centre, onClose }: { centre: Facility; onClose: () => void
             onClose={onClose}
             footer={<>
                 <button type="button" className="btn" onClick={onClose}>{say('Cancel', 'रद्द करें', 'रद्द करा')}</button>
-                <button type="submit" form="centre-form" className="btn btn-primary">{say('Save changes', 'बदलाव सहेजें', 'बदल जतन करा')}</button>
+                <button type="submit" form="centre-form" disabled={saving} className="btn btn-primary">{saving ? say('Saving', 'सहेज रहे हैं', 'जतन करत आहे') : say('Save changes', 'बदलाव सहेजें', 'बदल जतन करा')}</button>
             </>}
         >
             <form id="centre-form" noValidate className="space-y-4" onSubmit={e => { e.preventDefault(); setWrong(null); void save(); }}>
-                <Field label={say('Full name', 'पूरा नाम', 'पूर्ण नाव')} htmlFor="centre-name" error={wrong}>
+                <Field label={say('Full name', 'पूरा नाम', 'पूर्ण नाव')} htmlFor="centre-name" error={error('name')}>
                     <input id="centre-name" className="input" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} />
+                </Field>
+                <Field label={say('Full name in Marathi', 'मराठी में पूरा नाम', 'मराठीत पूर्ण नाव')} htmlFor="centre-name-mr">
+                    <input id="centre-name-mr" lang="mr" className="input" value={draft.nameMarathi ?? ''} onChange={e => setDraft({ ...draft, nameMarathi: e.target.value })} />
                 </Field>
                 <Field label={say('Officer in charge', 'प्रभारी अधिकारी', 'प्रभारी अधिकारी')} htmlFor="centre-officer">
                     <input id="centre-officer" className="input" value={draft.medicalOfficerInCharge} onChange={e => setDraft({ ...draft, medicalOfficerInCharge: e.target.value })} />
                 </Field>
-                <Field label={say('Phone', 'फ़ोन', 'फोन')} htmlFor="centre-phone">
+                <Field label={say('Phone', 'फ़ोन', 'फोन')} htmlFor="centre-phone" error={error('phone')}>
                     <input id="centre-phone" className="input" type="tel" value={draft.contact} onChange={e => setDraft({ ...draft, contact: e.target.value })} />
                 </Field>
                 <label className="flex items-center gap-3 py-1">
                     <input type="checkbox" className="h-5 w-5" checked={draft.isOnline} onChange={e => setDraft({ ...draft, isOnline: e.target.checked })} />
                     {say('Network connection available', 'नेटवर्क कनेक्शन उपलब्ध', 'नेटवर्क जोडणी उपलब्ध')}
                 </label>
+                {error('save') && <Notice tone="danger" role="alert">{error('save')}</Notice>}
             </form>
         </Dialog>
     );

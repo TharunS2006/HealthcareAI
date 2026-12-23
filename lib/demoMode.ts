@@ -1,15 +1,17 @@
 /**
  * Sample patients for a presentation on the evaluation build: one arrives every
  * ten seconds, from a fixed list, so a walkthrough can be repeated. Never on by
- * itself, and refused in a production build.
+ * itself, and refused in a production build. They live near the facilities of
+ * the demonstration district; on another district's list, near its first PHC.
  */
 
 import { v4 as uuidv4 } from 'uuid';
 import toast from 'react-hot-toast';
 import { levelWord } from '@/components/ui/Tag';
+import { DEPLOYMENT } from '@/lib/config/deployment';
 import { PRODUCTION } from '@/lib/config/mode';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { placeOf } from '@/lib/data/levels';
+import { facilityById, firstFacilityId, getFacilities } from '@/lib/facilities/directory';
 import { sayNow } from '@/lib/hooks/useSay';
 import { usePatientStore } from '@/stores/patientStore';
 import type { Patient } from '@/types/patient';
@@ -107,16 +109,20 @@ export function startDemoMode(onPatientGenerated?: (p: Patient) => void) {
     const addPatient = async () => {
         const sample = SAMPLES[next % SAMPLES.length];
         // Within a few hundred metres of the health centre in the patient's village.
-        const { lat, lng } = FACILITY_NETWORK.find(f => placeOf(f, 'en') === sample.village)!.location;
+        const facilities = getFacilities();
+        const near = facilities.find(f => placeOf(f, 'en') === sample.village);
+        const home = near ?? facilityById(firstFacilityId('PHC', facilities), facilities);
+        const { lat, lng } = home?.location ?? { lat: 0, lng: 0 };
         next++;
         const digits = () => Math.floor(1000 + Math.random() * 9000);
         const patient: Patient = {
             ...sample,
             id: `p-demo-${uuidv4().slice(0, 6)}`,
             abhaId: `91-${digits()}-${digits()}-${digits()}`,
-            tehsil: 'Sangamner',
-            district: 'Ahilyanagar',
-            state: 'Maharashtra',
+            village: near ? sample.village : home?.tehsil ?? '',
+            tehsil: home?.tehsil ?? '',
+            district: home?.district ?? DEPLOYMENT.district.en,
+            state: DEPLOYMENT.state.en,
             gps: {
                 lat: lat + (Math.random() * 0.004 - 0.002),
                 lng: lng + (Math.random() * 0.004 - 0.002),

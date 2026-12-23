@@ -17,9 +17,9 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuthStore } from '@/stores/authStore';
 import { useDirectoryStore } from '@/stores/directoryStore';
-import { useFacilityStore } from '@/stores/facilityStore';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { useFacilities } from '@/lib/facilities/directory';
 import { DEMO_LOGIN_USER_IDS, DEMO_PIN, type StaffUser } from '@/lib/auth/users';
+import { PIN_PATTERN } from '@/lib/auth/pin';
 import { signInStaff, signInWithStaffId } from '@/lib/auth/signIn';
 import { openVaultForUser } from '@/lib/security/vault';
 import { PRODUCTION } from '@/lib/config/mode';
@@ -57,8 +57,7 @@ function LoginForm() {
     const current = useAuthStore(s => s.session);
     const restored = useSessionRestored();
     const users = useDirectoryStore(s => s.users);
-    const storedFacilities = useFacilityStore(s => s.facilities);
-    const facilities = storedFacilities.length ? storedFacilities : FACILITY_NETWORK;
+    const facilities = useFacilities();
 
     const [role, setRole] = useState<StaffRole>('ANM');
     const [facilityId, setFacilityId] = useState<string>('');
@@ -121,7 +120,8 @@ function LoginForm() {
             return;
         }
         // Keep the account on this device; the relay sends its PIN hash on the
-        // next sync, so the next sign-in here can be offline.
+        // next sync, so the next sign-in here can be offline. This answer carries
+        // no hash, so one the device already holds is kept (stores/directoryStore.ts).
         if (result.mode === 'NETWORK') await useDirectoryStore.getState().ingest(result.user);
         const entered = staffIdPin;
         setStaffIdPin('');
@@ -177,15 +177,15 @@ function LoginForm() {
             toast.error(say('Choose your name', 'अपना नाम चुनें', 'तुमचे नाव निवडा'));
             return;
         }
-        if (!/^\d{4,6}$/.test(pin)) {
-            setError(say('Enter your PIN: 4 to 6 digits.', 'अपना पिन भरें: 4 से 6 अंक।', 'तुमचा पिन भरा: 4 ते 6 अंक.'));
+        if (!PIN_PATTERN.test(pin)) {
+            setError(say('Enter your PIN: 4 to 8 digits.', 'अपना पिन भरें: 4 से 8 अंक।', 'तुमचा पिन भरा: 4 ते 8 अंक.'));
             return;
         }
         void signIn(user, pin);
     };
 
     const quick = DEMO_LOGIN_USER_IDS.map(id => users.find(u => u.id === id)).filter((u): u is StaffUser => Boolean(u && u.active));
-    const pinHint = say('4 to 6 digits', '4 से 6 अंक', '4 ते 6 अंक');
+    const pinHint = say('4 to 8 digits', '4 से 8 अंक', '4 ते 8 अंक');
 
     return (
         <Page>
@@ -240,7 +240,7 @@ function LoginForm() {
                                 autoComplete="off"
                                 value={pin}
                                 onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
-                                maxLength={6}
+                                maxLength={8}
                                 aria-invalid={error ? true : undefined}
                                 className="input max-w-[12rem]"
                             />
@@ -267,7 +267,7 @@ function LoginForm() {
                                 <input id="staff-id" value={staffIdText} onChange={e => setStaffIdText(e.target.value)} autoComplete="username" autoCapitalize="characters" className="input" />
                             </Field>
                             <Field label={say('PIN', 'पिन', 'पिन')} hint={pinHint} htmlFor="staff-id-pin">
-                                <input id="staff-id-pin" type="password" inputMode="numeric" autoComplete="off" value={staffIdPin} onChange={e => setStaffIdPin(e.target.value.replace(/\D/g, ''))} maxLength={6} className="input max-w-[12rem]" />
+                                <input id="staff-id-pin" type="password" inputMode="numeric" autoComplete="off" value={staffIdPin} onChange={e => setStaffIdPin(e.target.value.replace(/\D/g, ''))} maxLength={8} className="input max-w-[12rem]" />
                             </Field>
                             <button type="submit" disabled={busy !== null} className="btn">
                                 {busy === 'staff-id' ? say('Checking', 'जाँच रहे हैं', 'तपासत आहे') : say('Sign in with Staff ID', 'कर्मचारी ID से साइन इन', 'कर्मचारी ID ने साइन इन')}

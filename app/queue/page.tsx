@@ -14,8 +14,8 @@ import { PriorityTag } from '@/components/ui/Tag';
 import { clinicWord, slotWord } from '@/lib/appointments/words';
 import { can, canAccessRoute } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { shortName } from '@/lib/data/levels';
+import { facilityById, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { minutesWaiting, queueStats } from '@/lib/queue/stats';
 import { clockTime } from '@/lib/utils/time';
@@ -43,7 +43,7 @@ export default function QueuePage() {
     useEffect(() => {
         if (session?.facilityId && session.facilityId !== selectedFacilityId) setSelectedFacilityId(session.facilityId);
     }, [session?.facilityId, selectedFacilityId, setSelectedFacilityId]);
-    const facility = FACILITY_NETWORK.find(f => f.id === selectedFacilityId);
+    const facility = facilityById(selectedFacilityId, useFacilities());
     // The doctor a called token is recorded against: the signed-in officer when
     // they are a doctor, otherwise nobody. Never a name made up for the record.
     const callingDoctor = session && (session.role === 'MO' || session.role === 'SPECIALIST') ? session.name : undefined;

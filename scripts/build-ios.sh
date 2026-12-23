@@ -46,7 +46,7 @@ esac
 command -v xcodebuild >/dev/null || { echo "xcodebuild not found: install Xcode 26 or later." >&2; exit 1; }
 : "${NEXT_PUBLIC_MESH_URL:?Set NEXT_PUBLIC_MESH_URL to the relay this app should use}"
 # The smoke-test probe (lib/native/smokeProbe.ts) reports every screen to a test
-# server: CI's test builds only, never an app to ship. A archive build refuses
+# server: CI's test builds only, never an app to ship. An archive build refuses
 # it from the shell, sets it empty so no .env file can set it (Next keeps a
 # variable the shell defines), and checks the export below.
 if [ "$KIND" = archive ]; then
@@ -66,6 +66,7 @@ trap 'rm -rf "$STAGE"' EXIT
 echo "▸ Static export ($MODE) for relay $NEXT_PUBLIC_MESH_URL"
 rsync -a --exclude node_modules --exclude .next --exclude out --exclude android --exclude ios --exclude .git --exclude dist "$REPO/" "$STAGE/"
 ln -s "$REPO/node_modules" "$STAGE/node_modules"
+(cd "$REPO" && npx tsx scripts/verify-district-config.mts >/dev/null) || { echo "config/district.json has problems: run npm run verify:district-config"; exit 1; }
 (cd "$STAGE" && npx next build >"$STAGE/build.log" 2>&1) || { tail -40 "$STAGE/build.log"; exit 1; }
 if grep -q __nalamProbe "$STAGE/out/index.html"; then
     if [ "$KIND" = archive ]; then

@@ -139,7 +139,7 @@ const DB = await import('../lib/db');
 const V = await import('../lib/security/vault');
 // Sections 1–12 are a production build's rules: no shared evaluation copy (section 13 is the evaluation build's).
 V.setEvaluationCopiesForTests(false);
-const { SEED_PATIENTS } = await import('../lib/data/facilities');
+const SEED_PATIENTS = (await import('../lib/data/facilities')).seedPatients();
 const { openDB } = await import('idb');
 
 const PIN = '2468';
@@ -334,7 +334,7 @@ check('a queued change that will not open is marked so, beside its ciphertext, a
 check('…and its upload status is unknown, never "uploaded"', (await uploadStatusOf('REFERRAL', 'REF-BROKEN')) === 'UNKNOWN');
 check('…nor counted in the "waiting to upload" figure', (await DB.getSyncQueueDepth()) === overviewAfter.pending + overviewAfter.blocked);
 await rawPut('queue', { ...sealed, id: 'q-broken' });
-check('a restore leaves a held record that will not open as it is', !(await DB.restoreQueueEntry({ id: 'q-broken', facilityId: 'phc-bhamragad' } as never)) && (await raw('queue', 'q-broken'))?._ct === sealed._ct);
+check('a restore leaves a held record that will not open as it is', !(await DB.restoreFacilityRecord('queue', { id: 'q-broken', facilityId: 'phc-bhamragad' } as never, async () => true)) && (await raw('queue', 'q-broken'))?._ct === sealed._ct);
 {
     const d = await openDB('nalammesh-rural-db');
     await d.delete('syncQueue', 'referral:REF-BROKEN');
@@ -609,7 +609,7 @@ check('the device moves on as before: a district officer starts it over, then th
 
 print('\n14. LOCKED ARRIVALS');
 const { useReferralStore } = await import('../stores/referralStore');
-const { SEED_REFERRALS } = await import('../lib/data/referralSeed');
+const SEED_REFERRALS = (await import('../lib/data/referralSeed')).seedReferrals();
 const { REFERRALS_PUSHED_KEY } = await import('../lib/sync/syncPoints');
 const seedReferral = SEED_REFERRALS.find(r => r.timeline.length > 0)!;
 // Accepted here while the relay was out of reach: one step more than the mesh has.

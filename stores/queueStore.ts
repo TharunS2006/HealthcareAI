@@ -6,12 +6,13 @@
 import { create } from 'zustand';
 import { QueueEntry } from '@/types/facility';
 import { getQueueEntries, saveQueueEntry, updateQueueStatus } from '@/lib/db';
-import { queueQueueEntry } from '@/lib/sync/outbox';
 import toast from 'react-hot-toast';
 import { sayNow } from '@/lib/hooks/useSay';
+import { firstFacilityId } from '@/lib/data/facilities';
+import { changeStamp } from '@/lib/sync/clock';
 
 /** The token as changed now: stamped, so the district service and a restoring device keep the newest copy. */
-const stamped = (entry: QueueEntry): QueueEntry => ({ ...entry, updatedAt: new Date().toISOString() });
+const stamped = (entry: QueueEntry): QueueEntry => ({ ...entry, updatedAt: changeStamp() });
 
 interface QueueStore {
     queue: QueueEntry[];
@@ -34,7 +35,9 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
     queue: [],
     currentServing: null,
     isLoading: false,
-    selectedFacilityId: 'phc-bhamragad',
+    // Until a session names its facility (the queue page sets it): this
+    // build's first PHC, not a demo id another district's list lacks.
+    selectedFacilityId: firstFacilityId('PHC'),
 
     setSelectedFacilityId: (facilityId: string) => {
         set({ selectedFacilityId: facilityId });
@@ -61,8 +64,6 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
         }));
         try {
             await saveQueueEntry(entry);
-            // Also at the district service, so the day's queue outlives this device.
-            void queueQueueEntry(entry);
             toast.success(sayNow(`Token ${entry.tokenNumber} issued: ${entry.patientName}`, `टोकन ${entry.tokenNumber} जारी: ${entry.patientName}`, `टोकन ${entry.tokenNumber} दिला: ${entry.patientName}`));
         } catch (error) {
             console.error('Failed to save queue entry:', error);
@@ -98,9 +99,9 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
         // patient again, or skips one who was never marked seen.
         try {
             if (currentServing) {
-                void queueQueueEntry(await updateQueueStatus(currentServing.id, 'COMPLETED'));
+                await updateQueueStatus(currentServing.id, 'COMPLETED');
             }
-            void queueQueueEntry(await updateQueueStatus(nextPatient.id, 'IN_CONSULTATION', doctorName));
+            await updateQueueStatus(nextPatient.id, 'IN_CONSULTATION', doctorName);
         } catch (error) {
             console.error('Failed to advance the queue:', error);
             toast.error(sayNow('Next token not called. The queue is unchanged. Try again.', 'अगला टोकन नहीं बुलाया गया। कतार में कोई बदलाव नहीं। फिर प्रयास करें।', 'पुढील टोकन बोलावला गेला नाही. रांगेत बदल नाही. पुन्हा प्रयत्न करा.'));
@@ -144,7 +145,6 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
         try {
             const raised = stamped({ ...entry, priority: 'EMERGENCY' });
             await saveQueueEntry(raised);
-            void queueQueueEntry(raised);
             toast.success(sayNow(`Token ${entry.tokenNumber} given priority: emergency`, `टोकन ${entry.tokenNumber} को प्राथमिकता: आपातकाल`, `टोकन ${entry.tokenNumber} ला प्राधान्य: आपत्कालीन`));
         } catch (error) {
             console.error('Failed to apply priority override:', error);
@@ -162,7 +162,6 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
         try {
             const raised = stamped({ ...entry, priority });
             await saveQueueEntry(raised);
-            void queueQueueEntry(raised);
             return true;
         } catch (error) {
             console.error('Failed to raise queue priority:', error);
@@ -187,7 +186,7 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
         }));
 
         try {
-            void queueQueueEntry(await updateQueueStatus(id, status));
+            await updateQueueStatus(id, status);
         } catch (error) {
             console.error('Failed to update queue entry status:', error);
             set({ queue: previousQueue, currentServing: previousServing });

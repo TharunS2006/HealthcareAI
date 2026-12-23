@@ -8,9 +8,11 @@ import { savePatient, getAllPatients, getPatient, getUnsyncedPatients, resetToDe
 import { PRODUCTION } from '@/lib/config/mode';
 import { queuePatient } from '@/lib/sync/outbox';
 import { PATIENT_SYNC_KEY } from '@/lib/sync/syncPoints';
-import { isNewerPatient, stampChange } from '@/lib/sync/patientVersion';
+import { stampChange } from '@/lib/sync/patientVersion';
+import { mergePatients } from '@/lib/sync/patientMerge';
+import { clockProblem, noteServerTime } from '@/lib/sync/clock';
 import { useAuthStore } from '@/stores/authStore';
-import { onVaultChange } from '@/lib/security/vault';
+import { onVaultChange, VaultLockedError } from '@/lib/security/vault';
 import toast from 'react-hot-toast';
 import { sayNow } from '@/lib/hooks/useSay';
 
@@ -35,6 +37,50 @@ interface PatientStore {
 let unsubscribeSession: (() => void) | undefined;
 /** The same, for this device's records opening (lib/security/vault.ts). */
 let unsubscribeVault: (() => void) | undefined;
+
+/** What storing a catch-up batch needs from the device; a parameter so scripts/verify-sync-cursors.mts can make a save fail. */
+export interface CatchUpStorage {
+    /** This device's copy, on screen or stored. */
+    held: (id: string) => Promise<Patient | undefined>;
+    save: (patient: Patient) => Promise<void>;
+    /** A record combined from two copies goes out like an edit made here. */
+    sendOn: (patient: Patient) => void;
+    writeCursor: (userId: string, serverTime: number) => void;
+}
+
+/**
+ * Merge a catch-up batch into this device. The user's cursor moves to the
+ * relay's time only when every record that needed saving was saved: one that
+ * failed (storage full, the records locked) is asked for again at the next
+ * catch-up rather than skipped for good. An empty batch moves it, as there is
+ * nothing to miss.
+ */
+export async function storeCatchUpBatch(
+    data: { patients?: Patient[]; serverTime?: number; userId?: string } | undefined,
+    storage: CatchUpStorage
+): Promise<{ applied: number; failed: number; cursorMoved: boolean }> {
+    const incoming = Array.isArray(data?.patients) ? data.patients : [];
+    let applied = 0;
+    let failed = 0;
+    for (const patient of incoming) {
+        try {
+            // Merged, not replaced: an entry either copy has is kept (lib/sync/patientMerge.ts).
+            const merged = mergePatients(await storage.held(patient.id), patient);
+            if (!merged.changed) continue;
+            await storage.save(merged.combined ? { ...merged.patient, isSynced: false } : merged.patient);
+            if (merged.combined) storage.sendOn(merged.patient);
+            applied++;
+        } catch (err) {
+            failed++;
+            console.error('Catch-up sync: failed to persist', patient.id, err);
+        }
+    }
+    // Filed under the user the relay says the batch was for — never under nobody.
+    const { userId, serverTime } = data ?? {};
+    if (failed > 0 || !userId || typeof serverTime !== 'number') return { applied, failed, cursorMoved: false };
+    storage.writeCursor(userId, serverTime);
+    return { applied, failed, cursorMoved: true };
+}
 
 export const usePatientStore = create<PatientStore>((set, get) => ({
     patients: [],
@@ -77,41 +123,30 @@ export const usePatientStore = create<PatientStore>((set, get) => ({
                 socket.emit('sync:request', { since: readLastSync(session.userId) });
             };
 
+            /** A record this device combined from two copies goes out like an edit made here. */
+            const sendOn = (patient: Patient) => {
+                socket.emit('patient:sync', patient);
+                void queuePatient(patient);
+            };
+
             socket.off('sync:batch');
             socket.on('sync:batch', async (data: { patients: Patient[]; serverTime?: number; userId?: string }) => {
-                const incoming = Array.isArray(data?.patients) ? data.patients : [];
-                const fileUnder = (t: number | undefined) => {
-                    if (data?.userId && typeof t === 'number') writeLastSync(data.userId, t);
-                };
-                if (incoming.length === 0) {
-                    fileUnder(data?.serverTime);
-                    return;
-                }
+                // The relay's clock, so this device's changes are stamped on it (lib/sync/clock.ts).
+                noteServerTime(data?.serverTime);
+                const wrongClock = clockProblem(sayNow);
+                if (wrongClock) toast.error(wrongClock, { id: 'device-clock', duration: 12000 });
 
-                let applied = 0;
-                let failed = 0;
-                for (const patient of incoming) {
-                    try {
-                        // Against the stored copy too: the screen may not have loaded it yet.
-                        const existing = get().patients.find(p => p.id === patient.id) ?? (await getPatient(patient.id));
-                        // Same last-write-wins guard the live path uses.
-                        if (!isNewerPatient(patient, existing)) continue;
-                        await savePatient(patient);
-                        applied++;
-                    } catch (err) {
-                        failed++;
-                        console.error('Catch-up sync: failed to persist', patient.id, err);
-                    }
-                }
-
+                const { applied } = await storeCatchUpBatch(data, {
+                    // Against the stored copy too: the screen may not have loaded it yet.
+                    held: async id => get().patients.find(p => p.id === id) ?? (await getPatient(id)),
+                    save: savePatient,
+                    sendOn,
+                    writeCursor: writeLastSync,
+                });
                 if (applied > 0) {
                     await get().loadPatients();
                     toast.success(sayNow(`Records received from other devices: ${applied}`, `अन्य डिवाइसों से प्राप्त रिकॉर्ड: ${applied}`, `इतर उपकरणांवरून प्राप्त नोंदी: ${applied}`));
                 }
-                // A record that could not be stored (storage full, the records
-                // locked) must come again: the cursor moves only past a batch
-                // that was kept whole.
-                if (failed === 0) fileUnder(data?.serverTime);
             });
 
             socket.off('connect', requestCatchUp);
@@ -135,14 +170,19 @@ export const usePatientStore = create<PatientStore>((set, get) => ({
                 // Only a newer copy is kept — on screen and on disk alike, so a
                 // reload cannot bring back an older copy the screen refused.
                 const held = get().patients.find(p => p.id === patient.id) ?? (await getPatient(patient.id).catch(() => undefined));
-                if (!isNewerPatient(patient, held)) return;
+                const merged = mergePatients(held, patient);
+                if (!merged.changed) return;
+                const kept = merged.combined ? { ...merged.patient, isSynced: false } : merged.patient;
                 try {
-                    await savePatient(patient);
+                    await savePatient(kept);
                 } catch (err) {
                     console.error('Live sync: failed to persist', patient.id, err);
                     return;
                 }
-                set(state => ({ patients: [patient, ...state.patients.filter(p => p.id !== patient.id)] }));
+                // Both copies had something the other lacked: the combined record
+                // is new to everyone else, the relay and the district service included.
+                if (merged.combined) sendOn(kept);
+                set(state => ({ patients: [kept, ...state.patients.filter(p => p.id !== kept.id)] }));
                 // No name: this pops up unasked, and the waiting-room screen may be showing.
                 toast.success(sayNow('Patient record updated from another device', 'दूसरे डिवाइस से मरीज़ का रिकॉर्ड अद्यतन हुआ', 'दुसऱ्या उपकरणावरून रुग्णाची नोंद अद्ययावत झाली'));
             });
@@ -227,7 +267,10 @@ export const usePatientStore = create<PatientStore>((set, get) => ({
             set({ patients, isLoading: false });
             await get().refreshUnsyncedCount();
         } catch (error) {
-            console.error('Failed to load patients:', error);
+            // Locked is no fault: the lock screen says so, and they load when the
+            // records open (initSocket). A public page such as /emergency is
+            // drawn, and asks for them, before that.
+            if (!(error instanceof VaultLockedError)) console.error('Failed to load patients:', error);
             set({ isLoading: false });
         }
     },

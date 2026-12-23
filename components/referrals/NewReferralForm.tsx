@@ -13,23 +13,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import FacilityAvailabilityList from '@/components/capacity/FacilityAvailabilityList';
+import FacilityListStamp from '@/components/facilities/FacilityListStamp';
 import VitalInput from '@/components/opd/VitalInput';
 import DataConsentFields from '@/components/shared/DataConsentFields';
 import { Segmented } from '@/components/ui/Choice';
 import Field, { FieldGroup } from '@/components/ui/Field';
 import { Notice } from '@/components/ui/Page';
 import { priorityWord } from '@/components/ui/Tag';
-import { defaultReferralTarget, referralTargets } from '@/lib/capacity/availability';
 import { requirementsFor } from '@/lib/capacity/requirements';
 import { useAvailability } from '@/lib/capacity/useAvailability';
 import { buildConsent, consentProblems, EMPTY_CONSENT, type ConsentDraft } from '@/lib/consent/dataConsent';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { referralChoices, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { REFERRAL_TIMING } from '@/lib/referrals/config';
 import { TRANSPORT_MODES, transportWord } from '@/lib/referrals/words';
 import { remarks } from '@/lib/utils/sentences';
 import type { StaffSession } from '@/stores/authStore';
-import { useFacilityStore } from '@/stores/facilityStore';
 import { useLanguageStore } from '@/stores/languageStore';
 import { usePatientStore } from '@/stores/patientStore';
 import { useReferralStore } from '@/stores/referralStore';
@@ -85,8 +84,8 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
     const loadPatients = usePatientStore(s => s.loadPatients);
     const addPatient = usePatientStore(s => s.addPatient);
     const updatePatient = usePatientStore(s => s.updatePatient);
-    const stored = useFacilityStore(s => s.facilities);
-    const facilities = stored.length ? stored : FACILITY_NETWORK;
+    // This device's list, which OPD and the emergency screen choose from too.
+    const facilities = useFacilities();
     const availabilityOf = useAvailability();
 
     useEffect(() => {
@@ -145,16 +144,16 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
         [reason, priority, spo2, pulse, pregnant, ageNum]
     );
 
-    const options = useMemo(() => {
-        if (!origin) return [];
-        return referralTargets(requirements, origin, facilities, availabilityOf);
-    }, [origin, facilities, requirements, availabilityOf]);
+    const { options, suggested } = useMemo(
+        () => referralChoices(requirements, origin, availabilityOf, facilities),
+        [origin, facilities, requirements, availabilityOf]
+    );
 
     // Default to the parent facility unless it cannot take this patient.
     useEffect(() => {
         if (targetId && options.some(o => o.facility.id === targetId)) return;
-        setTargetId((origin && defaultReferralTarget(options, origin))?.facility.id ?? '');
-    }, [options, targetId, origin]);
+        setTargetId(suggested?.facility.id ?? '');
+    }, [options, suggested, targetId]);
 
     const submit = async () => {
         setError(null);
@@ -372,6 +371,7 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
                     onSelect={setTargetId}
                     emptyText={say('No higher facility available.', 'उच्च स्तर का कोई केंद्र उपलब्ध नहीं।', 'वरिष्ठ संस्था उपलब्ध नाही.')}
                 />
+                <FacilityListStamp className="mt-1.5" />
                 <Field className="mt-4 max-w-xs" label={say('Transport', 'वाहन', 'वाहतूक')} htmlFor="nr-transport">
                     <select id="nr-transport" value={transport} onChange={e => setTransport(e.target.value as ReferralRecord['transportMode'])} className="input">
                         {TRANSPORT_MODES.map(mode => <option key={mode} value={mode}>{transportWord(mode, language)}{mode === 'AMBULANCE_102' && say(' (mothers and babies)', ' (माँ और बच्चे)', ' (माता व बालके)')}</option>)}

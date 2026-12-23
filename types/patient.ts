@@ -38,6 +38,17 @@ export interface Vitals {
     isPregnant?: boolean;
     gestationalWeeks?: number;
     childAgeMonths?: number;
+    /**
+     * Age in completed years, so pulse, breathing and blood pressure are judged
+     * against limits for the patient's age (lib/triage/readings.ts vitalLimits).
+     */
+    ageYears?: number;
+    /**
+     * Readings the worker could not take (no working oximeter, no cuff that
+     * fits). Such a reading is absent — `spo2` is 0, the others are left out —
+     * and triage can then never come out GREEN on the vitals alone.
+     */
+    notMeasured?: Array<'spo2' | 'bloodPressure' | 'respiratoryRate'>;
     /** Danger signs the worker ticked (lib/triage/dangerSigns.ts). */
     dangerSigns?: import('@/lib/triage/dangerSigns').DangerSignId[];
 }
@@ -211,7 +222,7 @@ export interface MeshNode {
 export interface SyncQueueItem {
     id: string;
     patientId: string;
-    entityType?: 'PATIENT' | 'VISIT' | 'REFERRAL' | 'QUEUE' | 'MEDICINE' | 'APPOINTMENT';
+    entityType?: 'PATIENT' | 'VISIT' | 'REFERRAL' | 'QUEUE' | 'APPOINTMENT' | 'MEDICINE' | 'DIAGNOSTIC' | 'MAINTENANCE' | 'RESOURCES';
     data: any;
     retryCount: number;
     /**

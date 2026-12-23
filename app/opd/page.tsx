@@ -7,6 +7,9 @@
  * left over from the last one is a careless press away from being saved
  * against the wrong person. What the worker typed becomes vital signs in
  * lib/triage/intake.ts, which refuses to invent a reading that was not taken.
+ *
+ * A new record that looks like one already on this device is not saved until
+ * the worker has said whether it is the same person (lib/patients/duplicates.ts).
  */
 
 'use client';
@@ -14,11 +17,11 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { v4 as uuidv4 } from 'uuid';
 import TriageSlip from '@/components/opd/TriageSlip';
-import VitalInput, { SeverityNote } from '@/components/opd/VitalInput';
+import VitalInput, { NotMeasured, SeverityNote } from '@/components/opd/VitalInput';
 import WaitingNow, { WaitingCount } from '@/components/opd/WaitingNow';
 import DataConsentFields, { ConsentOnRecord } from '@/components/shared/DataConsentFields';
+import DraftTranslationNotice from '@/components/shared/DraftTranslationNotice';
 import RestoreRecords from '@/components/shared/RestoreRecords';
 import { Segmented } from '@/components/ui/Choice';
 import Field, { FieldGroup } from '@/components/ui/Field';
@@ -27,20 +30,21 @@ import { Notice, Page, PageHead, Section } from '@/components/ui/Page';
 import { TriageTag } from '@/components/ui/Tag';
 import { can } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
-import { defaultReferralTarget, referralTargets } from '@/lib/capacity/availability';
 import { requirementsFor } from '@/lib/capacity/requirements';
 import { useAvailability } from '@/lib/capacity/useAvailability';
 import { DEPLOYMENT } from '@/lib/config/deployment';
 import { PRODUCTION } from '@/lib/config/mode';
 import { buildConsent, consentProblems, consentStatus, EMPTY_CONSENT, type ConsentDraft } from '@/lib/consent/dataConsent';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { shortName } from '@/lib/data/levels';
-import { useSay } from '@/lib/hooks/useSay';
+import { referralChoices, useFacilities } from '@/lib/facilities/directory';
+import { useSay, type Say } from '@/lib/hooks/useSay';
 import { useVoiceInput } from '@/lib/hooks/useVoiceInput';
+import { newPatientId, newQueueEntryId } from '@/lib/ids';
+import { likelyDuplicates, normalisePhone, searchPatients, type DuplicateMatch, type DuplicateReason } from '@/lib/patients/duplicates';
 import { applyReview, type TriageReview } from '@/lib/pilot/triageReview';
 import { nextTokenNumber } from '@/lib/queue/token';
 import { dangerSignsFor } from '@/lib/triage/dangerSigns';
-import { EMPTY_INTAKE, readIntake, type Avpu, type IntakeDraft } from '@/lib/triage/intake';
+import { EMPTY_INTAKE, readIntake, type Avpu, type IntakeDraft, type Unmeasurable } from '@/lib/triage/intake';
 import { classifyTriage, type TriageResult } from '@/lib/triage/model';
 import { consciousnessSeverity, pressureSeverity, severityOf } from '@/lib/triage/readings';
 import { recordNumber } from '@/lib/utils/recordNumber';
@@ -52,6 +56,16 @@ import type { QueueEntry } from '@/types/facility';
 import type { Patient, ReferralRecord, TriageStatus } from '@/types/patient';
 
 const num = (text: string) => (text.trim() === '' ? undefined : Number(text));
+
+/** As many records as the search lists. */
+const FOUND = 8;
+
+const matched = (why: DuplicateReason, say: Say): string => ({
+    ABHA: say('Same ABHA number', 'ABHA नंबर समान', 'ABHA क्रमांक सारखा'),
+    PHONE_AND_NAME: say('Same phone number, similar name', 'फ़ोन नंबर समान, नाम मिलता-जुलता', 'फोन क्रमांक सारखा, नाव मिळतेजुळते'),
+    PHONE_AND_AGE: say('Same phone number, sex and age', 'फ़ोन नंबर, लिंग और आयु समान', 'फोन क्रमांक, लिंग व वय सारखे'),
+    NAME_AND_VILLAGE: say('Similar name; same sex, age and village', 'नाम मिलता-जुलता; लिंग, आयु और गाँव समान', 'नाव मिळतेजुळते; लिंग, वय व गाव सारखे'),
+})[why];
 
 /** Evaluation builds only: "Fill the form" in the demo tools opens this page with ?demo=1. */
 function FilledForDemo({ fill }: { fill: () => void }) {
@@ -76,7 +90,8 @@ export default function OPDPage() {
     // The patient is registered at the signed-in worker's own centre, and any
     // referral is raised from it.
     const session = useSession();
-    const facility = FACILITY_NETWORK.find(f => f.id === session?.facilityId);
+    const facilities = useFacilities();
+    const facility = facilities.find(f => f.id === session?.facilityId);
     const facilityId = facility?.id;
     const availabilityOf = useAvailability();
 
@@ -101,6 +116,8 @@ export default function OPDPage() {
 
     const [draft, setDraft] = useState<IntakeDraft>(EMPTY_INTAKE);
     const setField = <K extends keyof IntakeDraft>(field: K, value: IntakeDraft[K]) => setDraft(d => ({ ...d, [field]: value }));
+    const unmeasured = draft.unmeasured ?? [];
+    const setUnmeasured = (reading: Unmeasurable) => (on: boolean) => setField('unmeasured', on ? [...unmeasured, reading] : unmeasured.filter(r => r !== reading));
 
     const { isListening, isSupported, isTranscribing, engine, error: voiceError, transcript, startListening, stopListening } = useVoiceInput();
     useEffect(() => {
@@ -109,6 +126,8 @@ export default function OPDPage() {
 
     const [busy, setBusy] = useState(false);
     const [problems, setProblems] = useState<string[]>([]);
+    /** Records on this device that may be the person on the form. */
+    const [alike, setAlike] = useState<DuplicateMatch[]>([]);
     const [done, setDone] = useState<{ result: TriageResult; token: string; patient: Patient; referral: ReferralRecord | null } | null>(null);
     // The clinician's own triage for this patient (lib/pilot/triageReview.ts).
     const [review, setReview] = useState<TriageReview | null>(null);
@@ -121,7 +140,7 @@ export default function OPDPage() {
     const clear = () => {
         setPatientId(''); setName(''); setAgeText(''); setGender(null); setPhone(''); setVillage('');
         setAbhaId(''); setAadhaarLast4(''); setSearch(''); setFound(null); setDraft(EMPTY_INTAKE);
-        setConsentDraft({ ...EMPTY_CONSENT, language }); setProblems([]); setDone(null); setReview(null);
+        setConsentDraft({ ...EMPTY_CONSENT, language }); setProblems([]); setAlike([]); setDone(null); setReview(null);
         window.scrollTo({ top: 0 });
     };
 
@@ -140,31 +159,36 @@ export default function OPDPage() {
         setConsentDraft({ ...EMPTY_CONSENT, basis: 'CONSENT', language });
     };
 
-    /** Who they are, not how they were last time: today's vital signs are measured today. */
-    const pick = (p: Patient) => {
+    const identify = (p: Patient) => {
         setPatientId(p.id); setName(p.name); setAgeText(String(p.age)); setGender(p.gender); setPhone(p.phone || '');
         setVillage(p.village || ''); setAbhaId(p.abhaId || ''); setAadhaarLast4(p.aadhaarLast4 || '');
+        setFound(null); setSearch(''); setProblems([]); setAlike([]);
+    };
+
+    /** Who they are, not how they were last time: today's vital signs are measured today. */
+    const pick = (p: Patient) => {
+        identify(p);
         setDraft({ ...EMPTY_INTAKE, pregnant: Boolean(p.vitals?.isPregnant) });
         setConsentDraft({ ...EMPTY_CONSENT, language });
-        setFound(null); setSearch(''); setProblems([]);
+    };
+
+    /** The person on the form turns out to be registered already. What was measured today stays. */
+    const samePerson = (p: Patient) => {
+        identify(p);
+        toast.success(say(`Record opened: ${p.name}. Run triage again.`, `रिकॉर्ड खोला गया: ${p.name}। ट्राइएज फिर करें।`, `नोंद उघडली: ${p.name}. ट्राइएज पुन्हा करा.`));
     };
 
     // A scanned wristband types the record's id and presses Enter. Two people
     // can share a name, so more than one match is shown to choose from.
     const find = (e: React.FormEvent) => {
         e.preventDefault();
-        const q = search.trim().toLowerCase();
-        if (!q) return;
-        const numbered = patients.filter(p => recordNumber(p.id).toLowerCase() === q);
-        const exact = patients.find(p => p.id.toLowerCase() === q || p.abhaId?.toLowerCase() === q) ?? (numbered.length === 1 ? numbered[0] : undefined);
-        const matches = exact ? [exact] : patients.filter(p => [p.name, p.abhaId, p.id].some(text => text?.toLowerCase().includes(q)));
+        const matches = searchPatients(search, patients, FOUND + 1);
         if (matches.length === 1) pick(matches[0]);
         else setFound(matches);
     };
 
-    const runTriage = (e: React.FormEvent) => {
-        e.preventDefault();
-
+    /** `others`: records the worker has said belong to someone else. */
+    const register = (others: readonly string[] = []) => {
         // Nothing is registered or triaged until the record is complete and
         // plausible (lib/triage/intake.ts).
         const age = Number(ageText);
@@ -174,12 +198,21 @@ export default function OPDPage() {
         if (ageText.trim() === '' || !Number.isInteger(age) || age < 0 || age > 120) missing.push(say('Age, a whole number from 0 to 120', 'आयु, 0 से 120 तक पूरी संख्या', 'वय, 0 ते 120 मधील पूर्ण संख्या'));
         if (!gender) missing.push(say('Sex', 'लिंग', 'लिंग'));
         if (!village.trim()) missing.push(say('Village', 'गाँव', 'गाव'));
-        const intake = readIntake(draft, language);
+        if (phone.trim() && !normalisePhone(phone)) missing.push(say('Phone number, 10 digits', 'फ़ोन नंबर, 10 अंक', 'फोन क्रमांक, 10 अंक'));
+        const intake = readIntake(draft, Number.isInteger(age) ? age : undefined, language);
         missing.push(...intake.problems.map(p => p.message));
         // The data notice: once per patient, recorded with the registration.
         if (!consentOnFile) missing.push(...consentProblems(consentDraft, Number.isInteger(age) ? age : undefined, true, language));
         setProblems(missing);
+        setAlike([]);
         if (missing.length > 0 || !intake.vitals || !facility || !gender) return;
+
+        // A second record for one person splits their history.
+        if (!patientId) {
+            const similar = likelyDuplicates({ name, age, gender, phone, village, abhaId }, patients).filter(match => !others.includes(match.patient.id));
+            setAlike(similar);
+            if (similar.length > 0) return;
+        }
 
         const vitals = intake.vitals;
         const patientGender = gender;
@@ -194,7 +227,7 @@ export default function OPDPage() {
             const queue = useQueueStore.getState().queue;
             const token = nextTokenNumber(queue, facility.id, prefix);
 
-            const id = patientId || `PAT-${uuidv4().substring(0, 8).toUpperCase()}`;
+            const id = patientId || newPatientId();
             // A returning patient keeps their history (visits, high-risk flags,
             // earlier triage reviews, consent) with today's details on top. Only
             // an earlier episode's transport state is dropped.
@@ -207,7 +240,7 @@ export default function OPDPage() {
                 name: name.trim(),
                 age,
                 gender: patientGender,
-                phone,
+                phone: phone.trim(),
                 village: village.trim(),
                 // Where the registering centre is; the patient's own address
                 // is the village above.
@@ -249,7 +282,7 @@ export default function OPDPage() {
             }
 
             const entry: QueueEntry = {
-                id: `Q-${uuidv4().substring(0, 6)}`,
+                id: newQueueEntryId(),
                 tokenNumber: token,
                 sequence: queue.length + 1,
                 patientId: id,
@@ -277,11 +310,8 @@ export default function OPDPage() {
                 const bp = vitals.bloodPressure;
                 // What the receiving doctor reads: the complaint, what was found, and the two
                 // readings everyone asks for. In English, as the rest of the shared record.
-                const reason = [vitals.injuryType?.trim().replace(/[.\s]+$/, ''), result.reasoning.replace(/\.$/, ''), `SpO2 ${vitals.spo2}%, BP ${bp ? `${bp.systolic}/${bp.diastolic}` : 'not measured'}`].filter(Boolean).join('. ');
-                const parent = defaultReferralTarget(
-                    referralTargets(requirementsFor({ reason, priority: 'EMERGENCY', vitals, patientAge: age }), facility, FACILITY_NETWORK, availabilityOf),
-                    facility
-                )?.facility;
+                const reason = [vitals.injuryType?.trim().replace(/[.\s]+$/, ''), result.reasoning.replace(/\.$/, ''), `SpO2 ${vitals.spo2 > 0 ? `${vitals.spo2}%` : 'not measured'}, BP ${bp ? `${bp.systolic}/${bp.diastolic}` : 'not measured'}`].filter(Boolean).join('. ');
+                const parent = referralChoices(requirementsFor({ reason, priority: 'EMERGENCY', vitals, patientAge: age }), facility, availabilityOf, facilities).suggested?.facility;
                 if (session && parent && can(session.role, 'referral:create')) {
                     const raised = await createReferral(
                         {
@@ -348,6 +378,10 @@ export default function OPDPage() {
 
     const optional = say('optional', 'वैकल्पिक', 'ऐच्छिक');
     const signs = dangerSignsFor({ pregnant: draft.pregnant, child: draft.child });
+    // The marks beside the readings use the limits triage will use for this age.
+    const who = { ageYears: num(ageText), childAgeMonths: draft.child ? num(draft.childAgeMonths) : undefined };
+    const sexOf = (p: Patient) => (p.gender === 'F' ? say('female', 'महिला', 'स्त्री') : p.gender === 'M' ? say('male', 'पुरुष', 'पुरुष') : say('other', 'अन्य', 'इतर'));
+    const numberOf = (p: Patient) => say(`Registration no. ${recordNumber(p.id)}`, `पंजीकरण सं. ${recordNumber(p.id)}`, `नोंदणी क्र. ${recordNumber(p.id)}`);
 
     return (
         <Page>
@@ -374,31 +408,37 @@ export default function OPDPage() {
                         </Notice>
                     ) : (
                         <form role="search" onSubmit={find} className="filters mb-5">
-                            <label htmlFor="opd-search" className="label">{say('Search registered patients: name, ABHA number or registration no.', 'पंजीकृत मरीज़ खोजें: नाम, ABHA नंबर या पंजीकरण सं.', 'नोंदणीकृत रुग्ण शोधा: नाव, ABHA क्रमांक किंवा नोंदणी क्र.')}</label>
+                            <label htmlFor="opd-search" className="label">{say('Search registered patients: name, phone, village, ABHA number or registration no.', 'पंजीकृत मरीज़ खोजें: नाम, फ़ोन, गाँव, ABHA नंबर या पंजीकरण सं.', 'नोंदणीकृत रुग्ण शोधा: नाव, फोन, गाव, ABHA क्रमांक किंवा नोंदणी क्र.')}</label>
                             <div className="flex max-w-[30rem]">
-                                <input id="opd-search" type="search" value={search} onChange={e => { setSearch(e.target.value); setFound(null); }} className="input rounded-r-none" />
+                                <input id="opd-search" type="search" minLength={2} value={search} onChange={e => { setSearch(e.target.value); setFound(null); }} className="input rounded-r-none" />
                                 <button type="submit" className="btn -ml-px rounded-l-none">{say('Search', 'खोजें', 'शोधा')}</button>
                             </div>
                             <div role="status">
                                 {found?.length === 0 && <p className="mt-2 text-sm text-ink-2">{say('No record found on this device.', 'इस डिवाइस पर कोई रिकॉर्ड नहीं मिला।', 'या उपकरणावर नोंद आढळली नाही.')}</p>}
                                 {found && found.length > 1 && (
-                                    <ul className="mt-3 max-w-[30rem] divide-y divide-line border border-brand-line bg-page">
-                                        {found.slice(0, 6).map(p => (
-                                            <li key={p.id}>
-                                                <button type="button" onClick={() => pick(p)} className="flex w-full items-baseline justify-between gap-4 px-3 py-2 text-left hover:bg-brand-tint">
-                                                    <span className="link font-semibold">{p.name}</span>
-                                                    <span className="text-sm text-ink-2">{p.age}, {p.village || recordNumber(p.id)}</span>
-                                                </button>
-                                            </li>
-                                        ))}
-                                    </ul>
+                                    <>
+                                        <ul className="mt-3 max-w-[30rem] divide-y divide-line border border-brand-line bg-page">
+                                            {found.slice(0, FOUND).map(p => (
+                                                <li key={p.id}>
+                                                    <button type="button" onClick={() => pick(p)} className="w-full px-3 py-2 text-left hover:bg-brand-tint">
+                                                        <span className="flex items-baseline justify-between gap-4">
+                                                            <span className="link font-semibold">{p.name}</span>
+                                                            <span className="shrink-0 text-sm">{p.age}, {sexOf(p)}</span>
+                                                        </span>
+                                                        <span className="block text-sm text-ink-2">{[p.village, p.phone, numberOf(p)].filter(Boolean).join(', ')}</span>
+                                                    </button>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                        {found.length > FOUND && <p className="mt-2 text-sm text-ink-2">{say(`First ${FOUND} records shown. Enter the full name or the phone number.`, `पहले ${FOUND} रिकॉर्ड दिखाए गए हैं। पूरा नाम या फ़ोन नंबर लिखें।`, `पहिल्या ${FOUND} नोंदी दाखवल्या आहेत. पूर्ण नाव किंवा फोन क्रमांक लिहा.`)}</p>}
+                                    </>
                                 )}
                             </div>
                         </form>
                     )}
 
                     <Section main title={say('Registration form', 'पंजीकरण फ़ॉर्म', 'नोंदणी फॉर्म')}>
-                        <form onSubmit={runTriage} noValidate className="form-parts flush">
+                        <form onSubmit={e => { e.preventDefault(); register(); }} noValidate className="form-parts flush">
                             <FieldGroup title={say('Patient details', 'मरीज़ का विवरण', 'रुग्णाचा तपशील')}>
                                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
                                     <Field className="sm:col-span-12 lg:col-span-5" label={say('Full name', 'पूरा नाम', 'पूर्ण नाव')} htmlFor="opd-name">
@@ -420,10 +460,13 @@ export default function OPDPage() {
                                             ]}
                                         />
                                     </div>
-                                    <Field className="sm:col-span-6 lg:col-span-7" label={say('Village', 'गाँव', 'गाव')} htmlFor="opd-village">
+                                    <Field className="sm:col-span-6 lg:col-span-5" label={say('Village', 'गाँव', 'गाव')} htmlFor="opd-village">
                                         <input id="opd-village" type="text" autoComplete="off" value={village} onChange={e => setVillage(e.target.value)} className="input" />
                                     </Field>
-                                    <Field className="sm:col-span-6 lg:col-span-5" label={say('ABHA number', 'ABHA नंबर', 'ABHA क्रमांक')} optional={optional} htmlFor="opd-abha">
+                                    <Field className="sm:col-span-6 lg:col-span-3" label={say('Phone number', 'फ़ोन नंबर', 'फोन क्रमांक')} optional={optional} htmlFor="opd-phone">
+                                        <input id="opd-phone" type="tel" autoComplete="off" value={phone} onChange={e => setPhone(e.target.value)} className="input tnum" />
+                                    </Field>
+                                    <Field className="sm:col-span-6 lg:col-span-4" label={say('ABHA number', 'ABHA नंबर', 'ABHA क्रमांक')} optional={optional} htmlFor="opd-abha">
                                         <input id="opd-abha" type="text" autoComplete="off" value={abhaId} onChange={e => setAbhaId(e.target.value)} className="input tnum" />
                                     </Field>
                                 </div>
@@ -455,18 +498,20 @@ export default function OPDPage() {
                             <FieldGroup title={say('Vital signs', 'जाँच के आँकड़े', 'तपासणीचे आकडे')}>
                                 {/* Labels may take two lines on a phone: the boxes stay on one line all the same. */}
                                 <div className="grid grid-cols-2 items-end gap-x-4 gap-y-2 lg:grid-cols-3 xl:grid-cols-4">
-                                    <VitalInput label="SpO2" unit="%" value={draft.spo2} onChange={v => setField('spo2', v)} min={50} max={100} severity={severityOf('spo2', num(draft.spo2))} />
-                                    <VitalInput label={say('Pulse', 'नाड़ी', 'नाडी')} unit={say('per min', 'प्रति मि.', 'प्रति मि.')} value={draft.pulse} onChange={v => setField('pulse', v)} min={20} max={250} severity={severityOf('pulse', num(draft.pulse))} />
+                                    <VitalInput label="SpO2" unit="%" value={draft.spo2} onChange={v => setField('spo2', v)} min={50} max={100} severity={severityOf('spo2', num(draft.spo2), who)} notMeasured={unmeasured.includes('spo2')} onNotMeasured={setUnmeasured('spo2')} />
+                                    <VitalInput label={say('Pulse', 'नाड़ी', 'नाडी')} unit={say('per min', 'प्रति मि.', 'प्रति मि.')} value={draft.pulse} onChange={v => setField('pulse', v)} min={20} max={250} severity={severityOf('pulse', num(draft.pulse), who)} />
                                     <div className="max-lg:col-span-2">
                                         <p className="label">{say('Blood pressure', 'रक्तचाप', 'रक्तदाब')}</p>
                                         <div className="flex items-center gap-2">
-                                            <input type="number" inputMode="numeric" aria-label={say('Systolic', 'सिस्टोलिक', 'सिस्टोलिक')} placeholder={say('Systolic', 'सिस्टोलिक', 'सिस्टोलिक')} min={50} max={260} value={draft.systolic} onChange={e => setField('systolic', e.target.value)} className="input tnum min-w-0 px-2 placeholder:text-sm" />
+                                            <input type="number" inputMode="numeric" aria-label={say('Systolic', 'सिस्टोलिक', 'सिस्टोलिक')} placeholder={say('Systolic', 'सिस्टोलिक', 'सिस्टोलिक')} min={50} max={260} value={draft.systolic} disabled={unmeasured.includes('bloodPressure')} onChange={e => setField('systolic', e.target.value)} className="input tnum min-w-0 px-2 placeholder:text-sm" />
                                             <span aria-hidden="true">/</span>
-                                            <input type="number" inputMode="numeric" aria-label={say('Diastolic', 'डायस्टोलिक', 'डायस्टोलिक')} placeholder={say('Diastolic', 'डायस्टोलिक', 'डायस्टोलिक')} min={20} max={180} value={draft.diastolic} onChange={e => setField('diastolic', e.target.value)} className="input tnum min-w-0 px-2 placeholder:text-sm" />
+                                            <input type="number" inputMode="numeric" aria-label={say('Diastolic', 'डायस्टोलिक', 'डायस्टोलिक')} placeholder={say('Diastolic', 'डायस्टोलिक', 'डायस्टोलिक')} min={20} max={180} value={draft.diastolic} disabled={unmeasured.includes('bloodPressure')} onChange={e => setField('diastolic', e.target.value)} className="input tnum min-w-0 px-2 placeholder:text-sm" />
                                         </div>
-                                        <SeverityNote severity={pressureSeverity(num(draft.systolic), num(draft.diastolic))} />
+                                        {draft.systolic.trim() === '' && draft.diastolic.trim() === ''
+                                            ? <NotMeasured of={say('Blood pressure', 'रक्तचाप', 'रक्तदाब')} checked={unmeasured.includes('bloodPressure')} onChange={setUnmeasured('bloodPressure')} />
+                                            : <SeverityNote severity={pressureSeverity(num(draft.systolic), num(draft.diastolic), who)} />}
                                     </div>
-                                    <VitalInput label={say('Respiratory rate', 'श्वसन दर', 'श्वसन दर')} unit={say('per min', 'प्रति मि.', 'प्रति मि.')} value={draft.respiratoryRate} onChange={v => setField('respiratoryRate', v)} min={4} max={80} severity={severityOf('breathing', num(draft.respiratoryRate))} />
+                                    <VitalInput label={say('Respiratory rate', 'श्वसन दर', 'श्वसन दर')} unit={say('per min', 'प्रति मि.', 'प्रति मि.')} value={draft.respiratoryRate} onChange={v => setField('respiratoryRate', v)} min={4} max={80} severity={severityOf('breathing', num(draft.respiratoryRate), who)} notMeasured={unmeasured.includes('respiratoryRate')} onNotMeasured={setUnmeasured('respiratoryRate')} />
                                     <VitalInput label={say('Temperature', 'तापमान', 'तापमान')} unit="°F" step="0.1" optional={optional} value={draft.temperature} onChange={v => setField('temperature', v)} min={90} max={110} severity={severityOf('temperature', num(draft.temperature))} />
                                     <VitalInput label={say('Blood sugar', 'रक्त शर्करा', 'रक्तातील साखर')} unit="mg/dL" optional={optional} value={draft.glucose} onChange={v => setField('glucose', v)} min={20} max={700} severity={severityOf('glucose', num(draft.glucose))} />
                                     <div className="col-span-2 lg:col-span-3 xl:col-span-2">
@@ -489,6 +534,7 @@ export default function OPDPage() {
 
                             {/* Ticked, so triage never depends on how a complaint is worded. */}
                             <FieldGroup legend title={say('Danger signs', 'ख़तरे के संकेत', 'धोक्याची लक्षणे')} note={say('Select all that apply', 'जो लागू हों, सभी चुनें', 'लागू असलेली सर्व निवडा')}>
+                                <DraftTranslationNotice set="clinical" className="mb-2" />
                                 <div className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
                                     {signs.map(sign => (
                                         <label key={sign.id} className="flex cursor-pointer items-baseline gap-2.5 py-1.5 leading-snug">
@@ -498,7 +544,11 @@ export default function OPDPage() {
                                                 checked={draft.dangerSigns.includes(sign.id)}
                                                 onChange={e => setField('dangerSigns', e.target.checked ? [...draft.dangerSigns, sign.id] : draft.dangerSigns.filter(id => id !== sign.id))}
                                             />
-                                            {sign.label[language]}
+                                            {/* A sign's Hindi or Marathi name is a draft, so the English stands under it. */}
+                                            <span className="min-w-0">
+                                                {sign.label[language]}
+                                                {language !== 'en' && <span lang="en" className="block text-xs text-ink-2">{sign.label.en}</span>}
+                                            </span>
                                         </label>
                                     ))}
                                 </div>
@@ -535,6 +585,24 @@ export default function OPDPage() {
                                     <Notice tone="danger" role="alert" className="mb-4">
                                         <p className="font-semibold">{say('Required before triage:', 'ट्राइएज से पहले आवश्यक:', 'ट्राइएजपूर्वी आवश्यक:')}</p>
                                         <ul className="list-disc pl-5">{problems.map(problem => <li key={problem}>{problem}</li>)}</ul>
+                                    </Notice>
+                                )}
+                                {alike.length > 0 && (
+                                    <Notice tone="attention" role="alert" className="mb-4">
+                                        <p className="font-semibold">{say('This patient may already be registered. Nothing has been saved yet.', 'यह मरीज़ पहले से पंजीकृत हो सकता है। अभी कुछ सहेजा नहीं गया है।', 'हा रुग्ण आधीच नोंदणीकृत असू शकतो. अजून काहीही जतन केलेले नाही.')}</p>
+                                        <ul className="my-2 divide-y divide-line border border-line-strong bg-page text-ink">
+                                            {alike.map(({ patient: p, why }) => (
+                                                <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-3 py-2">
+                                                    <span className="min-w-0">
+                                                        <span className="block"><strong className="font-semibold">{p.name}</strong>, {p.age}, {sexOf(p)}</span>
+                                                        <span className="block text-sm text-ink-2">{[p.village, p.phone, numberOf(p)].filter(Boolean).join(', ')}</span>
+                                                        <span className="block text-sm">{matched(why, say)}</span>
+                                                    </span>
+                                                    <button type="button" onClick={() => samePerson(p)} className="btn btn-sm">{say('Same person, use this record', 'वही व्यक्ति, यही रिकॉर्ड लें', 'तीच व्यक्ती, हीच नोंद वापरा')}</button>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                        <button type="button" disabled={busy} onClick={() => register(alike.map(match => match.patient.id))} className="btn">{say('Different person, register as new', 'अलग व्यक्ति, नया पंजीकरण करें', 'वेगळी व्यक्ती, नवीन नोंदणी करा')}</button>
                                     </Notice>
                                 )}
                                 <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">

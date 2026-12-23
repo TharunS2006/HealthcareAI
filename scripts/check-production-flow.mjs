@@ -24,9 +24,10 @@
  *                     is refused by the district service
  *   6. RESTART        a restarted relay still knows every account (store
  *                     file) and ignores a new bootstrap PIN
- *   7. REPLACEMENT    a patient registered while the relay was down reaches
- *                     the district service only; a new phone for that facility
- *                     offers to restore it, and then holds it
+ *   7. REPLACEMENT    a patient registered while the relay is down waits on
+ *                     the phone and reaches the district service once the relay
+ *                     is back; when that phone is lost, a new one for the
+ *                     facility offers to restore the patient, and then holds it
  *
  * Every full page load locks the records on a device (lib/security/vault.ts):
  * each user opens them with their PIN, as staff would. The check also sees the
@@ -41,7 +42,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { createWriteStream, mkdtempSync, readFileSync } from 'node:fs';
+import { createWriteStream, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createNetServer, connect } from 'node:net';
 import { readFile, stat } from 'node:fs/promises';
@@ -77,6 +78,7 @@ const portOpen = port => new Promise(resolve => {
     socket.once('connect', () => { socket.destroy(); resolve(true); });
     socket.once('error', () => resolve(false));
 });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(condition, what, ms = 30000) {
     const deadline = Date.now() + ms;
     while (Date.now() < deadline) {
@@ -130,6 +132,9 @@ const startRelay = bootstrapPin => start('relay', process.execPath, [TSX, 'serve
     cwd: ROOT,
     env: {
         ...process.env, PORT: String(relayPort), NALAMMESH_DEPLOYMENT_MODE: 'production',
+        // This harness drives a browser over loopback: plain HTTP is stated, as a
+        // production relay requires (server/relay/tls.ts).
+        NALAMMESH_PLAIN_HTTP: 'behind-tls-proxy',
         NALAMMESH_BOOTSTRAP_ADMIN_PIN: bootstrapPin, NALAMMESH_BOOTSTRAP_ADMIN_NAME: 'Dr. Test Administrator',
         NALAMMESH_AUTH_SECRET: SECRET, NALAMMESH_RELAY_STORE_FILE: STORE_FILE,
         NALAMMESH_VAULT_ESCROW_SECRET: `${SECRET}-recovery`,
@@ -160,6 +165,10 @@ try {
         env: {
             ...process.env, DATABASE_URL: `sqlite:///${join(WORK, 'district.db')}`, NALAMMESH_AUTH_SECRET: SECRET,
             NALAMMESH_RELAY_URL: RELAY, NALAMMESH_RELAY_CHECK_SECONDS: '2', API_DOCS: 'off', CORS_ORIGINS: APP,
+            // Production mode: the service refuses to start half-configured, seals names and payloads
+            // at rest, and refuses a token when the relay cannot vouch for it. SQLite is waived by name.
+            NALAMMESH_DEPLOYMENT_MODE: 'production', NALAMMESH_PRODUCTION_WAIVE: 'database',
+            NALAMMESH_RECORD_KEY: `${randomBytes(32).toString('base64url')}=`,
             CHAT_PROVIDER: '', GROQ_API_KEY: '', XAI_API_KEY: '', ANTHROPIC_API_KEY: '', CHAT_BASE_URL: '',
         },
     });
@@ -255,8 +264,8 @@ try {
         if (facilityId) await p.locator('#user-posting').selectOption(facilityId);
         await p.locator('#user-pin').fill(pin);
         await p.getByRole('button', { name: 'Add user', exact: true }).click();
-        await until(async () => toasts.includes(`admin: ${name} saved`), `${name} to be saved`, 10000).catch(() => {});
-        return toasts.includes(`admin: ${name} saved`);
+        await until(async () => toasts.includes(`admin: ${name} saved on the network`), `${name} to be saved`, 10000).catch(() => {});
+        return toasts.includes(`admin: ${name} saved on the network`);
     }
     const created = [
         await addUser('Test ANM Pemgiri', 'ANM-KOT-0001', 'ANM', 'sc-kothi', '482913'),
@@ -274,7 +283,7 @@ try {
     await p.locator('#opd-age').fill('27');
     await p.getByRole('radiogroup', { name: 'Sex' }).getByRole('radio', { name: 'Female' }).click();
     await p.locator('#opd-village').fill('Pemgiri');
-    await p.getByLabel(/SpO2/).fill('86');
+    await p.getByLabel(/^SpO2/).fill('86');
     await p.getByLabel(/^Pulse/).fill('124');
     await p.getByLabel('Systolic').fill('150');
     await p.getByLabel('Diastolic').fill('96');
@@ -379,8 +388,8 @@ try {
     await admin.page.getByRole('button', { name: 'Edit Test MO Dhandarphal' }).click();
     await admin.page.getByLabel('Active').uncheck();
     await admin.page.getByRole('button', { name: 'Save changes' }).click();
-    await until(async () => toasts.filter(t => t === 'admin: Test MO Dhandarphal saved').length >= 2, 'the deactivation to save', 10000).catch(() => {});
-    check('the Super Admin deactivates the MO without resetting their PIN', toasts.filter(t => t === 'admin: Test MO Dhandarphal saved').length >= 2,
+    await until(async () => toasts.filter(t => t === 'admin: Test MO Dhandarphal saved on the network').length >= 2, 'the deactivation to save', 10000).catch(() => {});
+    check('the Super Admin deactivates the MO without resetting their PIN', toasts.filter(t => t === 'admin: Test MO Dhandarphal saved on the network').length >= 2,
         toasts.filter(t => t.startsWith('admin')).slice(-3).join(' | '));
     const moAgain = await device('mo-again');
     check('the deactivated MO cannot sign in', (await signIn(moAgain.page, 'MO-BHA-0001', '615273')) === '/staff/login');
@@ -400,21 +409,22 @@ try {
 
     console.log('\n6. RELAY RESTART');
     await stop(relay, relayPort);
-    relay = startRelay('999999');
+    relay = startRelay('864213');
     await until(() => healthy(`${RELAY}/health`), 'the restarted relay');
     const uptime = (await (await fetch(`${RELAY}/health`)).json()).uptime;
     check('the relay really restarted', uptime < 30, `uptime ${uptime}`);
     check('the ANM still signs in: the store file kept the account', (await signIn((await device('anm-again')).page, 'ANM-KOT-0001', '482913')) === '/my-dashboard');
-    check('…and the new bootstrap PIN is ignored, since a Super Admin exists', (await signIn((await device('admin-new-pin')).page, 'ADMIN-01', '999999')) === '/staff/login');
+    check('…and the new bootstrap PIN is ignored, since a Super Admin exists', (await signIn((await device('admin-new-pin')).page, 'ADMIN-01', '864213')) === '/staff/login');
 
     console.log('\n7. REPLACEMENT PHONE');
     await stop(relay, relayPort);
     await go(anm.page, '/opd', '482913');
+    const heldBefore = (await atRest(anm.page)).patients;
     await anm.page.locator('#opd-name').fill('Second Patient Pemgiri');
     await anm.page.locator('#opd-age').fill('41');
     await anm.page.getByRole('radiogroup', { name: 'Sex' }).getByRole('radio', { name: 'Male', exact: true }).click();
     await anm.page.locator('#opd-village').fill('Pemgiri');
-    await anm.page.getByLabel(/SpO2/).fill('98');
+    await anm.page.getByLabel(/^SpO2/).fill('98');
     await anm.page.getByLabel(/^Pulse/).fill('78');
     await anm.page.getByLabel('Systolic').fill('118');
     await anm.page.getByLabel('Diastolic').fill('76');
@@ -423,14 +433,29 @@ try {
     await anm.page.locator('input[name="opd-consent-basis"][value="CONSENT"]').check();
     await anm.page.getByRole('button', { name: 'Run triage' }).click();
     await anm.page.getByText(/GEN-\d+/).first().waitFor({ timeout: 60000 }).catch(() => {});
-    await until(async () => (await atRest(anm.page)).waiting === 0, 'the upload to the district service', 30000).catch(() => {});
-    check('with the relay down, the new patient still reaches the district service', (await atRest(anm.page)).waiting === 0);
-    // The old phone is lost: it must not hand the record over through the relay
-    // once the relay is back, or the replacement already holds it and has
-    // nothing to restore from the district service.
-    await anm.context.close();
-    relay = startRelay('999999');
+    // A production district service refuses a token it cannot check with the
+    // relay (a deactivated account must not outlive a relay outage), so the
+    // record waits on the device and goes up when the relay is back.
+    await until(async () => (await atRest(anm.page)).patients > heldBefore, 'the patient saved on the device', 30000).catch(() => {});
+    await sleep(4000);
+    const whileDown = await atRest(anm.page);
+    check('with the relay down, the new patient is saved on the device and waits to upload', whileDown.patients === heldBefore + 1 && whileDown.waiting >= 1,
+        JSON.stringify({ heldBefore, ...whileDown, text: undefined }));
+    relay = startRelay('864213');
     await until(() => healthy(`${RELAY}/health`), 'the relay, back');
+    await until(async () => {
+        await anm.page.evaluate(() => window.dispatchEvent(new Event('online')));
+        return (await atRest(anm.page)).waiting === 0;
+    }, 'the upload to the district service', 150000).catch(() => {});
+    check('…and reaches the district service once the relay is back', (await atRest(anm.page)).waiting === 0);
+    // The phone is lost, and the relay no longer has its patients: it keeps them
+    // for a while only (server/relay/store.ts). What the replacement lacks is at
+    // the district service and nowhere else.
+    await anm.context.close();
+    await stop(relay, relayPort);
+    writeFileSync(STORE_FILE, JSON.stringify({ ...JSON.parse(readFileSync(STORE_FILE, 'utf8')), patients: [] }));
+    relay = startRelay('864213');
+    await until(() => healthy(`${RELAY}/health`), 'the relay, without its patient records');
     const replacement = await device('replacement');
     check('the ANM signs in on a replacement phone', (await signIn(replacement.page, 'ANM-KOT-0001', '482913')) === '/my-dashboard');
     const offer = replacement.page.getByRole('button', { name: /^Restore \d+ records?$/ });

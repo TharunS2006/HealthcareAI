@@ -6,22 +6,37 @@
  */
 
 import { assessDangerSigns, dangerSign, type DangerSignId } from '@/lib/triage/dangerSigns';
+import { missingReadings, vitalLimits, type CoreReading } from '@/lib/triage/readings';
 import type { Language } from '@/stores/languageStore';
 import type { TriageStatus, Vitals } from '@/types/patient';
 
 const speak = (language: Language) => (en: string, hi: string, mr: string) => (language === 'hi' ? hi : language === 'mr' ? mr : en);
 
+/** A reading by name, for a sentence that says which ones are missing. */
+export function readingName(reading: CoreReading, language: Language = 'en'): string {
+    const say = speak(language);
+    switch (reading) {
+        case 'spo2': return 'SpO2';
+        case 'pulse': return say('pulse', 'नाड़ी', 'नाडी');
+        case 'respiratoryRate': return say('respiratory rate', 'श्वसन दर', 'श्वसन दर');
+        case 'bloodPressure': return say('blood pressure', 'रक्तचाप', 'रक्तदाब');
+    }
+}
+
 /** One line per finding: "BP 168/112, very high". */
 export function triageReasons(vitals: Vitals, flags: readonly string[], language: Language = 'en'): string[] {
     const say = speak(language);
-    const months = vitals.childAgeMonths;
-    const child = months !== undefined && months >= 0 && months <= 60;
+    const { band } = vitalLimits(vitals);
+    const child = band === 'UNDER_FIVE';
+    const years = vitals.ageYears;
     const bp = `${say('BP', 'बीपी', 'बीपी')} ${vitals.bloodPressure?.systolic ?? 120}/${vitals.bloodPressure?.diastolic ?? 80}`;
     const pulse = say(`Pulse ${vitals.heartRate}`, `नाड़ी ${vitals.heartRate}`, `नाडी ${vitals.heartRate}`);
     const breathing = say(`Respiratory rate ${vitals.respiratoryRate} per minute`, `श्वसन दर ${vitals.respiratoryRate} प्रति मिनट`, `श्वसन दर ${vitals.respiratoryRate} प्रति मिनिट`);
     const sugar = say(`Blood sugar ${vitals.bloodGlucose}`, `शुगर ${vitals.bloodGlucose}`, `साखर ${vitals.bloodGlucose}`);
-    /** An under-five is judged against limits for their age. */
-    const forAge = child ? say(' for this age', ' (इस उम्र के लिए)', ' (या वयासाठी)') : '';
+    /** Everyone under 18 is judged against limits for their age. */
+    const forAge = band === 'ADULT' ? ''
+        : child ? say(' for this age', ' (इस उम्र के लिए)', ' (या वयासाठी)')
+        : say(` for age ${years} years`, ` (${years} वर्ष की आयु के लिए)`, ` (${years} वर्षे वयासाठी)`);
     const reported = new Map(
         assessDangerSigns({ ticked: vitals.dangerSigns, text: vitals.injuryType, pregnant: Boolean(vitals.isPregnant), child }).map(d => [d.id, d])
     );
@@ -34,11 +49,19 @@ export function triageReasons(vitals: Vitals, flags: readonly string[], language
             case 'TACHYCARDIA': return `${pulse}, ${say('fast', 'तेज़', 'जलद')}${forAge}`;
             case 'BRADYCARDIA_SEVERE': return `${pulse}, ${say('very slow', 'बहुत धीमी', 'खूप मंद')}${forAge}`;
             case 'HYPOTENSION_SHOCK': return `${bp}, ${say('very low', 'बहुत कम', 'खूप कमी')}${forAge}, ${say('possible shock', 'शॉक की आशंका', 'शॉकची शक्यता')}`;
-            case 'HYPERTENSION_SEVERE': return `${bp}, ${say('very high', 'बहुत अधिक', 'खूप जास्त')}`;
-            case 'HYPERTENSION': return `${bp}, ${say('high', 'अधिक', 'जास्त')}`;
+            case 'HYPERTENSION_SEVERE': return `${bp}, ${say('very high', 'बहुत अधिक', 'खूप जास्त')}${forAge}`;
+            case 'HYPERTENSION': return `${bp}, ${say('high', 'अधिक', 'जास्त')}${forAge}`;
             case 'RESP_RATE_CRITICAL': return `${breathing}, ${say('very fast', 'बहुत तेज़', 'खूप जलद')}${forAge}`;
             case 'RESP_RATE_HIGH': return `${breathing}, ${say('fast', 'तेज़', 'जलद')}${forAge}`;
             case 'RESP_RATE_LOW': return `${breathing}, ${say('critically low', 'ख़तरनाक रूप से कम', 'धोकादायक कमी')}`;
+            case 'ASSESSMENT_INCOMPLETE': {
+                const names = missingReadings(vitals).map(reading => readingName(reading, language)).join(', ');
+                return say(
+                    `Not measured: ${names}. Measure at the earliest; the patient is not routine until then`,
+                    `मापा नहीं गया: ${names}। जल्द से जल्द मापें; तब तक मरीज़ को सामान्य न मानें`,
+                    `मोजलेले नाही: ${names}. लवकरात लवकर मोजा; तोपर्यंत रुग्णाला सामान्य समजू नका`
+                );
+            }
             case 'HIGH_FEVER': return say(`Temperature ${vitals.temperature}°F, high fever`, `तापमान ${vitals.temperature}°F, तेज़ बुखार`, `तापमान ${vitals.temperature}°F, जास्त ताप`);
             case 'HYPOGLYCEMIA_CRITICAL': return `${sugar}, ${say('very low, give glucose now', 'बहुत कम, अभी ग्लूकोज़ दें', 'खूप कमी, आत्ताच ग्लुकोज द्या')}`;
             case 'HYPERGLYCEMIA_CRITICAL': return `${sugar}, ${say('very high', 'बहुत अधिक', 'खूप जास्त')}`;

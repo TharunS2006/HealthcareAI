@@ -26,9 +26,10 @@ import { useAvailability } from '@/lib/capacity/useAvailability';
 import { prepareFor, type ReadinessItem } from '@/lib/care/equipment';
 import { COLOUR_RANK, colourForPatient, colourForPriority } from '@/lib/care/priority';
 import { riskName } from '@/lib/care/riskNames';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { shortName } from '@/lib/data/levels';
+import { facilitiesInUse, firstFacilityId, useFacilities } from '@/lib/facilities/directory';
 import { useSay, type Say } from '@/lib/hooks/useSay';
+import { arrivalEstimate, dispatchedAt } from '@/lib/referrals/eta';
 import { transportWord } from '@/lib/referrals/words';
 import { isOpenReferral } from '@/lib/referrals/workflow';
 import { fetchIncoming, type IncomingCase, type IncomingResult } from '@/lib/sync/cloudRecords';
@@ -69,11 +70,13 @@ export default function IncomingPage() {
 
     // A centre sees what is coming to it; only district roles pick another one.
     const pinned = session?.facilityId && !isDistrictWide(session.role) ? session.facilityId : null;
-    const [facilityId, setFacilityId] = useState(pinned ?? 'dh-district');
+    const facilities = useFacilities();
+    // District roles start on the district hospital, where most referrals arrive.
+    const [facilityId, setFacilityId] = useState(() => pinned ?? firstFacilityId('DH', facilities));
     useEffect(() => {
         if (pinned) setFacilityId(pinned);
     }, [pinned]);
-    const facility = useMemo(() => FACILITY_NETWORK.find(f => f.id === facilityId) ?? null, [facilityId]);
+    const facility = useMemo(() => facilities.find(f => f.id === facilityId) ?? null, [facilities, facilityId]);
 
     const [state, setState] = useState<LoadState>({ kind: 'loading' });
     // A slow tick, so that "12 min" counts down without anyone refreshing.
@@ -119,7 +122,7 @@ export default function IncomingPage() {
             <PageHead title={say('Pre-arrival board', 'आगमन-पूर्व बोर्ड', 'आगमनपूर्व फलक')} note={centre}>
                 {!pinned && (
                     <select value={facilityId} onChange={e => setFacilityId(e.target.value)} aria-label={say('Facility', 'केंद्र', 'संस्था')} className="input w-auto">
-                        {FACILITY_NETWORK.map(f => <option key={f.id} value={f.id}>{shortName(f, language)}</option>)}
+                        {facilitiesInUse(facilities).map(f => <option key={f.id} value={f.id}>{shortName(f, language)}</option>)}
                     </select>
                 )}
                 <p className="mr-2 text-sm text-ink-2" role="status">
@@ -214,7 +217,7 @@ function Case({ incoming, facility, now }: { incoming: IncomingCase; facility: F
             </div>
             <div className="box-body">
                 <Facts items={facts} className="[--facts:11rem] max-sm:[--facts:7.5rem]" />
-                {patient ? <Readings vitals={patient.vitals} className="[&:is(p)]:py-3" /> : (
+                {patient ? <Readings vitals={patient.vitals} age={age} className="[&:is(p)]:py-3" /> : (
                     <Notice tone="attention" className="my-4">
                         {say(
                             'Patient record not received. The list below is based on the referral alone and may be incomplete.',
@@ -301,24 +304,25 @@ function sexWord(sex: string, say: Say): string {
 
 /**
  * When the patient is expected. The sender's estimate is made when the
- * ambulance leaves, so it is counted down from then: a board that still says
- * "35 min" an hour later is worse than one that says the time has passed.
+ * ambulance leaves, so it is counted down from then (lib/referrals/eta.ts): a
+ * board that still says "35 min" an hour later is worse than one that says the
+ * time has passed. Until a departure is recorded there is no countdown, since
+ * a referral is often raised long before the patient leaves.
  */
 function arrival({ referral, raised_at, eta_minutes }: IncomingCase, now: number, say: Say, language: 'en' | 'hi' | 'mr'): { when: string; note: string } {
     const made = timeAgo(raised_at, now, language);
     const referred = made ? say(`Referred ${made}`, `रेफर: ${made}`, `संदर्भ: ${made}`) : '';
-    if (typeof eta_minutes !== 'number') {
-        return { when: referral.inTransitAt ? say('In transit', 'रास्ते में', 'प्रवासात') : say('Not departed', 'रवाना नहीं', 'निघालेले नाही'), note: referred };
-    }
-    const left = Date.parse(String(referral.inTransitAt ?? raised_at));
-    const remaining = Number.isFinite(left) ? eta_minutes - Math.floor((now - left) / 60_000) : eta_minutes;
-    const time = duration(Math.abs(remaining) * 60_000, language);
-    return {
-        when: remaining > 0
-            ? say(`Expected in ${time}`, `${time} में अपेक्षित`, `${time} मध्ये अपेक्षित`)
-            : remaining === 0
-              ? say('Expected now', 'अभी अपेक्षित', 'आता अपेक्षित')
-              : say(`Overdue by ${time}`, `${time} विलंब`, `${time} उशीर`),
-        note: referred,
+    const estimate = arrivalEstimate(dispatchedAt(referral), referral.etaMinutes ?? eta_minutes, now);
+    const time = (minutes: number) => duration(minutes * 60_000, language);
+    const when = () => {
+        switch (estimate.kind) {
+            case 'NOT_DISPATCHED': return say('Departure not recorded', 'रवानगी दर्ज नहीं', 'प्रस्थानाची नोंद नाही');
+            case 'NO_ESTIMATE': return say('In transit', 'रास्ते में', 'प्रवासात');
+            case 'COUNTDOWN': return say(`Expected in ${time(estimate.remainingMin)}`, `${time(estimate.remainingMin)} में अपेक्षित`, `${time(estimate.remainingMin)} मध्ये अपेक्षित`);
+            case 'PASSED': return estimate.overByMin === 0
+                ? say('Expected now', 'अभी अपेक्षित', 'आता अपेक्षित')
+                : say(`Overdue by ${time(estimate.overByMin)}`, `${time(estimate.overByMin)} विलंब`, `${time(estimate.overByMin)} उशीर`);
+        }
     };
+    return { when: when(), note: referred };
 }

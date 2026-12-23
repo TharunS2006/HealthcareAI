@@ -13,28 +13,42 @@
 
 import express from 'express';
 import { createRelay, districtDeviceRecordsFromEnv } from './app';
-import { resolveAuthSecret } from './auth';
+import { resolveAuthKey, tokenTtlFromEnv, type AuthKey } from './auth';
+import { originAllowed, originPolicyFromEnv } from './origins';
 import { storeFromEnv } from './store';
 import { abdmConfigFromEnv, createAbdmClient } from './abha';
 import { bhashiniConfigFromEnv, createBhashiniClient } from './bhashini';
 import { relayModeFromEnv } from './mode';
 
+/** The signing key; never the development secret file, which a hosted relay must not fall back to. */
+const hostedKey = (env: NodeJS.ProcessEnv): AuthKey | null => resolveAuthKey({ ...env, VERCEL: env.VERCEL ?? '1' });
+
 /** What a hosted deployment is missing; empty when it can serve. */
 export function hostedMisconfiguration(env: NodeJS.ProcessEnv): string[] {
     const missing: string[] = [];
     if (storeFromEnv(env).kind !== 'upstash') missing.push('Upstash credentials (KV_REST_API_URL and KV_REST_API_TOKEN)');
-    if (!resolveAuthSecret({ ...env, VERCEL: env.VERCEL ?? '1' })) missing.push('NALAMMESH_AUTH_SECRET (32+ characters)');
+    try {
+        if (!hostedKey(env)) missing.push('NALAMMESH_AUTH_SECRET (32+ characters), or NALAMMESH_AUTH_PRIVATE_KEY (an Ed25519 key)');
+    } catch (error) {
+        missing.push((error as Error).message);
+    }
     missing.push(...relayModeFromEnv(env).problems);
     return missing;
 }
 
 export function createHostedApp(env: NodeJS.ProcessEnv = process.env, log: (message: string, data?: object) => void = (message, data) => console.log(JSON.stringify({ message, ...data }))): express.Express {
     const missing = hostedMisconfiguration(env);
+    const origins = originPolicyFromEnv(env, relayModeFromEnv(env).production);
     if (missing.length > 0) {
         console.error(`Hosted relay refusing requests — missing ${missing.join('; ')}`);
         const refuse = express();
         refuse.use((req, res) => {
-            res.setHeader('Access-Control-Allow-Origin', '*');
+            const origin = req.header('origin');
+            if (origins.any) res.setHeader('Access-Control-Allow-Origin', '*');
+            else if (origin && originAllowed(origins, origin, req.header('host'))) {
+                res.setHeader('Access-Control-Allow-Origin', origin);
+                res.setHeader('Vary', 'Origin');
+            }
             res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
             if (req.method === 'OPTIONS') return res.sendStatus(204);
             res.status(503).json({ status: 'misconfigured', error: `The relay is not configured: missing ${missing.join('; ')}.` });
@@ -49,7 +63,11 @@ export function createHostedApp(env: NodeJS.ProcessEnv = process.env, log: (mess
         demoAccounts: mode.demoAccounts,
         bootstrapAdmin: mode.bootstrapAdmin,
         store: storeFromEnv(env),
-        secret: resolveAuthSecret({ ...env, VERCEL: env.VERCEL ?? '1' }),
+        secret: hostedKey(env),
+        tokenTtlSeconds: tokenTtlFromEnv(env),
+        origins,
+        // Vercel's edge writes the last X-Forwarded-For entry.
+        trustProxy: true,
         abdm: abdmConfig ? createAbdmClient(abdmConfig) : null,
         bhashini: bhashiniConfig ? createBhashiniClient(bhashiniConfig) : null,
         escrowSecret: env.NALAMMESH_VAULT_ESCROW_SECRET ?? null,

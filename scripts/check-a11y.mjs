@@ -144,7 +144,9 @@ try {
                     continue;
                 }
             }
-            await page.waitForLoadState('networkidle').catch(() => {});
+            // The relay and district service are not running here and the app keeps
+            // retrying them, so 'networkidle' never comes; uncapped it cost 30 s a page.
+            await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
             await page.waitForTimeout(800);
             report(role, path, await axeViolations(page));
             for (const tab of tabs) {

@@ -1,36 +1,33 @@
 /**
- * Restore a facility's patient records onto this device from the district service.
+ * Restore a facility's records onto this device from the district service.
  *
  * A phone that replaces a lost or broken one starts empty. Its predecessor
  * uploaded every patient it registered or changed (lib/sync/outbox.ts), so the
  * facility's history is at the district service. This finds which of those
  * records this device lacks — by id, before downloading any — and saves only
- * those. A record the device already holds is never overwritten: the device is
- * the source of truth, and its copy is at least as new as the one it uploaded.
+ * those. A patient record the device already holds is never overwritten: the
+ * device is the source of truth, and its copy is at least as new as the one it
+ * uploaded.
  *
  * Restored records are saved straight to IndexedDB, not through the outbox:
  * they came from the service, so sending them back would be a loop.
  *
- * The same holds for the facility's OPD queue tokens, stock lines and
- * appointments (below), for the staff who manage them.
+ * The same holds for the facility's working records (below), for the staff who
+ * work with them.
  */
 
 import {
-    getAllMedicines,
+    facilityRecordKey,
+    facilityRecordsHeld,
     getAllPatients,
-    getAppointments,
     getPatient,
-    getQueueEntries,
     getSyncQueue,
-    restoreAppointment,
-    restoreMedicine,
-    restoreQueueEntry,
+    restoreFacilityRecord,
     savePatient,
+    type FacilityWorkingRecord,
 } from '@/lib/db';
 import type { Patient } from '@/types/patient';
 import { VaultLockedError } from '@/lib/security/vault';
-import type { MedicineStockItem, QueueEntry } from '@/types/facility';
-import type { Appointment } from '@/types/appointment';
 import { can, type Permission, type StaffRole } from '@/lib/auth/permissions';
 import { fetchFacilityPatients, fetchFacilityRecords, type FacilityPatientsResult, type FacilityRecordKind } from './cloudRecords';
 
@@ -98,7 +95,10 @@ export async function restoreFacilityPatients(facilityId: string): Promise<{ ok:
     return { ok: true, restored };
 }
 
-// ── a facility's queue, stock and appointments ──────────────────────────────
+// ── the facility's working records ──────────────────────────────────────────
+//
+// Queue tokens, appointments, stock lines, laboratory orders, maintenance
+// tickets and the facility's bed and equipment report.
 //
 // Unlike patients, these change in place all day: a token is called, a stock
 // count goes down. So a replacement device takes the district's copy of one it
@@ -107,45 +107,32 @@ export async function restoreFacilityPatients(facilityId: string): Promise<{ ok:
 // and the count that matters is the one the lost device last uploaded. Never
 // over a change of its own still waiting to upload: that one is newer.
 
-type FacilityRecord = QueueEntry | MedicineStockItem | Appointment;
-
 interface KindRules {
+    /** Who restores it: the staff who work with that kind, as the district service has it (backend/app/main.py). */
     permission: Permission;
-    /** The outbox key prefix of this kind (lib/sync/outbox.ts). */
-    outboxKey: string;
-    held: (facilityId: string) => Promise<FacilityRecord[]>;
     /**
-     * Store the district's copy if `wanted` still holds for what this device
-     * holds at that moment (a compare-and-swap in lib/db.ts). Resolves to
-     * whether it was stored.
+     * How far back it is restored. The day's queue, bookings and laboratory
+     * orders are working records: a month is plenty. A stock line, an open
+     * maintenance ticket or the bed report is standing state that may not have
+     * changed for months, and the bed report is the one record admissions cannot
+     * do without (adjustOccupancy refuses when the device has none), so those go
+     * back a year.
      */
-    restore: (record: FacilityRecord, wanted: (current: FacilityRecord | undefined) => Promise<boolean>) => Promise<boolean>;
+    sinceDays: number;
 }
 
 const KINDS: Record<FacilityRecordKind, KindRules> = {
-    queue: {
-        permission: 'queue:manage',
-        outboxKey: 'queue',
-        held: facilityId => getQueueEntries(facilityId),
-        restore: (record, wanted) => restoreQueueEntry(record as QueueEntry, wanted),
-    },
-    stock: {
-        permission: 'stock:manage',
-        outboxKey: 'stock',
-        held: async facilityId => (await getAllMedicines()).filter(m => m.facilityId === facilityId),
-        restore: (record, wanted) => restoreMedicine(record as MedicineStockItem, wanted),
-    },
-    appointments: {
-        permission: 'appointments:manage',
-        outboxKey: 'appointment',
-        held: facilityId => getAppointments(facilityId),
-        restore: (record, wanted) => restoreAppointment(record as Appointment, wanted),
-    },
+    queue: { permission: 'queue:manage', sinceDays: 30 },
+    appointment: { permission: 'appointments:manage', sinceDays: 30 },
+    stock: { permission: 'stock:manage', sinceDays: 365 },
+    diagnostic: { permission: 'diagnostics:manage', sinceDays: 30 },
+    ticket: { permission: 'resources:view', sinceDays: 365 },
+    resource: { permission: 'resources:view', sinceDays: 365 },
 };
 
 export const FACILITY_RECORD_KINDS = Object.keys(KINDS) as FacilityRecordKind[];
 
-/** The kinds a role restores: those it manages at its facility. */
+/** The kinds a role restores: those it works with at its facility. */
 export function restorableKinds(role: StaffRole | null | undefined): FacilityRecordKind[] {
     return FACILITY_RECORD_KINDS.filter(kind => can(role, KINDS[kind].permission));
 }
@@ -171,9 +158,10 @@ async function unsentKeys(): Promise<Set<string>> {
 }
 
 async function serviceVersions(kind: FacilityRecordKind, facilityId: string): Promise<{ ok: true; versions: Map<string, string> } | Failure> {
+    const { sinceDays } = KINDS[kind];
     const versions = new Map<string, string>();
     for (let offset = 0; ; offset += ID_PAGE) {
-        const page = await fetchFacilityRecords<FacilityRecord>(kind, facilityId, { idsOnly: true, offset, limit: ID_PAGE });
+        const page = await fetchFacilityRecords<FacilityWorkingRecord>(kind, facilityId, { idsOnly: true, offset, limit: ID_PAGE, sinceDays });
         if (!page.ok) return page;
         page.ids.forEach((id, i) => versions.set(id, page.versions[i] ?? ''));
         if (page.ids.length < ID_PAGE || versions.size >= page.total) return { ok: true, versions };
@@ -184,12 +172,11 @@ async function serviceVersions(kind: FacilityRecordKind, facilityId: string): Pr
 async function wantedIds(kind: FacilityRecordKind, facilityId: string): Promise<{ ok: true; wanted: Set<string>; total: number } | Failure> {
     const found = await serviceVersions(kind, facilityId);
     if (!found.ok) return found;
-    const rules = KINDS[kind];
-    const held = new Map((await rules.held(facilityId)).map(r => [r.id, r]));
+    const held = new Map((await facilityRecordsHeld(kind, facilityId)).map(r => [facilityRecordKey(kind, r), r]));
     const unsent = await unsentKeys();
     const wanted = new Set<string>();
     for (const [id, version] of found.versions) {
-        if (districtCopyWanted(version, held.get(id), unsent.has(`${rules.outboxKey}:${id}`))) wanted.add(id);
+        if (districtCopyWanted(version, held.get(id), unsent.has(`${kind}:${id}`))) wanted.add(id);
     }
     return { ok: true, wanted, total: found.versions.size };
 }
@@ -219,27 +206,28 @@ export async function restoreFacilityRecords(
 ): Promise<{ ok: true; restored: number } | (Failure & { restored: number })> {
     const found = await wantedIds(kind, facilityId);
     if (!found.ok) return { ...found, restored: 0 };
-    const rules = KINDS[kind];
+    const { sinceDays } = KINDS[kind];
     let restored = 0;
     for (let offset = 0; found.wanted.size > 0 && offset < found.total; offset += RECORD_PAGE) {
-        const page = await fetchFacilityRecords<FacilityRecord>(kind, facilityId, { offset, limit: RECORD_PAGE });
+        const page = await fetchFacilityRecords<FacilityWorkingRecord>(kind, facilityId, { offset, limit: RECORD_PAGE, sinceDays });
         if (!page.ok) return { ...page, restored };
         for (let i = 0; i < page.records.length; i++) {
             const record = page.records[i];
-            if (!record?.id || !found.wanted.has(record.id)) continue;
+            const id = facilityRecordKey(kind, record);
+            if (!id || !found.wanted.has(id)) continue;
             // Filed under this facility, or it is not this facility's to take.
             if (record.facilityId !== facilityId) continue;
             const version = page.versions[i] ?? '';
             // Judged against what the device holds at the moment of saving, and
             // saved only if that is still so: a token called meanwhile stays called.
-            const wanted = async (current: FacilityRecord | undefined) =>
-                districtCopyWanted(version, current, (await unsentKeys()).has(`${rules.outboxKey}:${record.id}`));
+            const wanted = async (current: FacilityWorkingRecord | undefined) =>
+                districtCopyWanted(version, current, (await unsentKeys()).has(`${kind}:${id}`));
             // Its version is the district's (the time the service files it under,
             // never later than the service's own clock), so the next check does
             // not offer it again, and a copy from a phone whose clock ran ahead
             // does not stop this device taking later changes.
-            if (await rules.restore({ ...record, updatedAt: version || record.updatedAt } as FacilityRecord, wanted)) restored += 1;
-            found.wanted.delete(record.id);
+            if (await restoreFacilityRecord(kind, { ...record, updatedAt: version || record.updatedAt } as FacilityWorkingRecord, wanted)) restored += 1;
+            found.wanted.delete(id);
         }
     }
     return { ok: true, restored };

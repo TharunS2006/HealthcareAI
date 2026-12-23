@@ -287,7 +287,7 @@ export interface AlternativeFacility {
  * Where else this patient could go. Facilities that meet every requirement
  * come first, nearest first from the referring facility; partial matches
  * follow so the sender always has a next call to make. Sub Centres are never
- * suggested — they do not admit.
+ * suggested — they do not admit — and neither is a retired facility.
  */
 export function suggestAlternatives(
     req: ResourceRequirements,
@@ -298,7 +298,7 @@ export function suggestAlternatives(
 ): AlternativeFacility[] {
     const rank: Record<CheckState, number> = { OK: 0, UNKNOWN: 1, SHORT: 2 };
     return facilities
-        .filter(f => f.type !== 'SC' && f.id !== origin.id && !exclude.includes(f.id))
+        .filter(f => f.type !== 'SC' && !f.retired && f.id !== origin.id && !exclude.includes(f.id))
         .map(f => ({
             facility: f,
             check: capacityCheck(req, availabilityOf(f.id)),

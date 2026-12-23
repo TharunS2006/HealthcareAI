@@ -5,7 +5,7 @@
  */
 
 import { roadDistanceKm } from '@/lib/analytics/facilityMetrics';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { facilitiesInUse, getFacilities } from '@/lib/facilities/directory';
 import type { Language } from '@/stores/languageStore';
 import type { DiagnosticOrder, Facility } from '@/types/facility';
 
@@ -40,10 +40,10 @@ export function testName(name: string, language: Language): string {
     return LAB_TESTS.find(t => t.name.en === name)?.name[language] ?? name;
 }
 
-/** Where someone at this centre gets the test done: here, or the nearest centre that does it. */
-export function nearestLab(test: LabTest, from: Facility | undefined): { facility: Facility | undefined; km: number; here: boolean } {
+/** Where someone at this centre gets the test done: here, or the nearest centre that does it. A component passes the list from useFacilities(). */
+export function nearestLab(test: LabTest, from: Facility | undefined, facilities: readonly Facility[] = getFacilities()): { facility: Facility | undefined; km: number; here: boolean } {
     if (from && test.doneAt.includes(from.type)) return { facility: from, km: 0, here: true };
-    const options = FACILITY_NETWORK
+    const options = facilitiesInUse(facilities)
         .filter(f => test.doneAt.includes(f.type))
         .map(f => ({ facility: f, km: from ? roadDistanceKm(from.location, f.location) : 0 }))
         .sort((a, b) => a.km - b.km);

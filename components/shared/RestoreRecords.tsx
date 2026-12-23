@@ -4,12 +4,18 @@
  * Shown when this device lacks some of the records the district service holds
  * for the signed-in user's facility: a phone that replaced a lost or broken
  * one, or one that was reset. Patient records for those who register patients;
- * OPD queue tokens, stock counts and appointments for those who manage them.
+ * the facility's working records (OPD queue tokens, appointments, stock,
+ * laboratory orders, repairs, the bed report) for those who work with them.
  * Silent otherwise, and whenever the question cannot be asked (offline, signed
  * in on this device only, no posting). Asking costs a list of ids, not the
  * records. A patient record already on the device is never overwritten; a
- * token, stock line or appointment only by a newer copy, never over a change
- * still waiting to upload (lib/sync/restore.ts).
+ * working record only by a newer copy, never over a change still waiting to
+ * upload (lib/sync/restore.ts).
+ *
+ * A second device at a busy facility always lacks the tokens the first one
+ * issued today; that alone is not worth a standing notice. So working records
+ * are offered with missing patients, or on a device that holds no queue token
+ * at all: a replacement.
  */
 
 'use client';
@@ -19,7 +25,8 @@ import toast from 'react-hot-toast';
 import { Notice } from '@/components/ui/Page';
 import { useIsSessionOverridden, useSession } from '@/lib/auth/session';
 import { can } from '@/lib/auth/permissions';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { holdsNoQueue } from '@/lib/db';
+import { facilityById, useFacilities } from '@/lib/facilities/directory';
 import { shortName } from '@/lib/data/levels';
 import { useSay } from '@/lib/hooks/useSay';
 import {
@@ -35,6 +42,7 @@ import { usePatientStore } from '@/stores/patientStore';
 import { useQueueStore } from '@/stores/queueStore';
 import { useFacilityStore } from '@/stores/facilityStore';
 import { useAppointmentStore } from '@/stores/appointmentStore';
+import { useResourceStore } from '@/stores/resourceStore';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -42,8 +50,11 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const COUNTED: Record<'patients' | FacilityRecordKind, { en: string; hi: string; mr: string }> = {
     patients: { en: 'patient record', hi: 'मरीज़ रिकॉर्ड', mr: 'रुग्ण नोंदी' },
     queue: { en: 'OPD queue token', hi: 'ओपीडी टोकन', mr: 'ओपीडी टोकन' },
+    appointment: { en: 'appointment', hi: 'अपॉइंटमेंट', mr: 'अपॉइंटमेंट' },
     stock: { en: 'stock entry', hi: 'दवा स्टॉक प्रविष्टि', mr: 'औषधसाठा नोंदी' },
-    appointments: { en: 'appointment', hi: 'अपॉइंटमेंट', mr: 'अपॉइंटमेंट' },
+    diagnostic: { en: 'laboratory order', hi: 'लैब जाँच के आदेश', mr: 'लॅब तपासणीच्या नोंदी' },
+    ticket: { en: 'repair record', hi: 'मरम्मत के रिकॉर्ड', mr: 'दुरुस्तीच्या नोंदी' },
+    resource: { en: 'bed and equipment report', hi: 'बिस्तर व उपकरण का विवरण', mr: 'खाटा व उपकरणांची नोंद' },
 };
 
 /** What the district service holds that this device should take, by kind. */
@@ -66,6 +77,7 @@ export default function RestoreRecords() {
     const kindsKey = kinds.join(',');
     const eligible = own && Boolean(session?.token && facilityId && (patientsToo || kinds.length > 0));
     const loadPatients = usePatientStore(s => s.loadPatients);
+    const facilities = useFacilities();
     const [offer, setOffer] = useState<Offer | null>(null);
     const [busy, setBusy] = useState(false);
 
@@ -91,7 +103,7 @@ export default function RestoreRecords() {
                     if (result.missing > 0) next.patients = { count: result.missing, total: result.total };
                 } else answered = false;
             }
-            if (answered && wantedKinds.length > 0) {
+            if (wantedKinds.length > 0) {
                 const result = await countFacilityRecordsWanted(facilityId, wantedKinds).catch(() => null);
                 if (result?.ok) {
                     for (const kind of wantedKinds) {
@@ -100,11 +112,11 @@ export default function RestoreRecords() {
                     }
                 } else answered = false;
             }
+            // What is known is offered at once; what could not be asked is asked again.
+            const worthOffering = offerTotal(next) > 0 && (Boolean(next.patients) || (await holdsNoQueue().catch(() => false)));
             if (!alive) return;
-            if (answered) {
-                if (offerTotal(next) > 0) setOffer(next);
-                return;
-            }
+            if (worthOffering) setOffer(next);
+            if (answered) return;
             // Every failure is retried, 'no-session' and 'forbidden' included: just
             // after sign-in the token may not be in place yet, and a district
             // service that checks revocation with a relay that has just restarted
@@ -124,7 +136,7 @@ export default function RestoreRecords() {
     }, [eligible, facilityId, patientsToo, kindsKey]);
 
     if (!eligible || !facilityId || !offer || offerTotal(offer) === 0) return null;
-    const facility = FACILITY_NETWORK.find(f => f.id === facilityId);
+    const facility = facilityById(facilityId, facilities);
     const facilityName = facility ? shortName(facility, language) : facilityId;
     const counted = (n: number, kind: 'patients' | FacilityRecordKind) => {
         const { en, hi, mr } = COUNTED[kind];
@@ -158,8 +170,9 @@ export default function RestoreRecords() {
             stopped ||= !result.ok;
         }
         if (kinds.includes('queue')) await useQueueStore.getState().loadQueue(facilityId);
-        if (kinds.includes('stock')) await useFacilityStore.getState().loadAll();
-        if (kinds.includes('appointments')) await useAppointmentStore.getState().loadAppointments();
+        if (kinds.includes('stock') || kinds.includes('diagnostic')) await useFacilityStore.getState().loadAll();
+        if (kinds.includes('appointment')) await useAppointmentStore.getState().loadAppointments();
+        if (kinds.includes('ticket') || kinds.includes('resource')) await useResourceStore.getState().load();
         setBusy(false);
         if (stopped) toast.error(say(
             'Records partly restored. The district service cannot be reached. Try again when connected.',

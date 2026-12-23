@@ -52,7 +52,13 @@ export default function DistrictFigures({ figures: f, source, travel, scorecards
         {
             label: say('Patients registered', 'पंजीकृत मरीज़', 'नोंदणीकृत रुग्ण'),
             value: f.patients,
-            note: say(`Emergency: ${f.triage.red}, Urgent: ${f.triage.yellow}, Routine: ${f.triage.green}`, `आपातकालीन: ${f.triage.red}, तत्काल: ${f.triage.yellow}, सामान्य: ${f.triage.green}`, `आपत्कालीन: ${f.triage.red}, तातडीचे: ${f.triage.yellow}, सामान्य: ${f.triage.green}`),
+            note: [
+                say(`Emergency: ${f.triage.red}`, `आपातकालीन: ${f.triage.red}`, `आपत्कालीन: ${f.triage.red}`),
+                say(`Urgent: ${f.triage.yellow}`, `तत्काल: ${f.triage.yellow}`, `तातडीचे: ${f.triage.yellow}`),
+                say(`Routine: ${f.triage.green}`, `सामान्य: ${f.triage.green}`, `सामान्य: ${f.triage.green}`),
+                // Uploaded without a triage result, so in none of the three.
+                f.triage.unrecorded > 0 && say(`No triage: ${f.triage.unrecorded}`, `ट्राइएज नहीं हुआ: ${f.triage.unrecorded}`, `ट्राइएज न झालेले: ${f.triage.unrecorded}`),
+            ].filter(Boolean).join(', '),
         },
         {
             label: say('High-risk patients', 'उच्च जोखिम वाले मरीज़', 'अतिजोखमीचे रुग्ण'), href: '/followup',

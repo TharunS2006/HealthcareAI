@@ -127,4 +127,6 @@ export interface MaintenanceTicket {
     resolvedAt?: string;
     resolvedBy?: string;
     resolutionNote?: string;
+    /** When this ticket last changed on a device (ISO); see QueueEntry.updatedAt (types/facility.ts). */
+    updatedAt?: string;
 }

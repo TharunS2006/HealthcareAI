@@ -2,10 +2,13 @@
  * Application-wide constants — NalamMesh Rural Healthcare
  * @module constants/app */
 
+import { DEPLOYMENT } from '@/lib/config/deployment';
+
 export const APP_CONFIG = {
     NAME: 'NalamMesh — Rural Healthcare Access Platform',
-    STATE: 'Maharashtra',
-    DISTRICT: 'Ahilyanagar',
+    // The deployment's own state and district (config/district.json).
+    STATE: DEPLOYMENT.state.en,
+    DISTRICT: DEPLOYMENT.district.en,
     VERSION: '2.0.0',
     ENVIRONMENT: process.env.NODE_ENV || 'development',
 } as const;

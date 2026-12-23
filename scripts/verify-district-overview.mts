@@ -28,8 +28,9 @@ function check(label: string, condition: boolean, detail = ''): void {
 }
 
 const { districtFigures } = await import('../lib/analytics/districtFigures');
-const { SEED_PATIENTS, SEED_QUEUE, SEED_MEDICINES } = await import('../lib/data/facilities');
-const { SEED_REFERRALS } = await import('../lib/data/referralSeed');
+const { seedPatients, SEED_QUEUE, SEED_MEDICINES } = await import('../lib/data/facilities');
+const SEED_PATIENTS = seedPatients();
+const SEED_REFERRALS = (await import('../lib/data/referralSeed')).seedReferrals();
 type Patient = import('../types/patient').Patient;
 type ReferralRecord = import('../types/patient').ReferralRecord;
 type QueueEntry = import('../types/facility').QueueEntry;

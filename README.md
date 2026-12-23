@@ -185,7 +185,7 @@ trail. The service still belongs on a facility or district network, behind TLS.
 ### Evaluation and production builds
 
 The same code builds two ways. **Evaluation** is the default: every device opens
-with fictional records for Ahilyanagar district — patients, referrals, stock, bed reports and
+with fictional records for the district in `config/district.json` (Ahilyanagar, taluka Sangamner) — patients, referrals, stock, bed reports and
 one demo account per role on the public PIN **2468** — so every feature can be
 tried at once, and a banner on every page says the data is fictional. A
 **production** build seeds only the facility list and has no demo accounts.
@@ -194,29 +194,38 @@ tried at once, and a banner on every page says the data is fictional. A
 |---|---|---|
 | `NEXT_PUBLIC_DEPLOYMENT_MODE=production` | app build | no demonstration data, pages or accounts; Staff ID sign-in |
 | `NALAMMESH_DEPLOYMENT_MODE=production` | relay | no demo accounts sign in; demonstration referrals refused; no reset |
-| `NALAMMESH_BOOTSTRAP_ADMIN_PIN` | production relay | six digits: the first Super Admin (Staff ID `ADMIN-01`), created only while none exists — required |
+| `NALAMMESH_BOOTSTRAP_ADMIN_PIN` | production relay | 6–8 digits, not a pattern such as 123456: the first Super Admin, created only while none exists — required. Set `NALAMMESH_BOOTSTRAP_ADMIN_STAFF_ID` to give it your own Staff ID instead of the default `ADMIN-01` |
 | `NALAMMESH_BOOTSTRAP_ADMIN_NAME` | production relay | optional name for that account |
-| `NALAMMESH_AUTH_SECRET` | relay and district service | 32+ random characters, the same value in both; signs and verifies session tokens |
+| `NALAMMESH_AUTH_PRIVATE_KEY_FILE` / `NALAMMESH_AUTH_PUBLIC_KEY_FILE` | relay / district service | preferred: an Ed25519 key pair from `npm run auth:keygen`; the relay signs session tokens, the district service only verifies them |
+| `NALAMMESH_AUTH_SECRET` | relay and district service | the alternative to the key pair: 32+ random characters, the same value in both |
+| `NALAMMESH_TLS_CERT_FILE`, `NALAMMESH_TLS_KEY_FILE` or `NALAMMESH_PLAIN_HTTP=behind-tls-proxy` | production relay | a production relay does not start on plain HTTP unasked |
+| `NALAMMESH_ALLOWED_ORIGINS` | relay | browser origins allowed besides the relay's own host and the installed app (production default) |
+| `NALAMMESH_RECORD_KEY` | district service | encrypts identified records at rest (`backend/scripts/seal_records.py --new-key`); `NALAMMESH_RECORD_KEY_PREVIOUS` only during a key rotation |
 | `NALAMMESH_RELAY_STORE_FILE` | production relay on a server | where the staff directory and referrals in transit are kept (atomic, owner-only JSON); a production relay will not start with state in memory — required unless Upstash is set |
 | `NALAMMESH_RELAY_URL` | district service | the relay's address, so a deactivated or moved account is refused at once rather than when its token expires |
-| `DATABASE_URL` | district service | PostgreSQL in production (`backend/requirements-postgres.txt`) |
+| `DATABASE_URL` | district service | PostgreSQL in production (`backend/requirements-postgres.txt`); migrated with Alembic on every start |
 | `NEXT_PUBLIC_SESSION_IDLE_MINUTES` | app build | minutes before an idle signed-in screen locks and asks for the PIN (default 15) |
 | `NEXT_PUBLIC_MESH_URL`, `NEXT_PUBLIC_REPORTING_URL`, `NEXT_PUBLIC_CHAT_URL` | app build | relay, district service and assistant; also what the Content Security Policy allows the app to connect to |
 
 Setting up production: start the relay with the `NALAMMESH_*` settings above
-(mode, bootstrap PIN, secret, store file), sign in on the relay's network with
-Staff ID `ADMIN-01` and the bootstrap PIN, and create each staff member at
+(mode, bootstrap PIN, signing key or secret, store file, TLS), sign in on the relay's network with
+the bootstrap Staff ID (`NALAMMESH_BOOTSTRAP_ADMIN_STAFF_ID`, default `ADMIN-01`) and the bootstrap PIN, and create each staff member at
 `/admin` with their own PIN. They sign in the first time with their Staff ID
 while connected; after that the device knows them and they can sign in offline.
 The full sequence, including the district service, is in
-[`docs/PRODUCTION_READINESS.md`](./docs/PRODUCTION_READINESS.md).
+[`docs/PRODUCTION_READINESS.md`](./docs/PRODUCTION_READINESS.md). Running it —
+health checks, backups, upgrades and migrations, key rotation, lost devices —
+is in [`docs/OPERATIONS_RUNBOOK.md`](./docs/OPERATIONS_RUNBOOK.md); serving
+another district (one file, `config/district.json`, checked by `npm run build`)
+is in [`docs/DEPLOYING_A_DISTRICT.md`](./docs/DEPLOYING_A_DISTRICT.md).
 
 ### Staff sign-in
 
 Staff sign in with a role, a posting, their name (or, on a device that does not
-know them yet, their Staff ID) and a **PIN**. The mesh relay checks the PIN (five
-wrong tries lock the account for five minutes; unknown Staff IDs are locked the
-same way) and returns a signed session token; the relay and the district service
+know them yet, their Staff ID) and a **PIN** (a new PIN is 6–8 digits and not a
+pattern such as 123456). The mesh relay checks the PIN (five wrong tries lock the
+account for five minutes, twenty in a day lock it for the day; unknown Staff IDs
+are locked the same way) and returns a signed session token; the relay and the district service
 accept only that token, and a referral event is only accepted from the user it
 names. With no relay reachable, the PIN is checked on the device and work stays
 there until the user re-enters their PIN while connected. A device holds the PIN
@@ -373,8 +382,10 @@ npm run lint           # ESLint over app, server and scripts, zero warnings
 npm run typecheck      # TypeScript over app, server and verify scripts
 npm run verify         # every verify:* suite below, with a summary
 npm run build          # static export to out/, then stamps the service worker
-npm run check:a11y     # axe-core WCAG 2.1 A/AA on 29 pages and the records lock screen, signed in per role (after a build)
-npm run check:offline  # install, stop the server, open the ANM's screens from cache and the records with the PIN (after a build)
+npm run check:a11y     # axe-core WCAG 2.1 A/AA on every page and the records lock screen, signed in per role (after a build)
+npm run check:offline  # install, publish a new version under an open tab, stop the server, open the ANM's screens from cache and the records with the PIN (after a build)
+npm run check:app-shell # the Android and iOS apps' web view, emulated: deep addresses, system bars, plugins (after a build)
+npm run check:ui       # every page in every role: every control clicked, hi/mr, 375px phone (after an evaluation build)
 npm run check:production # production build + relay + district service: the first day's flow in a browser
 ```
 
@@ -382,7 +393,7 @@ GitHub Actions runs all of these on every push, with the district service tested
 against a real PostgreSQL, plus `npm audit` and `pip-audit`
 (`.github/workflows/ci.yml`). The browser checks need Chromium:
 `npx playwright install chromium` once. `check:production` rebuilds `out/` in
-production mode, so run it after the other two.
+production mode, so run it after the others.
 
 ### Other scripts
 
@@ -412,7 +423,7 @@ npm run verify:abha            # ABHA V3 contract: headers, RSA-OAEP encryption,
 npm run verify:bhashini        # Bhashini config + compute contract, staff-only access
 npm run verify:official-data   # RHS figures sum to the published totals; ratios as published
 npm run verify:db-upgrade      # every on-device database version a phone may hold upgrades cleanly
-npm run verify:place-names     # devices seeded by the generic build get the real place names back
+npm run verify:place-names     # devices seeded by the generic build get the demo district's place names
 npm run verify:dates           # dates and times are written by the app, alike in every browser, in 3 languages
 npm run verify:outbox          # the pre-arrival record waits for sign-in, is kept on refusal, never lost
 npm run verify:referral-catchup # a device's catch-up point never passes a referral it has not stored
@@ -428,14 +439,30 @@ npm run verify:chat-redaction  # phone, Aadhaar and ABHA numbers are removed bef
 npm run verify:chat-guard      # the service redacts again, rate-limits, and applies the sign-in policy
 npm run verify:session-lock    # idle screens lock behind the PIN; queue figures come from real timestamps
 npm run verify:vault           # records sealed at rest; the PIN, a colleague or the relay's recovery copy opens them; who keeps a copy; starting over; alerts held while locked
-npm run verify:facility-sync   # queue tokens, stock and bookings reach the district and come back; device check-ins; the unsent warning
-npm run verify:facility-records # the district service's side: facility records, device check-ins, district totals
+npm run verify:facility-sync   # queue, appointments, stock, lab orders, tickets and bed report reach the district and come back; device check-ins; the unsent warning
+npm run verify:facility-records # the district service's side: ownership, sealing, restore, device check-ins, district totals
 npm run verify:district-overview # the app's district figures and the district service's agree on the same records
 npm run verify:stock           # every stock balance change is a counted receipt or issue
 npm run verify:qr              # wristband QR codes decode to the patient's id
 npm run verify:service-worker  # every role's screens are pre-cached with the build files they need
 npm run verify:backend-hardening # access log, body limit, no-store, docs switch, revocation
 npm run verify:postgres        # the district service on a real PostgreSQL (needs TEST_POSTGRES_URL)
+npm run verify:record-safety   # district service: migrations, record ownership, clocks, encryption, retention, production mode
+npm run verify:key-rotation    # record-key rotation: old keys only decrypt; seal_records re-encrypts and keeps edits made meanwhile
+npm run verify:relay-hardening # relay limits, record shape, clock clamp, PIN limits, origins, TLS, Ed25519 key pair
+npm run verify:sync-merge      # id randomness; two copies edited apart keep both edits, on the device and the relay
+npm run verify:duplicates      # registration warns of a likely existing patient; search by name, phone, village
+npm run verify:sync-cursors    # a device's catch-up point stays put when a record it was sent could not be saved
+npm run verify:referral-ingest # an older copy of a referral that arrives never replaces the newer one stored here
+npm run verify:district-config # config/district.json, plus self-tests of every check (the build runs the file check)
+npm run verify:other-district  # the app, its database and the relay start with another district's facility list
+npm run verify:facility-directory # one facility list on every screen, and every referral path routes on it
+npm run verify:directory-publish # a staff or facility change counts as saved only when the relay has it
+npm run verify:directory-socket # ...and over the websocket: saved, asked to sign in, or not confirmed
+npm run verify:translations    # every text in en/hi/mr: complete, same values, own punctuation; prints how many nobody has reviewed
+npm run verify:draft-notice    # staff who read Hindi or Marathi are told that it is an unreviewed draft
+npm run verify:honest-copy     # no screen claims an ambulance was sent or a record saved when it was not
+npm run verify:native-open     # the apps open a screen at its own address
 npm run export:permissions     # regenerate backend/app/permissions.json from lib/auth/permissions.ts
 npm run fetch:rhs              # refresh the official data from data.gov.in
 npm run cap:sync        # build + sync into the Android and iOS projects

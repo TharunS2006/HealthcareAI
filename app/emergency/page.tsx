@@ -15,7 +15,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
-import { v4 as uuidv4 } from 'uuid';
 import { Segmented } from '@/components/ui/Choice';
 import Field, { FieldGroup } from '@/components/ui/Field';
 import Icon from '@/components/ui/Icon';
@@ -23,14 +22,14 @@ import { Facts, Notice, Page, PageHead, Section } from '@/components/ui/Page';
 import { travelMinutes } from '@/lib/analytics/facilityMetrics';
 import { can } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
-import { defaultReferralTarget, referralTargets } from '@/lib/capacity/availability';
 import { requirementsFor } from '@/lib/capacity/requirements';
 import { useAvailability } from '@/lib/capacity/useAvailability';
 import { needLine } from '@/lib/capacity/words';
 import { emergencyConsent } from '@/lib/consent/dataConsent';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
 import { levelOf, levelRank, placeOf, shortName } from '@/lib/data/levels';
+import { facilitiesInUse, facilityById, referralChoices, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
+import { newPatientId } from '@/lib/ids';
 import { referralNumber, statusWord } from '@/lib/referrals/words';
 import { flushOutbox, uploadStatusOf, type UploadStatus } from '@/lib/sync/outbox';
 import { centreLabel } from '@/lib/utils/facilityName';
@@ -53,9 +52,8 @@ const UNIDENTIFIED = '__unidentified__';
 
 export default function EmergencyPage() {
     const session = useSession();
-    const origin = session && can(session.role, 'referral:create') && session.facilityId
-        ? FACILITY_NETWORK.find(f => f.id === session.facilityId)
-        : undefined;
+    const facilities = useFacilities();
+    const origin = session && can(session.role, 'referral:create') ? facilityById(session.facilityId, facilities) : undefined;
     return origin ? <EmergencyReferral /> : <CallForHelp staff={Boolean(session)} />;
 }
 
@@ -96,7 +94,7 @@ function CallForHelp({ staff }: { staff: boolean }) {
     ];
 
     // Which centres take an emergency at any hour, by their own records.
-    const open = FACILITY_NETWORK
+    const open = facilitiesInUse(useFacilities())
         .filter(f => /24/.test(f.operatingHours))
         .sort((a, b) => levelRank(b.type) - levelRank(a.type));
 
@@ -194,7 +192,9 @@ function EmergencyReferral() {
         void loadPatients();
     }, [loadPatients]);
 
-    const origin = FACILITY_NETWORK.find(f => f.id === session?.facilityId);
+    // This device's list, which OPD and the referral form choose from too.
+    const facilities = useFacilities();
+    const origin = facilityById(session?.facilityId, facilities);
     const call = KIND[kind].call;
 
     // This centre's patients first, newest first; then anyone else on the device.
@@ -217,13 +217,11 @@ function EmergencyReferral() {
     const vitals: Vitals | undefined = chosen?.vitals ?? (unidentified ? unknownVitals : undefined);
     const age = chosen?.age ?? reading(unknownAge);
 
-    // Where the patient can be treated: the same rule as every other referral.
-    const options = useMemo(() => {
-        if (!origin) return [];
-        const requirements = requirementsFor({ reason: KIND[kind].reason, priority: 'EMERGENCY', vitals, patientAge: age });
-        return referralTargets(requirements, origin, FACILITY_NETWORK, availabilityOf);
-    }, [origin, kind, vitals, age, availabilityOf]);
-    const suggested = origin ? defaultReferralTarget(options, origin) : undefined;
+    // Where the patient can be treated: the same rule and list as every other referral.
+    const { options, suggested } = useMemo(
+        () => referralChoices(requirementsFor({ reason: KIND[kind].reason, priority: 'EMERGENCY', vitals, patientAge: age }), origin, availabilityOf, facilities),
+        [origin, kind, vitals, age, availabilityOf, facilities]
+    );
     const target = options.find(o => o.facility.id === targetId) ?? suggested;
     const short = target?.check.items
         .filter(i => i.state === 'SHORT')
@@ -250,7 +248,7 @@ function EmergencyReferral() {
             const patient: Patient = chosen
                 ? { ...chosen, transportStatus: 'IN_TRANSIT', isSynced: false, timestamp: new Date().toISOString(), registeredAtFacilityId: chosen.registeredAtFacilityId ?? origin.id }
                 : {
-                      id: `PAT-EMG-${uuidv4().slice(0, 8).toUpperCase()}`,
+                      id: newPatientId('EMERGENCY'),
                       name: 'Unidentified emergency patient',
                       age: Number(unknownAge),
                       gender: unknownGender as 'M' | 'F' | 'O',
@@ -466,6 +464,7 @@ function EmergencyReferral() {
 function Raised({ referral, call, onAnother }: { referral: ReferralRecord; call: '108' | '102'; onAnother: () => void }) {
     const say = useSay();
     const language = useLanguageStore(s => s.language);
+    const centre = centreLabel(referral.toFacilityId, referral.toFacilityName, language);
     // The live copy, so the page follows the referral from Created to Sent and on.
     const live = useReferralStore(s => s.referrals.find(r => r.id === referral.id)) ?? referral;
 
@@ -493,18 +492,20 @@ function Raised({ referral, call, onAnother }: { referral: ReferralRecord; call:
                     items={[
                         [say('Referral number', 'रेफरल संख्या', 'संदर्भ क्रमांक'), referralNumber(referral.id)],
                         [say('Patient', 'मरीज़', 'रुग्ण'), referral.patientName],
-                        [say('Referred to', 'जहाँ रेफर किया गया', 'संदर्भित संस्था'), centreLabel(referral.toFacilityId, referral.toFacilityName, language)],
+                        [say('Referred to', 'जहाँ रेफर किया गया', 'संदर्भित संस्था'), centre],
                         [say('Status', 'स्थिति', 'स्थिती'), statusWord(live.status, language)],
                     ]}
                 />
 
-                <Upload status={upload} centre={centreLabel(referral.toFacilityId, referral.toFacilityName, language)} onRetry={() => void flushOutbox().then(refresh)} />
+                <Upload status={upload} centre={centre} onRetry={() => void flushOutbox().then(refresh)} />
 
-                <p className="mt-4 text-sm text-ink-2">
+                {/* A departure can be recorded only after the receiver has accepted
+                    (lib/referrals/workflow.ts); a message can be sent at any time. */}
+                <p className="mt-4 max-w-text text-sm text-ink-2">
                     {say(
-                        'Enter the ambulance number in the referral when received from the control room.',
-                        'कंट्रोल रूम से मिलने पर एम्बुलेंस का नंबर रेफरल में दर्ज करें।',
-                        'नियंत्रण कक्षाकडून मिळाल्यावर रुग्णवाहिकेचा क्रमांक संदर्भात नोंदवा.'
+                        `Send the ambulance number to ${centre} as a message on the referral. The departure can be recorded after ${centre} accepts.`,
+                        `एम्बुलेंस का नंबर रेफरल में संदेश के रूप में ${centre} को भेजें। रवानगी ${centre} के स्वीकार करने के बाद दर्ज की जा सकती है।`,
+                        `रुग्णवाहिकेचा क्रमांक संदर्भातील संदेशाद्वारे ${centre} यांना पाठवा. ${centre} यांनी स्वीकारल्यानंतर प्रस्थान नोंदवता येते.`
                     )}
                 </p>
                 <div className="mt-4 flex flex-wrap gap-2">

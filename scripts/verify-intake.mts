@@ -64,6 +64,25 @@ check('an under-five keeps the age in months that was entered', child.vitals?.ch
 check('an under-five with no age is refused — not assumed 18 months', readIntake({ ...complete, child: true }).vitals === null);
 check('pregnant and under-five together is refused', readIntake({ ...complete, pregnant: true, child: true, childAgeMonths: '12' }).vitals === null);
 
+console.log('\n4b. NOT MEASURED, AND AGE');
+const noOximeter = readIntake({ ...complete, spo2: '', unmeasured: ['spo2'] });
+check('SpO2 marked "could not be measured" still registers the patient', noOximeter.vitals !== null && noOximeter.problems.length === 0, JSON.stringify(noOximeter.problems));
+check('…with the reading absent and named, not a healthy default', noOximeter.vitals?.spo2 === 0 && noOximeter.vitals?.notMeasured?.join() === 'spo2');
+const noCuff = readIntake({ ...complete, systolic: '', diastolic: '', respiratoryRate: '', unmeasured: ['bloodPressure', 'respiratoryRate'] });
+check('blood pressure and breathing rate can be marked too', noCuff.vitals !== null && noCuff.vitals.bloodPressure === undefined && noCuff.vitals.respiratoryRate === undefined && noCuff.vitals.notMeasured?.join() === 'bloodPressure,respiratoryRate');
+check('an empty SpO2 that is NOT marked is still refused', readIntake({ ...complete, spo2: '' }).vitals === null);
+check('pulse cannot be skipped', readIntake({ ...complete, pulse: '', unmeasured: ['spo2', 'bloodPressure', 'respiratoryRate'] }).vitals === null);
+const partial = noOximeter.vitals ? await classifyTriage(noOximeter.vitals) : null;
+check('a patient with an unmeasured reading is never GREEN', partial?.status === 'YELLOW' && /Not measured: SpO2/.test(partial.reasoning), `${partial?.status} ${partial?.reasoning}`);
+check('…and the model is not asked', partial?.modelCheck.ran === false && partial.modelCheck.reason === 'INCOMPLETE_VITALS');
+check('the age from the form carries into the vitals', readIntake(complete, 9).vitals?.ageYears === 9);
+check('age 9 with "under five" ticked is refused', readIntake({ ...complete, child: true, childAgeMonths: '30' }, 9).vitals === null);
+check('age 2 without "under five" ticked is refused', readIntake(complete, 2).vitals === null);
+check('age 2 with months entered is accepted', readIntake({ ...complete, child: true, childAgeMonths: '26' }, 2).vitals?.childAgeMonths === 26);
+const nineYearOld = readIntake({ ...complete, pulse: '128', respiratoryRate: '32', systolic: '100', diastolic: '62' }, 9);
+const nineResult = nineYearOld.vitals ? await classifyTriage(nineYearOld.vitals) : null;
+check('a 9-year-old with pulse 128 and breathing 32 is not GREEN (an adult would be)', nineResult?.status === 'YELLOW' && nineResult.modelCheck.ran === false, nineResult?.status);
+
 console.log('\n5. TRIAGE');
 const sick = readIntake({ ...complete, spo2: '91', pulse: '118', systolic: '172', diastolic: '114', respiratoryRate: '24', pregnant: true, gestationalWeeks: '34', complaint: 'severe headache, blurred vision' });
 const result = sick.vitals ? await classifyTriage(sick.vitals) : null;

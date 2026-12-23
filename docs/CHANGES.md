@@ -4,6 +4,57 @@ This lists everything changed on branch `claude/exciting-goodall-3vpqgq`, compar
 
 **Where this leaves the project.** The software side is done and tested end to end in production mode, but NalamMesh is **not yet cleared for real patients**. That needs approvals only the team and the health department can obtain: a licence, clinical validation, CDSCO, a CERT-In audit, government hosting and ABDM certification. See [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md). The licence file was **not** changed. It still reserves all rights, and changing it is the team's decision.
 
+## Update, 23 December 2026 — the published version joined with this one
+
+The version on the website since 11 December 2026 had been uploaded from a computer with about a month of work that was not in this repository, while the updates of December below were on GitHub only. This update joins the two, so that neither is lost. The screens, the wording and the design are those of 22 December; what follows came from the published version and is now part of them.
+
+**Any district, from one file**
+
+- **`config/district.json`** holds the department's and district's names, the nodal officer, the address, which state's statistics to show and the facility list. The build checks it and stops on a broken file, for the website and for both apps. A district with its own facilities builds and starts without the demonstration data (`verify:other-district`). How to: [`DEPLOYING_A_DISTRICT.md`](./DEPLOYING_A_DISTRICT.md).
+- **One facility list on every screen, kept by the relay.** A Super Admin adds, edits, retires or restores a facility at `/admin`; the relay takes it, and every device has it at its next sync. A change to the staff or facility list counts as saved only when the relay has taken it. When the relay cannot be reached, refuses or does not answer in time, the form stays open and says which. Code: `lib/facilities/directory.ts`, `stores/directoryStore.ts`, `stores/facilityStore.ts`.
+
+**Triage**
+
+- **Children of 5 to 17 are judged on limits for their age.** A seven-year-old with a pulse of 128 and 32 breaths a minute is not normal, though an adult's limits said so. The age and the "under five" box must agree.
+- **A danger sign in the complaint of a patient with normal readings is not routine:** chest pain, signs of a stroke, heavy bleeding, a bite or poisoning, self-harm, a stiff neck with fever, difficulty in breathing. In English, Hindi and Marathi, by tick box or in the text; "no chest pain" is ignored.
+- **"Could not be measured".** Oxygen level, blood pressure and breathing rate can each be marked so where there is no working instrument. The patient is still registered, the slip names the missing reading, and the result is never routine. Earlier a missing reading was counted as a healthy one.
+- The rules decide; the model's opinion stands beside the result and never changes it. All of these limits still need a clinical committee.
+
+**Records**
+
+- **Two edits to one patient record are both kept.** When two centres change the same patient while out of touch, visits, flags and clinicians' reviews from both are kept, other fields come from the later copy, and a merge never lowers the urgency. The relay joins them the same way. Code: `lib/sync/patientMerge.ts`.
+- **A device with a wrong clock** stamps its changes with the relay's time and tells its user that its date is wrong. The district service allows ten minutes (`NALAMMESH_CLOCK_TOLERANCE_SECONDS`), where the update of 21 December allowed five. Code: `lib/sync/clock.ts`.
+- **A patient who is already registered** is found before a second record is saved: registration compares ABHA number, telephone, name, age, sex and village with the records on the device and asks whether it is the same person. "Different person" is always an answer. Code: `lib/patients/duplicates.ts`.
+- **Six kinds of working records reach the district service:** queue tokens, appointments, medicine stock, laboratory orders, maintenance tickets, and the bed and equipment report. They share one address, `/api/v1/records/facility`, in place of the three of 21 December, and a replacement phone restores each kind for the roles that work with it.
+- **Longer ids.** Patient ids carry 64 random bits and referral ids 40, so devices that cannot reach each other do not make the same one.
+- **The countdown on the pre-arrival board** starts when the patient leaves, and there is none without a departure time.
+
+**Sign-in and the servers**
+
+- **PINs.** A new PIN has 6 to 8 digits and no pattern such as 111111 or 123456; an older one of 4 to 6 digits works until it is changed. Twenty wrong tries in a day lock an account for the day, and forty from one address stop that address for five minutes.
+- **Tokens signed with a key pair** (`npm run auth:keygen`): the district service can then check a sign-in but not make one.
+- **The relay** starts in production only with a TLS certificate, or behind a proxy that has one, and answers only its own web pages and those it is told to. It stores as a patient record only what has the shape of one. It checks every step of a referral it has not seen, so a step nobody was allowed to take is refused, whoever sends it.
+- **The district service** starts in production only with its record key, the relay's address, named origins, the signing key and PostgreSQL. A facility writes only its own patients, referrals and records. The record key can be changed without stopping the service (`backend/scripts/seal_records.py`), and the database is upgraded by Alembic at each start. The device check-ins of 21 December are its third revision.
+- **[`OPERATIONS_RUNBOOK.md`](./OPERATIONS_RUNBOOK.md)**: monitoring, backups, upgrades, keys, lost devices and incidents, for the department's IT team.
+
+**Words on the screens**
+
+- **Staff who read the app in Hindi or Marathi are told that the text is an unreviewed draft,** once above every page and again beside the danger signs, where the English name stands under each. The notice goes when a review is recorded in `lib/translationReview.ts`.
+- **No promise the software does not keep.** `verify:honest-copy` reads the texts on the screens for claims that are not true of it, such as an ambulance sent by the app, and for telephone numbers that are not on the list of helplines.
+
+**Found while joining them, and fixed**
+
+- Queue entries had ids of 24 random bits, though the district service files every facility's together. They now have 64.
+- A referral sent on to another hospital stayed on the first hospital's pre-arrival board at the district service. Code: `backend/app/main.py`.
+- Registration did not ask for the telephone number, which the check for duplicates compares. It now does, and the number is optional.
+- For an oxygen reading nobody took, the reason of an automatic referral, the list of returning patients and the referral SMS said "SpO2 0%". They no longer do.
+- A list asked for while the device's records were locked was logged as a fault on the emergency page. It waits for the PIN.
+- The database upgrade could not be written out as SQL for an administrator to review (`alembic upgrade head --sql`). It can.
+- `npm run ios:simulator` and `ios:archive` did not check the district file, as the Android build did.
+- A browser tab left open while a new version was published could end on a page of raw text at its next click, because Next.js opens a page's data file when it cannot use it. The service worker and `vercel.json` now send the reader to the page itself. Code: `pageBehind` in `public/sw.js`.
+
+**Tests.** `npm run verify` has 63 suites, from the 48 of 22 December and the 15 that came with the published version, brought together. `verify:triage` loads its model before the first case, so it no longer fails on a slow machine. `check:production` has 46 checks. `check:ui` is new here: for a visitor and each of the six roles it opens every page, presses every button that is safe to press, and opens the page again in Hindi, in Marathi and at a phone's width.
+
 ## Update, 22 December 2026 — a tidier government portal
 
 The team asked for an interface that looks professionally made and keeps its government-website style. Every screen, the wristband, the app icons and the launch screens were redrawn in that style. The triage rules, the referral steps, the roles, the storage and the network code work as before: where those files changed, it was their wording, except for the faults listed below.

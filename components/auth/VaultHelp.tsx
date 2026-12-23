@@ -22,22 +22,17 @@ function refusalText(refusal: StartOverRefusal, owner: string, say: Say): string
     switch (refusal.kind) {
         case 'waiting':
             return [
-                refusal.waiting > 0 && say(
+                say(
                     `Records on this device not yet sent to the district service: ${refusal.waiting}.`,
                     `इस डिवाइस के रिकॉर्ड, जो जिला सेवा को अभी नहीं भेजे गए: ${refusal.waiting}।`,
                     `या उपकरणावरील, जिल्हा सेवेला अजून न पाठवलेल्या नोंदी: ${refusal.waiting}.`
-                ),
-                refusal.labOrders > 0 && say(
-                    `Laboratory orders on this device only: ${refusal.labOrders}.`,
-                    `केवल इस डिवाइस पर लैब जाँच के आदेश: ${refusal.labOrders}।`,
-                    `फक्त या उपकरणावरील लॅब तपासणीचे आदेश: ${refusal.labOrders}.`
                 ),
                 say(
                     `A staff member of ${owner} has to open the records on this device with a network connection, so that they are sent. The device can be reset after that.`,
                     `${owner} के किसी कर्मचारी को नेटवर्क रहते इस डिवाइस पर रिकॉर्ड खोलने होंगे, ताकि वे भेजे जा सकें। इसके बाद डिवाइस रीसेट किया जा सकता है।`,
                     `${owner}च्या कर्मचाऱ्याने नेटवर्क असताना या उपकरणावर नोंदी उघडणे आवश्यक आहे, म्हणजे त्या पाठवल्या जातील. त्यानंतर उपकरण रीसेट करता येईल.`
                 ),
-            ].filter(Boolean).join(' ');
+            ].join(' ');
         case 'other-facility':
             return say(
                 `This device belongs to ${owner}. Only a district officer can reset it for another facility.`,
@@ -70,7 +65,7 @@ function Pin({ id, label, value, onChange, busy }: { id: string; label: string; 
                 type="password"
                 inputMode="numeric"
                 autoComplete="off"
-                maxLength={6}
+                maxLength={8}
                 value={value}
                 readOnly={busy}
                 onChange={e => onChange(e.target.value.replace(/\D/g, ''))}

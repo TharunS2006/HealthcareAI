@@ -17,9 +17,10 @@
  * this and checks the result is today's seed, field for field.
  */
 
-import { FACILITY_NETWORK, SEED_PATIENTS, SEED_QUEUE, SEED_MEDICINES, SEED_DIAGNOSTICS } from '@/lib/data/facilities';
-import { SEED_REFERRALS, SEED_NOTIFICATIONS } from '@/lib/data/referralSeed';
+import { FACILITY_NETWORK, demoSeedProblem, seedPatients, SEED_QUEUE, SEED_MEDICINES, SEED_DIAGNOSTICS } from '@/lib/data/facilities';
+import { seedReferrals, seedNotifications } from '@/lib/data/referralSeed';
 import { SEED_RESOURCES, SEED_MAINTENANCE } from '@/lib/data/resources';
+import { PRODUCTION } from '@/lib/config/mode';
 
 /** Generated facility labels, as the generic build spelled them. Replaced wherever they occur. */
 const FACILITY_LABELS: [string, string][] = [
@@ -173,25 +174,38 @@ export type PlaceNameStore =
 
 type Keyed = { id?: string; facilityId?: string };
 
-const SEEDS: Record<PlaceNameStore, Keyed[]> = {
-    facilities: FACILITY_NETWORK,
-    patients: SEED_PATIENTS,
-    queue: SEED_QUEUE,
-    medicineStock: SEED_MEDICINES,
-    diagnostics: SEED_DIAGNOSTICS,
-    referrals: SEED_REFERRALS,
-    notifications: SEED_NOTIFICATIONS,
-    facilityResources: SEED_RESOURCES,
-    maintenanceLog: SEED_MAINTENANCE,
-};
-
-export const PLACE_NAME_STORES = Object.keys(SEEDS) as PlaceNameStore[];
+export const PLACE_NAME_STORES: PlaceNameStore[] = [
+    'facilities', 'patients', 'queue', 'medicineStock', 'diagnostics',
+    'referrals', 'notifications', 'facilityResources', 'maintenanceLog',
+];
 
 const keyOf = (store: PlaceNameStore, r: Keyed) => (store === 'facilityResources' ? r.facilityId : r.id);
 
-const seedIds = new Map<PlaceNameStore, Map<string, Keyed>>(
-    PLACE_NAME_STORES.map(store => [store, new Map(SEEDS[store].map(r => [keyOf(store, r) as string, r]))]),
-);
+let seedIdMap: Map<PlaceNameStore, Map<string, Keyed>> | null = null;
+
+/**
+ * Today's seed, by store and id. Built on first use, not at import: the demo
+ * records exist only in an evaluation build whose facility list has the demo
+ * facilities (demoSeedProblem). Elsewhere no record on the device came from
+ * the demo seed, so only the facility list itself counts as seeded.
+ */
+function seedIds(): Map<PlaceNameStore, Map<string, Keyed>> {
+    if (seedIdMap) return seedIdMap;
+    const demo = !PRODUCTION && !demoSeedProblem();
+    const seeds: Record<PlaceNameStore, Keyed[]> = {
+        facilities: FACILITY_NETWORK,
+        patients: demo ? seedPatients() : [],
+        queue: demo ? SEED_QUEUE : [],
+        medicineStock: demo ? SEED_MEDICINES : [],
+        diagnostics: demo ? SEED_DIAGNOSTICS : [],
+        referrals: demo ? seedReferrals() : [],
+        notifications: demo ? seedNotifications() : [],
+        facilityResources: demo ? SEED_RESOURCES : [],
+        maintenanceLog: demo ? SEED_MAINTENANCE : [],
+    };
+    seedIdMap = new Map(PLACE_NAME_STORES.map(store => [store, new Map(seeds[store].map(r => [keyOf(store, r) as string, r]))]));
+    return seedIdMap;
+}
 
 function relabel(value: string): string {
     let out = value;
@@ -237,7 +251,7 @@ function mapStrings(value: unknown, key: string, rename: (s: string, key: string
  */
 export function restorePlaceNames<T>(store: PlaceNameStore, record: T): T {
     const key = keyOf(store, record as Keyed);
-    const seed = key ? seedIds.get(store)?.get(key) : undefined;
+    const seed = key ? seedIds().get(store)?.get(key) : undefined;
 
     if (!seed) {
         // Made on this device: only its generated facility labels.

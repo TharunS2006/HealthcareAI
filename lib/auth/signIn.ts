@@ -39,26 +39,44 @@ export type SignInResult =
 
 const LOCAL_MAX_FAILURES = 5;
 const LOCAL_LOCKOUT_MS = 5 * 60 * 1000;
+const LOCAL_LOCKOUT_MAX_MS = 24 * 60 * 60 * 1000;
 const failureKey = (userId: string) => `nalammesh-pin-failures:${userId}`;
 
-function localFailures(userId: string): { count: number; until: number } {
+/**
+ * Wrong PINs on this device, offline. Five in a row lock the account here for
+ * five minutes; every further wrong PIN after that doubles the wait, up to a
+ * day, and the count is cleared only by a correct PIN — waiting out a lock no
+ * longer buys five fresh guesses. This is a brake on guessing at the sign-in
+ * screen. It cannot stop someone who copies the device's storage: that is what
+ * the device's own screen lock and encryption are for.
+ */
+interface LocalFailures { count: number; until: number }
+
+function localFailures(userId: string): LocalFailures {
     try {
-        const f = JSON.parse(localStorage.getItem(failureKey(userId)) ?? 'null') as { count: number; until: number } | null;
-        return f && f.until > Date.now() ? f : { count: 0, until: 0 };
+        const f = JSON.parse(localStorage.getItem(failureKey(userId)) ?? 'null') as LocalFailures | null;
+        return f && Number.isFinite(f.count) && Number.isFinite(f.until) ? f : { count: 0, until: 0 };
     } catch {
         return { count: 0, until: 0 };
     }
 }
 
-function recordLocalFailure(userId: string): number {
+function lockedForMs(userId: string): number {
+    return Math.max(0, localFailures(userId).until - Date.now());
+}
+
+function recordLocalFailure(userId: string): LocalFailures {
     const f = localFailures(userId);
-    const next = { count: f.count + 1, until: f.until || Date.now() + LOCAL_LOCKOUT_MS };
+    const count = f.count + 1;
+    const over = count - LOCAL_MAX_FAILURES;
+    const until = over < 0 ? 0 : Date.now() + Math.min(LOCAL_LOCKOUT_MAX_MS, LOCAL_LOCKOUT_MS * 2 ** Math.min(over, 12));
+    const next = { count, until };
     try {
         localStorage.setItem(failureKey(userId), JSON.stringify(next));
     } catch {
         /* private mode: the relay's lockout still applies online */
     }
-    return next.count;
+    return next;
 }
 
 function clearLocalFailures(userId: string): void {
@@ -123,14 +141,13 @@ async function checkOnThisDevice(user: StaffUser, pin: string): Promise<SignInRe
                 : pinWords.noPin(),
         };
     }
-    if (localFailures(user.id).count >= LOCAL_MAX_FAILURES) {
-        return { ok: false, message: pinWords.tooMany() };
-    }
+    const locked = lockedForMs(user.id);
+    if (locked > 0) return { ok: false, message: pinWords.tooMany(locked) };
     if (!(await verifyPin(pin, user.pinHash))) {
-        const count = recordLocalFailure(user.id);
+        const after = recordLocalFailure(user.id);
         return {
             ok: false,
-            message: count >= LOCAL_MAX_FAILURES ? pinWords.tooMany() : pinWords.wrong(LOCAL_MAX_FAILURES - count),
+            message: after.until > 0 ? pinWords.tooMany(after.until - Date.now()) : pinWords.wrong(LOCAL_MAX_FAILURES - after.count),
         };
     }
     clearLocalFailures(user.id);
@@ -211,7 +228,11 @@ export async function signInWithStaffId(staffId: string, pin: string, directory:
     if (!id) return { ok: false, message: pinWords.noStaffId() };
     if (!PIN_PATTERN.test(pin)) return { ok: false, message: pinWords.shape() };
     const answer = await relayStaffIdSignIn(id, pin);
-    if (answer.kind === 'token') return { ok: true, user: answer.user, mode: 'NETWORK', token: answer.token, expiresAt: answer.expiresAt };
+    if (answer.kind === 'token') {
+        // As by name: a correct PIN online ends this device's count of wrong ones.
+        clearLocalFailures(answer.user.id);
+        return { ok: true, user: answer.user, mode: 'NETWORK', token: answer.token, expiresAt: answer.expiresAt };
+    }
     if (answer.kind === 'refused') return { ok: false, message: answer.message };
     const known = directory.find(u => u.staffId.trim().toUpperCase() === id);
     if (!known) return { ok: false, message: pinWords.newStaffId() };

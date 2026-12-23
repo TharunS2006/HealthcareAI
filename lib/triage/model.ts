@@ -18,6 +18,7 @@
 import type * as TF from '@tensorflow/tfjs';
 import { Vitals, TriageStatus, TriagePriority, FacilityType } from '@/types/patient';
 import { assessDangerSigns, dangerSign } from '@/lib/triage/dangerSigns';
+import { missingReadings, vitalLimits } from '@/lib/triage/readings';
 import { triageAction, triageReasons } from '@/lib/triage/words';
 
 /**
@@ -39,7 +40,7 @@ export type TriageDecisionSource =
  * Medical Officer to take a look. It never changes the colour.
  */
 export type ModelCheck =
-    | { ran: false; reason: 'UNAVAILABLE' | 'NOT_FOR_CHILDREN' }
+    | { ran: false; reason: 'UNAVAILABLE' | 'NOT_FOR_CHILDREN' | 'INCOMPLETE_VITALS' }
     | {
         ran: true;
         status: TriageStatus;
@@ -311,6 +312,8 @@ interface ClinicalAssessment {
     flagsDetected: string[];
     isHighRiskMaternal: boolean;
     isHighRiskChild: boolean;
+    /** A core reading was not taken. */
+    incomplete: boolean;
     features: FeatureInput;
 }
 
@@ -319,17 +322,22 @@ interface ClinicalAssessment {
  * Runs before and independently of the network so it can never be skipped.
  */
 function assessClinically(vitals: Vitals): ClinicalAssessment {
-    // Defaults are healthy-adult values, used only when a reading was not taken.
-    const spo2 = vitals.spo2 || 96;
-    const hr = vitals.heartRate || 80;
-    const sys = vitals.bloodPressure?.systolic || 120;
-    const dia = vitals.bloodPressure?.diastolic || 80;
-    const temp = vitals.temperature || 98.6;
-    const glucose = vitals.bloodGlucose || 100;
-    const rr = vitals.respiratoryRate || 16;
+    // A reading that was not taken is NaN, never a healthy stand-in: no
+    // threshold fires on it (every comparison with NaN is false), and a missing
+    // core reading is itself a finding — see ASSESSMENT_INCOMPLETE below.
+    const taken = (n: number | undefined) => (typeof n === 'number' && n > 0 ? n : NaN);
+    const spo2 = taken(vitals.spo2);
+    const hr = taken(vitals.heartRate);
+    const sys = taken(vitals.bloodPressure?.systolic);
+    const dia = taken(vitals.bloodPressure?.diastolic);
+    const temp = taken(vitals.temperature);
+    const glucose = taken(vitals.bloodGlucose);
+    const rr = taken(vitals.respiratoryRate);
 
-    // `!== undefined`, not truthiness: a newborn is entered as 0 months.
-    const isChild = vitals.childAgeMonths !== undefined && vitals.childAgeMonths >= 0 && vitals.childAgeMonths <= 60;
+    const limits = vitalLimits(vitals);
+    const isChild = limits.band === 'UNDER_FIVE';
+    // Months for the under-five rules; a child entered only in years is taken at the start of that year.
+    const ageMonths = vitals.childAgeMonths ?? (vitals.ageYears ?? 0) * 12;
     // Danger signs ticked on the form or reported in the complaint, in English,
     // Hindi or Marathi, with plain negations ("no bleeding") ignored.
     const danger = assessDangerSigns({
@@ -345,7 +353,7 @@ function assessClinically(vitals: Vitals): ClinicalAssessment {
     // Under-fives: low SpO2 or a general danger sign. A young infant (< 2 months)
     // with fever is a possible serious bacterial infection (IMNCI). Fast breathing
     // is judged against the child's age in assessChildVitals, not a single cut-off.
-    const youngInfant = isChild && (vitals.childAgeMonths as number) < 2;
+    const youngInfant = isChild && ageMonths < 2;
     const isHighRiskChild = !!(isChild && (
         spo2 < 92 || criticalSign('CHILD') ||
         (youngInfant && vitals.temperature !== undefined && (vitals.temperature >= 99.5 || vitals.temperature < 95.9))
@@ -360,20 +368,29 @@ function assessClinically(vitals: Vitals): ClinicalAssessment {
     else if (spo2 < 95) cautionFlags.push('SPO2_LOW');
 
     if (isChild) {
-        assessChildVitals(vitals.childAgeMonths as number, { hr, sys, rr }, criticalFlags, cautionFlags);
+        assessChildVitals(ageMonths, { hr, sys, rr }, criticalFlags, cautionFlags);
     } else {
-        if (hr > 130) criticalFlags.push('TACHYCARDIA_SEVERE');
-        else if (hr < 48) criticalFlags.push('BRADYCARDIA_SEVERE');
-        else if (hr > 105) cautionFlags.push('TACHYCARDIA');
+        // Adults, and 5-17 year olds against limits for their age (vitalLimits).
+        if (hr > limits.hrCriticalAbove) criticalFlags.push('TACHYCARDIA_SEVERE');
+        else if (hr < limits.hrCriticalBelow) criticalFlags.push('BRADYCARDIA_SEVERE');
+        else if (hr > limits.hrCautionAbove) cautionFlags.push('TACHYCARDIA');
 
-        if (sys <= 85) criticalFlags.push('HYPOTENSION_SHOCK');
-        else if (sys >= 160 || dia >= 100) criticalFlags.push('HYPERTENSION_SEVERE');
-        else if (sys >= 140 || dia >= 90) cautionFlags.push('HYPERTENSION');
+        const [critSys, critDia] = limits.bpCritical ?? [Infinity, Infinity];
+        const [cautSys, cautDia] = limits.bpCaution ?? [Infinity, Infinity];
+        if (sys < limits.sysCriticalBelow) criticalFlags.push('HYPOTENSION_SHOCK');
+        else if (sys >= critSys || dia >= critDia) criticalFlags.push('HYPERTENSION_SEVERE');
+        else if (sys >= cautSys || dia >= cautDia) cautionFlags.push('HYPERTENSION');
 
-        if (rr >= 36) criticalFlags.push('RESP_RATE_CRITICAL');
-        else if (rr <= 8) criticalFlags.push('RESP_RATE_LOW');
-        else if (rr >= 27) cautionFlags.push('RESP_RATE_HIGH');
+        if (rr >= limits.rrCriticalAtOrAbove) criticalFlags.push('RESP_RATE_CRITICAL');
+        else if (rr <= limits.rrCriticalAtOrBelow) criticalFlags.push('RESP_RATE_LOW');
+        else if (rr >= limits.rrCautionAtOrAbove) cautionFlags.push('RESP_RATE_HIGH');
     }
+
+    // A reading that could not be taken cannot be assumed normal: at least
+    // YELLOW, and the slip says which one is missing (triageReasons), so that it
+    // is taken at the next level.
+    const missing = missingReadings(vitals);
+    if (missing.length > 0) cautionFlags.push('ASSESSMENT_INCOMPLETE');
 
     if (temp >= 102.5) cautionFlags.push('HIGH_FEVER');
 
@@ -396,9 +413,14 @@ function assessClinically(vitals: Vitals): ClinicalAssessment {
         reasoning: `${triageReasons(vitals, flagsDetected).join('. ')}.`,
         isHighRiskMaternal,
         isHighRiskChild,
+        incomplete: missing.length > 0,
         features: {
-            spo2, hr, sys, dia, temp, glucose, rr,
-            danger: (isHighRiskMaternal || isHighRiskChild) ? 1 : 0,
+            // The network only runs on a complete adult record (classifyTriage);
+            // temperature and glucose are optional there and sit at its centre.
+            spo2, hr, sys, dia, rr,
+            temp: Number.isNaN(temp) ? 98.6 : temp,
+            glucose: Number.isNaN(glucose) ? 100 : glucose,
+            danger: (isHighRiskMaternal || isHighRiskChild || danger.some(d => d.level === 'critical')) ? 1 : 0,
         },
     };
 }
@@ -428,11 +450,11 @@ function assessChildVitals(
     v: { hr: number; sys: number; rr: number },
     critical: string[], caution: string[],
 ): void {
-    const infant = ageMonths < 12;
-    const fastBreathing = ageMonths < 2 ? 60 : infant ? 50 : 40;
-    const hrCaution = infant ? 160 : 140;
-    const hrBrady = infant ? 80 : 60;
-    const minSystolic = infant ? 70 : 70 + 2 * Math.floor(ageMonths / 12);
+    const limits = vitalLimits({ childAgeMonths: ageMonths });
+    const fastBreathing = limits.rrCautionAtOrAbove;
+    const hrCaution = limits.hrCautionAbove;
+    const hrBrady = limits.hrCriticalBelow;
+    const minSystolic = limits.sysCriticalBelow;
 
     if (v.hr > hrCaution + 20) critical.push('TACHYCARDIA_SEVERE');
     else if (v.hr < hrBrady) critical.push('BRADYCARDIA_SEVERE');
@@ -461,11 +483,16 @@ export async function classifyTriage(vitals: Vitals): Promise<TriageResult> {
     const assessment = assessClinically(vitals);
     const verdict = ruleEngineVerdict(assessment, startTime);
 
-    // The network was trained on adult-range vitals only; for an under-five it
-    // rates almost every healthy child "more urgent", which would bury the one
-    // note that matters. Children get the rules alone.
-    if (vitals.childAgeMonths !== undefined && vitals.childAgeMonths <= 60) {
+    // The network was trained on adult-range vitals only; for a child it rates
+    // almost every healthy one "more urgent", which would bury the one note
+    // that matters. Everyone under 18 gets the rules alone.
+    if (vitalLimits(vitals).band !== 'ADULT') {
         return { ...verdict, modelCheck: { ran: false, reason: 'NOT_FOR_CHILDREN' } };
+    }
+    // Nor is it asked about a patient whose readings are incomplete: it would
+    // be scoring numbers nobody measured.
+    if (assessment.incomplete) {
+        return { ...verdict, modelCheck: { ran: false, reason: 'INCOMPLETE_VITALS' } };
     }
 
     try {

@@ -28,7 +28,7 @@ import type { TriageResult } from '../lib/triage/model';
 import type { Vitals } from '../types/patient';
 
 // Dynamic import: lib/ is CJS under this package.json, so named ESM bindings aren't static.
-const { classifyTriage, classifyByRules } = await import('../lib/triage/model');
+const { classifyTriage, classifyByRules, loadTriageModel } = await import('../lib/triage/model');
 
 const healthy: Vitals = {
     spo2: 98, heartRate: 76, bloodPressure: { systolic: 118, diastolic: 76 },
@@ -57,6 +57,25 @@ const cases: Array<{ name: string; expect: 'RED' | 'YELLOW' | 'GREEN'; vitals: V
     { name: 'child 30mo age-normal vitals',   expect: 'GREEN',  vitals: { ...healthy, childAgeMonths: 30, heartRate: 120, respiratoryRate: 28, bloodPressure: { systolic: 95, diastolic: 60 } } },
     { name: 'child 3y low BP 68/40',          expect: 'RED',    vitals: { ...healthy, childAgeMonths: 36, heartRate: 120, respiratoryRate: 28, bloodPressure: { systolic: 68, diastolic: 40 } } },
     { name: 'HIGH_RISK_PEDIATRIC newborn 0mo spo2 91', expect: 'RED', vitals: { ...healthy, childAgeMonths: 0, spo2: 91 } },
+    // 5-17 years: judged on limits for their age, not an adult's (vitalLimits).
+    { name: 'child 7y age-normal vitals',     expect: 'GREEN',  vitals: { ...healthy, ageYears: 7, heartRate: 95, respiratoryRate: 22, bloodPressure: { systolic: 100, diastolic: 62 } } },
+    { name: 'child 7y hr 128 rr 32 (adult-normal)', expect: 'YELLOW', vitals: { ...healthy, ageYears: 7, heartRate: 128, respiratoryRate: 32, bloodPressure: { systolic: 100, diastolic: 62 } } },
+    { name: 'child 7y hr 146',                expect: 'RED',    vitals: { ...healthy, ageYears: 7, heartRate: 146, respiratoryRate: 24, bloodPressure: { systolic: 100, diastolic: 62 } } },
+    { name: 'child 7y systolic 80 (adult shock is 85)', expect: 'RED', vitals: { ...healthy, ageYears: 7, heartRate: 100, respiratoryRate: 22, bloodPressure: { systolic: 80, diastolic: 50 } } },
+    { name: 'child 9y BP 142/92',             expect: 'RED',    vitals: { ...healthy, ageYears: 9, heartRate: 90, respiratoryRate: 20, bloodPressure: { systolic: 142, diastolic: 92 } } },
+    { name: 'adolescent 15y age-normal',      expect: 'GREEN',  vitals: { ...healthy, ageYears: 15, heartRate: 84, respiratoryRate: 18, bloodPressure: { systolic: 112, diastolic: 70 } } },
+    { name: 'adolescent 15y BP 134/84',       expect: 'YELLOW', vitals: { ...healthy, ageYears: 15, bloodPressure: { systolic: 134, diastolic: 84 } } },
+    { name: 'adolescent 15y systolic 88',     expect: 'RED',    vitals: { ...healthy, ageYears: 15, bloodPressure: { systolic: 88, diastolic: 56 } } },
+    { name: 'adult 40y, same limits as before', expect: 'GREEN', vitals: { ...healthy, ageYears: 40 } },
+    // A reading that could not be taken is never assumed normal.
+    { name: 'adult, SpO2 not measured',       expect: 'YELLOW', vitals: { ...healthy, spo2: 0, notMeasured: ['spo2'] } },
+    { name: 'adult, BP and RR not measured',  expect: 'YELLOW', vitals: { spo2: 98, heartRate: 76, consciousness: 'ALERT', injuryType: 'routine check-up', notMeasured: ['bloodPressure', 'respiratoryRate'] } },
+    { name: 'adult, BP not measured, hr 150', expect: 'RED',    vitals: { spo2: 98, heartRate: 150, respiratoryRate: 16, consciousness: 'ALERT', injuryType: '' } },
+    // Adults: complaint-based danger signs with normal readings.
+    { name: 'adult chest pain, normal vitals', expect: 'RED',   vitals: { ...healthy, injuryType: 'chest pain since one hour, sweating' } },
+    { name: 'adult ticked stroke signs',      expect: 'RED',    vitals: { ...healthy, injuryType: '', dangerSigns: ['STROKE_SIGNS'] } },
+    { name: 'adult snake bite (Hindi)',       expect: 'RED',    vitals: { ...healthy, injuryType: 'सांप ने काटा' } },
+    { name: 'adult "no chest pain"',          expect: 'GREEN',  vitals: { ...healthy, injuryType: 'cough 3 days, no chest pain, no breathlessness' } },
     { name: 'SPO2_LOW spo2 93',     expect: 'YELLOW', vitals: { ...healthy, spo2: 93 } },
     { name: 'TACHYCARDIA hr 118',      expect: 'YELLOW', vitals: { ...healthy, heartRate: 118 } },
     { name: 'HYPERTENSION 146/92',      expect: 'YELLOW', vitals: { ...healthy, bloodPressure: { systolic: 146, diastolic: 92 } } },
@@ -70,6 +89,10 @@ let pass = 0;
 const failures: string[] = [];
 const sources = new Set<string>();
 
+// Trained first: the app gives the network four seconds and then goes on without
+// it, and a busy machine takes longer. What is checked here is not its speed.
+if (!(await loadTriageModel())) failures.push('the model did not load');
+
 for (const c of cases) {
     const r: TriageResult = await classifyTriage(c.vitals);
     const again: TriageResult = await classifyTriage(c.vitals);
@@ -81,8 +104,12 @@ for (const c of cases) {
     const rules = classifyByRules(c.vitals);
     if (r.status !== rules.status) problems.push(`status ${r.status} differs from the rules' ${rules.status}`);
     if (r.decisionSource !== 'RULE_ENGINE') problems.push(`decision source ${r.decisionSource}`);
-    const child = c.vitals.childAgeMonths !== undefined;
-    if (child ? r.modelCheck.ran : !r.modelCheck.ran) problems.push(child ? 'model check ran for a child' : 'model check did not run');
+    // The network is for complete adult records only.
+    const minor = c.vitals.childAgeMonths !== undefined || (c.vitals.ageYears !== undefined && c.vitals.ageYears < 18);
+    const incomplete = !(c.vitals.spo2 > 0) || !c.vitals.bloodPressure || !c.vitals.respiratoryRate;
+    const off = minor || incomplete;
+    if (off ? r.modelCheck.ran : !r.modelCheck.ran) problems.push(off ? 'model check ran for a minor or an incomplete record' : 'model check did not run');
+    if (incomplete && !/Not measured/.test(r.reasoning)) problems.push('missing reading not reported');
     if (r.status === 'RED' && r.priority !== 'EMERGENCY') problems.push(`RED but priority ${r.priority}`);
 
     sources.add(r.decisionSource);

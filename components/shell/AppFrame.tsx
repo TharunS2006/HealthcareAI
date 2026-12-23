@@ -8,6 +8,7 @@
 
 import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
+import DraftTranslationNotice from '@/components/shared/DraftTranslationNotice';
 import Breadcrumb from '@/components/shell/Breadcrumb';
 import SideNav from '@/components/shell/SideNav';
 import TabBar from '@/components/shell/TabBar';
@@ -37,7 +38,10 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
             <Breadcrumb />
             <div className={framed ? 'with-menu mx-auto max-w-page lg:grid lg:grid-cols-[15.5rem_minmax(0,1fr)] lg:gap-6 lg:px-6 lg:pb-12 lg:pt-5' : undefined}>
                 {framed && <SideNav session={framed} />}
-                <div id="main-content" tabIndex={-1} className="min-w-0 outline-none">{children}</div>
+                <div id="main-content" tabIndex={-1} className="min-w-0 outline-none">
+                    {framed && <DraftTranslationNotice className="no-print max-lg:border-x-0 max-lg:border-t-0 lg:mb-4" />}
+                    {children}
+                </div>
             </div>
             {framed && <TabBar role={framed.role} />}
         </div>
