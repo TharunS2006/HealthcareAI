@@ -29,7 +29,7 @@ A review of the project as a judge would see it found three places where an emer
 - A referral that reached the relay counts as sent even if the phone lost signal before recording it, and a phone whose clock is ahead cannot hold the ten minutes back.
 - Devices no longer send the relay clock steps for referrals between other facilities. It refused them, with a red message on screen soon after sign-in.
 
-**Tests.** `npm run verify` has 65 suites; `verify:referral-slip` and `verify:escalation` are new.
+**Tests.** `npm run verify` has 65 suites; `verify:referral-slip` and `verify:escalation` are new. The Android run on GitHub sometimes failed on the back button: on a slow start the emulator's own launcher hung, and Android's "isn't responding" box for it took the key. The run now turns those boxes off and checks that the app has the focus first.
 
 ## Update, 23 December 2026 — the published version joined with this one
 

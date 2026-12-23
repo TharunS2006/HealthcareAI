@@ -221,6 +221,8 @@ saved at that moment could be lost.
   version, such as 37.2, and that image's display then crashes in a loop.
   The test opens the app only once the system has heard of the installation:
   heard later, it starts an open app anew and the test loses its page.
+  It also turns off Android's "isn't responding" boxes: one for the emulator's
+  own launcher took the back key that was meant for the app.
 - **iOS**: builds for the simulator and, unsigned, for devices, then opens the
   app on an iPhone and an iPad simulator at four screens, each at its own
   address as when iOS reloads the page, at a screen behind sign-in, which must
