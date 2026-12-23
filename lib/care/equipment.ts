@@ -35,6 +35,8 @@
 
 import type { Facility } from '@/types/facility';
 import type { HighRiskFlag, Patient, ReferralRecord, TriageStatus } from '@/types/patient';
+import type { EquipmentKind } from '@/types/resources';
+import type { Language } from '@/stores/languageStore';
 import { COLOUR_RANK, colourForPatient, colourForPriority } from './priority';
 
 /** How soon the item has to be in place. */
@@ -64,7 +66,12 @@ export interface ReadinessItem {
     state: ReadinessState;
     /** The facility line that satisfied it, for the "how do you know" question. */
     matchedOn?: string;
+    /** How many the centre reports working now, for the equipment it reports on. */
+    working?: { working: number; units: number };
 }
+
+/** What a centre says of its own equipment today (lib/capacity/availability.ts). */
+export type ReportedEquipment = Partial<Record<EquipmentKind, { working: number; units: number }>>;
 
 export interface ReadinessReport {
     items: ReadinessItem[];
@@ -83,31 +90,36 @@ export interface ReadinessReport {
 // Kept as one table so the whole clinical surface of this feature is readable in
 // one screen. `reason` is filled in by the rule that fires it, because the same
 // item is needed for different reasons (oxygen for hypoxia, oxygen for shock).
+//
+// A label names the thing and says nothing of its state: the board lists it
+// under "Available" or under "Not in the facility's equipment list", and "on
+// standby" is untrue in the second.
 
-type NeedSpec = Omit<EquipmentNeed, 'reason'>;
+type Words = Record<Language, string>;
+type NeedSpec = Omit<EquipmentNeed, 'reason' | 'label'> & { label: Words };
 
 const N = {
     RESUS_BAY: {
         id: 'resus-bay',
-        label: 'Resuscitation bay + emergency team standing by',
+        label: { en: 'Resuscitation bay', hi: 'रिससिटेशन बे', mr: 'पुनरुज्जीवन कक्ष' },
         urgency: 'IMMEDIATE',
         match: [/24x7 emergency/i, /emergency (care|bay|room)/i, /casualty/i],
     },
     OXYGEN: {
         id: 'oxygen',
-        label: 'Oxygen delivery point (mask / concentrator)',
+        label: { en: 'Oxygen with mask', hi: 'ऑक्सीजन और मास्क', mr: 'ऑक्सिजन आणि मास्क' },
         urgency: 'IMMEDIATE',
         match: [/oxygen/i],
     },
     AIRWAY: {
         id: 'airway',
-        label: 'Airway kit, suction and ventilator standby',
+        label: { en: 'Airway kit, suction and ventilator', hi: 'एयरवे किट, सक्शन और वेंटिलेटर', mr: 'एअरवे किट, सक्शन आणि व्हेंटिलेटर' },
         urgency: 'IMMEDIATE',
         match: [/ventilator/i, /suction/i, /anaesthe/i],
     },
     MONITOR: {
         id: 'monitor',
-        label: 'Multi-para monitor / pulse oximeter at the bedside',
+        label: { en: 'Multi-para monitor or pulse oximeter', hi: 'मल्टीपैरा मॉनिटर या पल्स ऑक्सीमीटर', mr: 'मल्टीपॅरा मॉनिटर किंवा पल्स ऑक्सिमीटर' },
         urgency: 'IMMEDIATE',
         // A ventilated or intensive-care bed is never run without monitoring, so
         // those lines count — otherwise a District Hospital with twelve
@@ -117,133 +129,140 @@ const N = {
     },
     IV_ACCESS: {
         id: 'iv-access',
-        label: 'Large-bore IV access and warmed IV fluids',
+        label: { en: 'Wide-bore cannulas and warm IV fluids', hi: 'बड़े कैनुला और गर्म IV द्रव', mr: 'मोठे कॅन्युला आणि कोमट IV द्रव' },
+        urgency: 'IMMEDIATE',
+        match: [/iv fluid/i, /infusion/i, /emergency care/i, /24x7 emergency/i],
+    },
+    /** The same line of the list without the warmer, for a patient who is not bleeding or in shock. */
+    IV_FLUIDS: {
+        id: 'iv-access',
+        label: { en: 'IV cannula, set and fluids', hi: 'IV कैनुला, सेट और द्रव', mr: 'IV कॅन्युला, संच आणि द्रव' },
         urgency: 'IMMEDIATE',
         match: [/iv fluid/i, /infusion/i, /emergency care/i, /24x7 emergency/i],
     },
     BLOOD: {
         id: 'blood',
-        label: 'Blood bank alerted — group and cross-match',
+        label: { en: 'Blood bank, grouping and cross-match', hi: 'ब्लड बैंक, ग्रुप और क्रॉस-मैच', mr: 'रक्तपेढी, रक्तगट आणि क्रॉस-मॅच' },
         urgency: 'IMMEDIATE',
         match: [/blood bank/i, /blood storage/i],
     },
     ECG_DEFIB: {
         id: 'ecg-defib',
-        label: 'ECG machine and defibrillator at the bedside',
+        label: { en: 'ECG machine and defibrillator', hi: 'ईसीजी मशीन और डिफ़िब्रिलेटर', mr: 'ईसीजी यंत्र आणि डिफिब्रिलेटर' },
         urgency: 'IMMEDIATE',
         match: [/ecg/i, /defibrillat/i],
     },
     ECLAMPSIA_TRAY: {
         id: 'eclampsia-tray',
-        label: 'Eclampsia tray — magnesium sulphate protocol, catheter, reflex chart',
+        label: { en: 'Eclampsia tray (magnesium sulphate, catheter, reflex chart)', hi: 'एक्लेम्पसिया ट्रे (मैग्नीशियम सल्फ़ेट, कैथेटर, रिफ़्लेक्स चार्ट)', mr: 'एक्लॅम्पसिया ट्रे (मॅग्नेशियम सल्फेट, कॅथेटर, रिफ्लेक्स तक्ता)' },
         urgency: 'IMMEDIATE',
         match: [/cemonc/i, /emergency obstetric/i, /obstetric/i],
     },
     OBSTETRIC_THEATRE: {
         id: 'obstetric-theatre',
-        label: 'Obstetric theatre and CEmONC team on call',
+        label: { en: 'Obstetric theatre (CEmONC)', hi: 'प्रसूति ऑपरेशन थिएटर (CEmONC)', mr: 'प्रसूती शस्त्रक्रियागृह (CEmONC)' },
         urgency: 'IMMEDIATE',
         match: [/cemonc/i, /emergency obstetric/i, /general surgery/i, /obstetric/i, /first referral unit/i],
     },
     LABOUR_ROOM: {
         id: 'labour-room',
-        label: 'Labour room and delivery kit prepared',
+        label: { en: 'Labour room and delivery kit', hi: 'प्रसव कक्ष और डिलीवरी किट', mr: 'प्रसूती कक्ष आणि डिलिव्हरी किट' },
         urgency: 'ON_ARRIVAL',
         match: [/delivery/i, /labour/i, /bemonc/i, /cemonc/i, /obstetric/i],
     },
     RADIANT_WARMER: {
         id: 'radiant-warmer',
-        label: 'Radiant warmer / newborn corner switched on',
+        label: { en: 'Radiant warmer, pre-warmed', hi: 'रेडिएंट वार्मर, पहले से गर्म', mr: 'रेडियंट वॉर्मर, आधीच गरम केलेला' },
         urgency: 'IMMEDIATE',
         match: [/radiant warmer/i, /newborn/i, /nbsu/i, /sncu/i, /phototherapy/i],
     },
     NEBULISER: {
         id: 'nebuliser',
-        label: 'Nebuliser set up',
+        label: { en: 'Nebuliser', hi: 'नेबुलाइज़र', mr: 'नेब्युलायझर' },
         urgency: 'ON_ARRIVAL',
         match: [/nebuli/i],
     },
     GLUCOSE: {
         id: 'glucose',
-        label: 'Glucometer and dextrose/insulin trolley ready',
+        label: { en: 'Glucometer, dextrose and insulin', hi: 'ग्लूकोमीटर, डेक्सट्रोज़ और इंसुलिन', mr: 'ग्लुकोमीटर, डेक्स्ट्रोज आणि इन्सुलिन' },
         urgency: 'IMMEDIATE',
         match: [/glucomet/i, /biochemistry/i, /lab analyzer/i, /routine diagnostics/i, /basic lab/i],
     },
     XRAY: {
         id: 'xray',
-        label: 'X-ray on standby',
+        label: { en: 'X-ray', hi: 'एक्स-रे', mr: 'एक्स-रे' },
         urgency: 'ON_ARRIVAL',
         match: [/x-?ray/i],
     },
     CT: {
         id: 'ct',
-        label: 'CT scanner slot held open',
+        label: { en: 'CT scan', hi: 'सीटी स्कैन', mr: 'सीटी स्कॅन' },
         urgency: 'IMMEDIATE',
         match: [/ct scan/i, /ct scanner/i],
     },
     ULTRASOUND: {
         id: 'ultrasound',
-        label: 'Ultrasound available at the bedside',
+        label: { en: 'Ultrasound', hi: 'अल्ट्रासाउंड', mr: 'अल्ट्रासाऊंड' },
         urgency: 'ON_ARRIVAL',
         match: [/ultrasound/i, /doppler/i],
     },
     TRAUMA_SET: {
         id: 'trauma-set',
-        label: 'Trauma set — splints, collar, dressing and suture tray',
+        label: { en: 'Trauma set (splints, collar, dressing and suture tray)', hi: 'ट्रॉमा सेट (स्प्लिंट, कॉलर, ड्रेसिंग और टाँका ट्रे)', mr: 'ट्रॉमा संच (स्प्लिंट, कॉलर, ड्रेसिंग आणि टाके ट्रे)' },
         urgency: 'IMMEDIATE',
         match: [/general surgery/i, /orthoped/i, /24x7 emergency/i, /emergency care/i],
     },
     ANTIVENOM: {
         id: 'antivenom',
-        label: 'Anti-snake venom stock confirmed, with an airway kit alongside',
+        label: { en: 'Anti-snake-venom (ASV) and airway kit', hi: 'सर्प विषरोधी (ASV) और एयरवे किट', mr: 'सर्पविषरोधक (ASV) आणि एअरवे किट' },
         urgency: 'IMMEDIATE',
         match: [/anti-?snake/i, /asv\b/i, /24x7 emergency/i],
     },
     POISONING_KIT: {
         id: 'poisoning-kit',
-        label: 'Poisoning corner — lavage set and activated charcoal',
+        label: { en: 'Gastric lavage set and activated charcoal', hi: 'गैस्ट्रिक लैवाज सेट और एक्टिवेटेड चारकोल', mr: 'गॅस्ट्रिक लॅव्हाज संच आणि ॲक्टिव्हेटेड चारकोल' },
         urgency: 'IMMEDIATE',
         match: [/24x7 emergency/i, /emergency care/i, /casualty/i],
     },
     SEIZURE_TRAY: {
         id: 'seizure-tray',
-        label: 'Anticonvulsant tray and padded bed',
+        label: { en: 'Anticonvulsant tray and padded bed', hi: 'दौरे की दवाओं की ट्रे और गद्देदार बिस्तर', mr: 'आकडीवरील औषधांचा ट्रे आणि गादीची खाट' },
         urgency: 'IMMEDIATE',
         match: [/24x7 emergency/i, /emergency care/i, /general medicine/i],
     },
     BURN_CARE: {
         id: 'burn-care',
-        label: 'Burns dressing set and fluid-resuscitation chart',
+        label: { en: 'Burns dressing set and fluid chart', hi: 'जलने की ड्रेसिंग का सेट और द्रव चार्ट', mr: 'भाजल्याच्या ड्रेसिंगचा संच आणि द्रव तक्ता' },
         urgency: 'IMMEDIATE',
         match: [/burn/i, /general surgery/i, /24x7 emergency/i],
     },
     REHYDRATION: {
         id: 'rehydration',
-        label: 'ORS corner and IV rehydration line',
+        label: { en: 'ORS corner and IV fluids', hi: 'ORS कॉर्नर और IV द्रव', mr: 'ORS कोपरा आणि IV द्रव' },
         urgency: 'ON_ARRIVAL',
         match: [/rehydration/i, /ors/i, /iv fluid/i, /inpatient/i],
     },
     ISOLATION: {
         id: 'isolation',
-        label: 'Airborne-isolation bed and N95 masks for staff',
+        label: { en: 'Isolation bed and N95 masks', hi: 'आइसोलेशन बिस्तर और N95 मास्क', mr: 'विलगीकरण खाट आणि N95 मास्क' },
         urgency: 'ON_ARRIVAL',
         match: [/isolation/i, /\btb\b/i, /tuberculosis/i, /dots/i],
     },
     NUTRITION: {
         id: 'nutrition',
-        label: 'Nutritional rehabilitation — MUAC tape, weighing scale, therapeutic feeds',
+        label: { en: 'MUAC tape, weighing scale and therapeutic feeds', hi: 'MUAC टेप, वज़न मशीन और चिकित्सीय आहार', mr: 'MUAC टेप, वजनकाटा आणि उपचारात्मक आहार' },
         urgency: 'ON_ARRIVAL',
         match: [/nutrition/i, /muac/i, /nrc\b/i, /malnutrition/i, /pediatric/i],
     },
     PAEDIATRIC_BED: {
         id: 'paediatric-bed',
-        label: 'Paediatric bed with child-sized airway and IV sets',
+        label: { en: 'Paediatric bed, airway and IV set', hi: 'बच्चों का बिस्तर, एयरवे और IV सेट', mr: 'मुलांची खाट, एअरवे आणि IV संच' },
         urgency: 'ON_ARRIVAL',
         match: [/pediatric/i, /paediatric/i, /sncu/i, /child/i],
     },
     BP_REVIEW: {
         id: 'bp-review',
-        label: 'BP chart and antihypertensive review by the duty physician',
+        label: { en: 'BP chart and physician’s review', hi: 'BP चार्ट और फ़िज़िशियन की समीक्षा', mr: 'BP तक्ता आणि फिजिशियनकडून आढावा' },
         urgency: 'ON_ARRIVAL',
         match: [/general medicine/i, /ncd/i, /opd/i, /inpatient/i],
     },
@@ -255,7 +274,9 @@ const N = {
 class NeedSet {
     private readonly byId = new Map<string, EquipmentNeed>();
 
-    add(spec: NeedSpec, reason: string): void {
+    constructor(private readonly language: Language) {}
+
+    add(spec: NeedSpec, reason: Words): void {
         const existing = this.byId.get(spec.id);
         if (existing) {
             // Same item, second reason. Keep the earlier wording but never let a
@@ -263,7 +284,7 @@ class NeedSet {
             if (spec.urgency === 'IMMEDIATE') existing.urgency = 'IMMEDIATE';
             return;
         }
-        this.byId.set(spec.id, { ...spec, reason });
+        this.byId.set(spec.id, { ...spec, label: spec.label[this.language], reason: reason[this.language] });
     }
 
     list(): EquipmentNeed[] {
@@ -277,91 +298,102 @@ class NeedSet {
     }
 }
 
+/** The same few words in the three languages: "Bleeding reported". */
+const w = (en: string, hi: string, mr: string): Words => ({ en, hi, mr });
+
+const INJURY = w('Injury in the referral', 'रेफरल में चोट का ज़िक्र', 'संदर्भात दुखापतीचा उल्लेख');
+const BLEEDING = w('Bleeding reported', 'रक्तस्राव बताया गया', 'रक्तस्त्राव सांगितला आहे');
+const STROKE = w('Stroke or altered consciousness', 'लकवा या होश में बदलाव', 'पक्षाघात किंवा शुद्धीत बदल');
+const CONVULSION = w('Convulsion reported', 'दौरा बताया गया', 'आकडी आल्याचे सांगितले आहे');
+const POISONING = w('Poisoning or overdose reported', 'ज़हर या ओवरडोज़ बताया गया', 'विषबाधा किंवा अतिमात्रा सांगितली आहे');
+const BURN = w('Burn reported', 'जलना बताया गया', 'भाजल्याचे सांगितले आहे');
+const BREATHING = w('Breathing trouble reported', 'साँस की तकलीफ़ बताई गई', 'श्वासाचा त्रास सांगितला आहे');
+
 /** Keyword rules over the free-text complaint, reason and clinical summary. */
-const TEXT_RULES: Array<{ pattern: RegExp; needs: Array<[NeedSpec, string]> }> = [
+const TEXT_RULES: Array<{ pattern: RegExp; needs: Array<[NeedSpec, Words]> }> = [
     {
         pattern: /trauma|accident|rta\b|fall|fracture|crush|head injury|road traffic/i,
         needs: [
-            [N.TRAUMA_SET, 'Trauma mentioned in the referral'],
-            [N.XRAY, 'Trauma — imaging likely on arrival'],
-            [N.BLOOD, 'Trauma — cross-match ahead of possible haemorrhage'],
+            [N.TRAUMA_SET, INJURY],
+            [N.XRAY, INJURY],
+            [N.BLOOD, w('Injury, may need blood', 'चोट, ख़ून लग सकता है', 'दुखापत, रक्त लागू शकते')],
         ],
     },
     {
         pattern: /bleed|haemorrhage|hemorrhage|pph\b|blood loss/i,
         needs: [
-            [N.BLOOD, 'Bleeding reported — blood must be ready, not ordered on arrival'],
-            [N.IV_ACCESS, 'Bleeding reported — volume replacement'],
+            [N.BLOOD, BLEEDING],
+            [N.IV_ACCESS, BLEEDING],
         ],
     },
     {
         pattern: /chest pain|cardiac|heart attack|mi\b|angina|palpitation/i,
-        needs: [[N.ECG_DEFIB, 'Cardiac symptoms in the referral']],
+        needs: [[N.ECG_DEFIB, w('Heart symptoms in the referral', 'रेफरल में हृदय के लक्षण', 'संदर्भात हृदयाची लक्षणे')]],
     },
     {
         pattern: /stroke|paralysis|hemiplegia|slurred speech|facial droop|unconscious/i,
         needs: [
-            [N.CT, 'Stroke or altered consciousness — imaging decides treatment and is time-critical'],
-            [N.AIRWAY, 'Stroke or altered consciousness — airway at risk'],
+            [N.CT, STROKE],
+            [N.AIRWAY, STROKE],
         ],
     },
     {
         pattern: /seizure|convulsion|fit\b|eclampsia|epilep/i,
         needs: [
-            [N.SEIZURE_TRAY, 'Seizure activity reported'],
-            [N.AIRWAY, 'Seizure activity — airway protection'],
+            [N.SEIZURE_TRAY, CONVULSION],
+            [N.AIRWAY, CONVULSION],
         ],
     },
     {
         pattern: /snake|scorpion|sting|envenom/i,
-        needs: [[N.ANTIVENOM, 'Bite or sting reported']],
+        needs: [[N.ANTIVENOM, w('Bite or sting reported', 'काटना या डंक बताया गया', 'दंश झाल्याचे सांगितले आहे')]],
     },
     {
         pattern: /poison|pesticide|organophosph|overdose|ingest/i,
         needs: [
-            [N.POISONING_KIT, 'Poisoning or overdose reported'],
-            [N.AIRWAY, 'Poisoning — airway and ventilation at risk'],
+            [N.POISONING_KIT, POISONING],
+            [N.AIRWAY, POISONING],
         ],
     },
     {
         pattern: /burn|scald|flame/i,
         needs: [
-            [N.BURN_CARE, 'Burn injury reported'],
-            [N.IV_ACCESS, 'Burn injury — fluid resuscitation'],
+            [N.BURN_CARE, BURN],
+            [N.IV_ACCESS, BURN],
         ],
     },
     {
         pattern: /diarrh|vomit|dehydrat|cholera|gastroenter/i,
-        needs: [[N.REHYDRATION, 'Fluid loss reported']],
+        needs: [[N.REHYDRATION, w('Fluid loss reported', 'शरीर में पानी की कमी बताई गई', 'शरीरातील पाणी कमी झाल्याचे सांगितले आहे')]],
     },
     {
         pattern: /asthma|wheez|breathless|respiratory distress|copd|pneumonia/i,
         needs: [
-            [N.NEBULISER, 'Respiratory distress reported'],
-            [N.OXYGEN, 'Respiratory distress reported'],
+            [N.NEBULISER, BREATHING],
+            [N.OXYGEN, BREATHING],
         ],
     },
     {
         pattern: /\btb\b|tuberculosis|koch|haemoptysis|hemoptysis/i,
-        needs: [[N.ISOLATION, 'Possible tuberculosis — protect the ward and staff']],
+        needs: [[N.ISOLATION, w('Possible TB, to protect the ward and staff', 'TB की संभावना, वार्ड और स्टाफ़ की सुरक्षा के लिए', 'TB ची शक्यता, विभाग आणि कर्मचाऱ्यांच्या सुरक्षेसाठी')]],
     },
     {
         pattern: /labour|labor pain|delivery|obstructed|breech|antenatal|pregnan|gestation/i,
-        needs: [[N.LABOUR_ROOM, 'Obstetric case in the referral']],
+        needs: [[N.LABOUR_ROOM, w('Pregnancy or labour in the referral', 'रेफरल में गर्भ या प्रसव का ज़िक्र', 'संदर्भात गर्भधारणा किंवा प्रसूतीचा उल्लेख')]],
     },
     {
         pattern: /newborn|neonat|preterm|baby|infant/i,
-        needs: [[N.RADIANT_WARMER, 'Newborn or preterm infant']],
+        needs: [[N.RADIANT_WARMER, w('Newborn or preterm baby', 'नवजात या समय से पहले जन्मा शिशु', 'नवजात किंवा अकाली जन्मलेले बाळ')]],
     },
 ];
 
-const FLAG_RULES: Record<HighRiskFlag['type'], Array<[NeedSpec, string]>> = {
-    MATERNAL: [[N.LABOUR_ROOM, 'Registered high-risk maternal case']],
-    CHILD_U5: [[N.PAEDIATRIC_BED, 'Registered under-five case']],
-    MALNUTRITION: [[N.NUTRITION, 'Registered severe malnutrition']],
-    TB: [[N.ISOLATION, 'Registered TB case']],
-    NCD_DIABETES: [[N.GLUCOSE, 'Registered diabetic — glucose swings on arrival']],
-    NCD_HYPERTENSION: [[N.BP_REVIEW, 'Registered hypertensive']],
+const FLAG_RULES: Record<HighRiskFlag['type'], Array<[NeedSpec, Words]>> = {
+    MATERNAL: [[N.LABOUR_ROOM, w('Registered as a high-risk pregnancy', 'उच्च जोखिम गर्भावस्था दर्ज है', 'अतिजोखमीच्या गरोदरपणाची नोंद आहे')]],
+    CHILD_U5: [[N.PAEDIATRIC_BED, w('Registered as a high-risk child under five years', 'पाँच वर्ष से कम आयु के उच्च जोखिम बच्चे के रूप में दर्ज', 'पाच वर्षांखालील अतिजोखमीचे बालक म्हणून नोंद')]],
+    MALNUTRITION: [[N.NUTRITION, w('Registered with severe malnutrition', 'गंभीर कुपोषण दर्ज है', 'तीव्र कुपोषणाची नोंद आहे')]],
+    TB: [[N.ISOLATION, w('Registered as a TB patient', 'TB मरीज़ के रूप में दर्ज', 'TB रुग्ण म्हणून नोंद')]],
+    NCD_DIABETES: [[N.GLUCOSE, w('Registered with diabetes', 'मधुमेह दर्ज है', 'मधुमेहाची नोंद आहे')]],
+    NCD_HYPERTENSION: [[N.BP_REVIEW, w('Registered with high blood pressure', 'उच्च रक्तचाप दर्ज है', 'उच्च रक्तदाबाची नोंद आहे')]],
     OTHER: [],
 };
 
@@ -380,9 +412,11 @@ function mostUrgent(a: TriageStatus, b: TriageStatus | null): TriageStatus {
  */
 export function requiredEquipment(
     referral: Pick<ReferralRecord, 'priority' | 'reason' | 'clinicalSummary'>,
-    patient: Patient | null
+    patient: Patient | null,
+    /** The language the labels and reasons are written in. */
+    language: Language = 'en'
 ): EquipmentNeed[] {
-    const set = new NeedSet();
+    const set = new NeedSet(language);
 
     // Two opinions exist about how urgent this is: the colour the device
     // assigned the patient, and the priority the referring clinician put on the
@@ -399,12 +433,10 @@ export function requiredEquipment(
     // 1. Urgency floor. A RED case gets the resuscitation set whatever else is
     //    or is not known about it.
     if (colour === 'RED') {
-        set.add(N.RESUS_BAY, 'RED triage — the case is resuscitation-first until proven otherwise');
-        set.add(N.OXYGEN, 'RED triage — oxygen ready before assessment');
-        set.add(N.MONITOR, 'RED triage — continuous observation from arrival');
-        set.add(N.IV_ACCESS, 'RED triage — access established immediately');
+        const red = w('Emergency patient', 'आपातकालीन मरीज़', 'आपत्कालीन रुग्ण');
+        for (const spec of [N.RESUS_BAY, N.OXYGEN, N.MONITOR, N.IV_ACCESS]) set.add(spec, red);
     } else if (colour === 'YELLOW') {
-        set.add(N.MONITOR, 'YELLOW triage — vitals watched, not spot-checked');
+        set.add(N.MONITOR, w('Urgent patient', 'तत्काल मरीज़', 'तातडीचा रुग्ण'));
     }
 
     // 2. Free text. Read the referral's own words plus, when present, the
@@ -429,70 +461,80 @@ export function requiredEquipment(
     if (v) {
         if (typeof v.spo2 === 'number' && v.spo2 > 0) {
             if (v.spo2 < 90) {
-                set.add(N.OXYGEN, `SpO₂ ${v.spo2}% — severe hypoxia`);
-                set.add(N.AIRWAY, `SpO₂ ${v.spo2}% — may need ventilatory support`);
+                set.add(N.OXYGEN, w(`SpO2 ${v.spo2}%, severely low`, `SpO2 ${v.spo2}%, बहुत कम`, `SpO2 ${v.spo2}%, अतिशय कमी`));
+                set.add(N.AIRWAY, w(`SpO2 ${v.spo2}%, may need a ventilator`, `SpO2 ${v.spo2}%, वेंटिलेटर लग सकता है`, `SpO2 ${v.spo2}%, व्हेंटिलेटर लागू शकतो`));
             } else if (v.spo2 < 94) {
-                set.add(N.OXYGEN, `SpO₂ ${v.spo2}% — below the safe threshold`);
+                set.add(N.OXYGEN, w(`SpO2 ${v.spo2}%, low`, `SpO2 ${v.spo2}%, कम`, `SpO2 ${v.spo2}%, कमी`));
             }
         }
 
         const sys = v.bloodPressure?.systolic;
         const dia = v.bloodPressure?.diastolic;
+        const bp = `${sys}/${dia}`;
         if (typeof sys === 'number' && sys > 0 && sys < 90) {
-            set.add(N.IV_ACCESS, `Systolic ${sys} mmHg — shock`);
-            set.add(N.MONITOR, `Systolic ${sys} mmHg — shock`);
+            const shock = w(`BP ${bp}, shock`, `BP ${bp}, शॉक`, `BP ${bp}, शॉक`);
+            set.add(N.IV_ACCESS, shock);
+            set.add(N.MONITOR, shock);
         }
         const severeHypertension =
             (typeof sys === 'number' && sys >= 160) || (typeof dia === 'number' && dia >= 110);
         if (severeHypertension) {
             if (v.isPregnant) {
-                set.add(N.ECLAMPSIA_TRAY, `BP ${sys}/${dia} mmHg in pregnancy — pre-eclampsia`);
-                set.add(N.OBSTETRIC_THEATRE, `BP ${sys}/${dia} mmHg in pregnancy — delivery may be the treatment`);
-                set.add(N.RADIANT_WARMER, 'Pre-eclampsia — be ready for an early newborn');
+                set.add(N.ECLAMPSIA_TRAY, w(`BP ${bp} in pregnancy, possible pre-eclampsia`, `गर्भावस्था में BP ${bp}, प्री-एक्लेम्पसिया की संभावना`, `गर्भावस्थेत BP ${bp}, प्री-एक्लॅम्पसियाची शक्यता`));
+                set.add(N.OBSTETRIC_THEATRE, w(`BP ${bp} in pregnancy, may need delivery`, `गर्भावस्था में BP ${bp}, प्रसव कराना पड़ सकता है`, `गर्भावस्थेत BP ${bp}, प्रसूती करावी लागू शकते`));
+                set.add(N.RADIANT_WARMER, w('Possible pre-eclampsia, the baby may come early', 'प्री-एक्लेम्पसिया की संभावना, शिशु जल्दी आ सकता है', 'प्री-एक्लॅम्पसियाची शक्यता, बाळ लवकर येऊ शकते'));
             } else {
-                set.add(N.BP_REVIEW, `BP ${sys}/${dia} mmHg — severe hypertension`);
+                set.add(N.BP_REVIEW, w(`BP ${bp}, severely high`, `BP ${bp}, बहुत ज़्यादा`, `BP ${bp}, अतिशय जास्त`));
             }
         }
 
         if (typeof v.heartRate === 'number' && v.heartRate > 0) {
             if (v.heartRate > 120) {
-                set.add(N.MONITOR, `Pulse ${v.heartRate}/min — tachycardia`);
-                set.add(N.IV_ACCESS, `Pulse ${v.heartRate}/min — tachycardia`);
+                const fast = w(`Pulse ${v.heartRate} a minute, fast`, `नाड़ी ${v.heartRate} प्रति मिनट, तेज़`, `नाडी ${v.heartRate} प्रति मिनिट, जलद`);
+                set.add(N.MONITOR, fast);
+                set.add(N.IV_ACCESS, fast);
             } else if (v.heartRate < 50) {
-                set.add(N.ECG_DEFIB, `Pulse ${v.heartRate}/min — bradycardia`);
+                set.add(N.ECG_DEFIB, w(`Pulse ${v.heartRate} a minute, slow`, `नाड़ी ${v.heartRate} प्रति मिनट, धीमी`, `नाडी ${v.heartRate} प्रति मिनिट, मंद`));
             }
         }
 
         if (v.consciousness && v.consciousness !== 'ALERT') {
-            set.add(N.AIRWAY, `Consciousness: ${v.consciousness} — airway not self-protected`);
-            set.add(N.MONITOR, `Consciousness: ${v.consciousness}`);
-            set.add(N.GLUCOSE, 'Altered consciousness — hypoglycaemia is the reversible cause to exclude first');
+            const response = v.consciousness === 'VOICE'
+                ? w('Responds only to voice', 'केवल आवाज़ पर जवाब देता है', 'फक्त आवाजाला प्रतिसाद')
+                : v.consciousness === 'PAIN'
+                  ? w('Responds only to pain', 'केवल दर्द पर जवाब देता है', 'फक्त वेदनेला प्रतिसाद')
+                  : w('Unresponsive', 'कोई जवाब नहीं देता', 'प्रतिसाद नाही');
+            set.add(N.AIRWAY, w(`${response.en}, airway at risk`, `${response.hi}, साँस का रास्ता ख़तरे में`, `${response.mr}, श्वसनमार्ग धोक्यात`));
+            set.add(N.MONITOR, response);
+            set.add(N.GLUCOSE, w('Altered consciousness, rule out low sugar first', 'होश में बदलाव, पहले देखें कि शुगर कम तो नहीं', 'शुद्धीत बदल, आधी साखर कमी नाही ना ते तपासा'));
         }
 
         if (typeof v.bloodGlucose === 'number' && v.bloodGlucose > 0) {
-            if (v.bloodGlucose < 70) set.add(N.GLUCOSE, `Blood glucose ${v.bloodGlucose} mg/dL — hypoglycaemia`);
-            else if (v.bloodGlucose > 300) set.add(N.GLUCOSE, `Blood glucose ${v.bloodGlucose} mg/dL — hyperglycaemia`);
+            const sugar = v.bloodGlucose;
+            if (sugar < 70) set.add(N.GLUCOSE, w(`Blood sugar ${sugar} mg/dL, low`, `ब्लड शुगर ${sugar} mg/dL, कम`, `रक्तातील साखर ${sugar} mg/dL, कमी`));
+            else if (sugar > 300) set.add(N.GLUCOSE, w(`Blood sugar ${sugar} mg/dL, very high`, `ब्लड शुगर ${sugar} mg/dL, बहुत ज़्यादा`, `रक्तातील साखर ${sugar} mg/dL, खूप जास्त`));
         }
 
         if (typeof v.respiratoryRate === 'number' && v.respiratoryRate > 24) {
-            set.add(N.OXYGEN, `Respiratory rate ${v.respiratoryRate}/min — tachypnoea`);
-            set.add(N.NEBULISER, `Respiratory rate ${v.respiratoryRate}/min — tachypnoea`);
+            const fast = w(`Breathing ${v.respiratoryRate} a minute, fast`, `साँस ${v.respiratoryRate} प्रति मिनट, तेज़`, `श्वास ${v.respiratoryRate} प्रति मिनिट, जलद`);
+            set.add(N.OXYGEN, fast);
+            set.add(N.NEBULISER, fast);
         }
 
         if (typeof v.temperature === 'number' && v.temperature >= 102) {
-            set.add(N.IV_ACCESS, `Temperature ${v.temperature}°F — high fever`);
+            set.add(N.IV_FLUIDS, w(`Temperature ${v.temperature}°F, high fever`, `तापमान ${v.temperature}°F, तेज़ बुखार`, `तापमान ${v.temperature}°F, जास्त ताप`));
         }
 
         if (v.isPregnant) {
-            set.add(N.LABOUR_ROOM, 'Pregnancy recorded on the device');
-            set.add(N.ULTRASOUND, 'Pregnancy recorded — fetal assessment on arrival');
+            set.add(N.LABOUR_ROOM, w('Recorded as pregnant', 'गर्भवती दर्ज है', 'गरोदर असल्याची नोंद आहे'));
+            set.add(N.ULTRASOUND, w('Pregnant, to check the baby', 'गर्भवती, शिशु की जाँच के लिए', 'गरोदर, बाळाच्या तपासणीसाठी'));
             if (typeof v.gestationalWeeks === 'number' && v.gestationalWeeks > 0 && v.gestationalWeeks < 37) {
-                set.add(N.RADIANT_WARMER, `${v.gestationalWeeks} weeks — preterm delivery possible`);
+                set.add(N.RADIANT_WARMER, w(`${v.gestationalWeeks} weeks pregnant, the baby may come early`, `${v.gestationalWeeks} सप्ताह का गर्भ, शिशु जल्दी आ सकता है`, `${v.gestationalWeeks} आठवड्यांची गरोदर, बाळ लवकर येऊ शकते`));
             }
         }
 
         if (typeof v.childAgeMonths === 'number' && v.childAgeMonths >= 0 && v.childAgeMonths < 60) {
-            set.add(N.PAEDIATRIC_BED, `Child aged ${v.childAgeMonths} months`);
+            set.add(N.PAEDIATRIC_BED, w(`Child aged ${v.childAgeMonths} months`, `${v.childAgeMonths} महीने का बच्चा`, `${v.childAgeMonths} महिन्यांचे मूल`));
         }
     }
 
@@ -500,6 +542,14 @@ export function requiredEquipment(
 }
 
 // ── cross-referencing the receiving facility ─────────────────────────────────
+
+/** The needs a centre reports on every day. That report beats the list in its record, in both directions. */
+const REPORTED_AS: Record<string, EquipmentKind> = {
+    [N.OXYGEN.id]: 'OXYGEN',
+    [N.XRAY.id]: 'XRAY',
+    [N.ULTRASOUND.id]: 'ULTRASOUND',
+    [N.BLOOD.id]: 'BLOOD_BANK',
+};
 
 /**
  * Judge each need against what the facility is recorded as having.
@@ -516,11 +566,13 @@ export function requiredEquipment(
 export function readinessFor(
     needs: EquipmentNeed[],
     facility: Pick<Facility, 'equipment' | 'services'> | null,
-    options: { fromReferralOnly?: boolean } = {}
+    options: { fromReferralOnly?: boolean; reported?: ReportedEquipment } = {}
 ): ReadinessReport {
     const lines = facility ? [...(facility.equipment ?? []), ...(facility.services ?? [])] : null;
 
     const items: ReadinessItem[] = needs.map((need) => {
+        const line = REPORTED_AS[need.id] && options.reported?.[REPORTED_AS[need.id]];
+        if (line) return { need, state: line.working > 0 ? 'READY' : 'GAP', working: { working: line.working, units: line.units } };
         if (!lines) return { need, state: 'UNKNOWN' };
         const hit = lines.find((line) => need.match.some((re) => re.test(line)));
         return hit ? { need, state: 'READY', matchedOn: hit } : { need, state: 'GAP' };
@@ -540,9 +592,12 @@ export function readinessFor(
 export function prepareFor(
     referral: Pick<ReferralRecord, 'priority' | 'reason' | 'clinicalSummary'>,
     patient: Patient | null,
-    facility: Pick<Facility, 'equipment' | 'services'> | null
+    facility: Pick<Facility, 'equipment' | 'services'> | null,
+    language: Language = 'en',
+    reported?: ReportedEquipment
 ): ReadinessReport {
-    return readinessFor(requiredEquipment(referral, patient), facility, {
+    return readinessFor(requiredEquipment(referral, patient, language), facility, {
         fromReferralOnly: patient === null,
+        reported,
     });
 }

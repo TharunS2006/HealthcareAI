@@ -1,4 +1,8 @@
 {
+  "redirects": [
+    { "source": "/index.txt", "missing": [{ "type": "header", "key": "rsc" }], "destination": "/", "permanent": false },
+    { "source": "/:page((?!_next/|leaflet/|robots\\.txt$|\\.well-known/).*)\\.txt", "missing": [{ "type": "header", "key": "rsc" }], "destination": "/:page", "permanent": false }
+  ],
   "headers": [
     {
       "source": "/(.*)",

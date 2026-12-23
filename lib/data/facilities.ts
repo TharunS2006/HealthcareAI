@@ -1,524 +1,374 @@
 /**
- * Maharashtra Public Healthcare Infrastructure & Seed Datasets
- * District Focus: Ahilyanagar — Sangamner taluka
+ * Public Healthcare Infrastructure & Seed Datasets
+ * Facilities come from config/district.json. The seed patients, queue, stock and
+ * teleconsult below are evaluation-only demonstration data set in Sangamner
+ * taluka, Ahilyanagar (the demonstration district)
  * Facility Tier Hierarchy: Sub-Centre (SC) -> PHC -> CHC -> Sub-District Hospital (SDH) -> District Hospital (DH)
  */
 
-import { Facility, MedicineStockItem, DiagnosticOrder, QueueEntry, TeleconsultSession } from '@/types/facility';
+import { Facility, FacilityType, MedicineStockItem, DiagnosticOrder, QueueEntry, TeleconsultSession } from '@/types/facility';
+import type { Appointment } from '@/types/appointment';
 import { Patient } from '@/types/patient';
-
-export const FACILITY_NETWORK: Facility[] = [
-    // 1. District Hospital (Apex Facility in District)
-    {
-        id: 'dh-district',
-        name: 'District Hospital, Ahilyanagar',
-        nameMarathi: 'जिल्हा रुग्णालय, अहिल्यानगर',
-        type: 'DH',
-        district: 'Ahilyanagar',
-        tehsil: 'Ahilyanagar',
-        location: {
-            lat: 19.0952,
-            lng: 74.7496,
-            address: 'Civil Hospital Campus, Ahilyanagar',
-        },
-        contact: '+91-7132-222108',
-        medicalOfficerInCharge: 'Dr. Pramod Shinde (Civil Surgeon)',
-        staff: {
-            doctors: 24,
-            nurses: 65,
-            ashaWorkers: 0,
-            anmWorkers: 8,
-            pharmacists: 6,
-            labTechnicians: 8,
-        },
-        beds: {
-            total: 300,
-            occupied: 235,
-            icu: { total: 20, occupied: 16 },
-            maternity: { total: 60, occupied: 52 },
-            emergency: { total: 25, occupied: 18 },
-        },
-        services: ['General Medicine', 'General Surgery', 'Obstetrics & Gynaecology', 'Pediatrics & SNCU', 'Orthopedics', 'Blood Bank', 'CT Scan', 'Dialysis', '24x7 Emergency'],
-        equipment: ['Ventilators (12)', 'CT Scanner', 'Digital X-Ray', 'Ultrasound Color Doppler', 'Automated Cell Counter', 'ECG Machines', 'Central Oxygen Plant'],
-        operatingHours: '24 Hours Open',
-        ambulanceAvailable: 6,
-        isOnline: true,
-    },
-
-    // 2. Sub-District Hospital (SDH)
-    {
-        id: 'sdh-aheri',
-        name: 'Sub-District Hospital, Sangamner',
-        nameMarathi: 'उपजिल्हा रुग्णालय, संगमनेर',
-        type: 'SDH',
-        parentFacilityId: 'dh-district',
-        district: 'Ahilyanagar',
-        tehsil: 'Sangamner',
-        location: {
-            lat: 19.5771,
-            lng: 74.2080,
-            address: 'Nashik–Pune Highway, Sangamner, Ahilyanagar',
-        },
-        contact: '+91-7133-272022',
-        medicalOfficerInCharge: 'Dr. Nitin Jadhav (Medical Superintendent)',
-        staff: {
-            doctors: 12,
-            nurses: 30,
-            ashaWorkers: 0,
-            anmWorkers: 4,
-            pharmacists: 3,
-            labTechnicians: 4,
-        },
-        beds: {
-            total: 100,
-            occupied: 74,
-            icu: { total: 6, occupied: 4 },
-            maternity: { total: 30, occupied: 24 },
-            emergency: { total: 10, occupied: 7 },
-        },
-        services: ['First Referral Unit (FRU)', 'Emergency Obstetric Care (CEmONC)', 'Blood Storage Unit', 'General Surgery', 'Newborn Stabilization Unit (NBSU)'],
-        equipment: ['Semi-automated Biochemistry Analyzer', 'Mobile X-Ray', 'Ultrasound', 'Phototherapy Units', 'Oxygen Concentrators'],
-        operatingHours: '24 Hours Open',
-        ambulanceAvailable: 3,
-        isOnline: true,
-    },
-
-    // 3. Community Health Centre (CHC)
-    {
-        id: 'chc-etapalli',
-        name: 'Community Health Centre, Sakur',
-        nameMarathi: 'ग्रामीण रुग्णालय (CHC), साकूर',
-        type: 'CHC',
-        parentFacilityId: 'sdh-aheri',
-        district: 'Ahilyanagar',
-        tehsil: 'Sangamner',
-        location: {
-            lat: 19.3330,
-            lng: 74.2950,
-            address: 'Main Road, Sakur, Tal. Sangamner, Ahilyanagar',
-        },
-        contact: '+91-7133-264100',
-        medicalOfficerInCharge: 'Dr. Sachin Wakchaure (Medical Officer)',
-        staff: {
-            doctors: 4,
-            nurses: 14,
-            ashaWorkers: 0,
-            anmWorkers: 4,
-            pharmacists: 2,
-            labTechnicians: 2,
-        },
-        beds: {
-            total: 30,
-            occupied: 21,
-            maternity: { total: 12, occupied: 9 },
-            emergency: { total: 4, occupied: 2 },
-        },
-        services: ['24x7 Delivery Care (BEmONC)', 'Basic Emergency Care', 'Routine Diagnostics', 'Immunization', 'Inpatient Care', 'Teleconsultation Link'],
-        equipment: ['Radiant Warmers', 'Semi-Auto Lab Analyzer', 'Suction Machine', 'Defibrillator', 'Nebulizers', 'Oxygen Cylinders'],
-        operatingHours: '24 Hours Open',
-        ambulanceAvailable: 2,
-        isOnline: true,
-    },
-
-    // 4. Primary Health Centre (PHC) — Primary Demo Focus
-    {
-        id: 'phc-bhamragad',
-        name: 'Primary Health Centre, Dhandarphal',
-        nameMarathi: 'प्राथमिक आरोग्य केंद्र, धांदरफळ',
-        type: 'PHC',
-        parentFacilityId: 'chc-etapalli',
-        district: 'Ahilyanagar',
-        tehsil: 'Sangamner',
-        location: {
-            lat: 19.5600,
-            lng: 74.1500,
-            address: 'Near Gram Panchayat, Dhandarphal, Tal. Sangamner, Ahilyanagar',
-        },
-        contact: '+91-7134-220033',
-        medicalOfficerInCharge: 'Dr. Suresh Thorat (Medical Officer)',
-        staff: {
-            doctors: 2,
-            nurses: 5,
-            ashaWorkers: 28,
-            anmWorkers: 6,
-            pharmacists: 1,
-            labTechnicians: 1,
-        },
-        beds: {
-            total: 10,
-            occupied: 6,
-            maternity: { total: 4, occupied: 3 },
-        },
-        services: ['OPD Registration', 'Normal Deliveries', 'Antenatal & Postnatal Care', 'Sickle Cell Screening', 'Malaria & TB Diagnostics', 'Assisted Teleconsultation'],
-        equipment: ['Hemoglobinometer', 'Rapid Diagnostic Kits (Malaria/Sickle)', 'Microscope', 'Delivery Table', 'Fetal Doppler', 'Solar Power Backup'],
-        operatingHours: 'OPD: 8 AM - 2 PM, Emergency 24x7',
-        ambulanceAvailable: 1,
-        isOnline: true,
-    },
-
-    // 5. Primary Health Centre (PHC 2)
-    {
-        id: 'phc-perimili',
-        name: 'Primary Health Centre, Jawale Baleshwar',
-        nameMarathi: 'प्राथमिक आरोग्य केंद्र, जवळे बाळेश्वर',
-        type: 'PHC',
-        parentFacilityId: 'chc-etapalli',
-        district: 'Ahilyanagar',
-        tehsil: 'Sangamner',
-        location: {
-            lat: 19.4300,
-            lng: 74.1800,
-            address: 'Jawale Baleshwar, Tal. Sangamner, Ahilyanagar',
-        },
-        contact: '+91-7133-289122',
-        medicalOfficerInCharge: 'Dr. Anjali Kanawade',
-        staff: {
-            doctors: 1,
-            nurses: 4,
-            ashaWorkers: 22,
-            anmWorkers: 4,
-            pharmacists: 1,
-            labTechnicians: 1,
-        },
-        beds: {
-            total: 6,
-            occupied: 3,
-            maternity: { total: 2, occupied: 1 },
-        },
-        services: ['OPD', 'Maternal Health', 'Vector Borne Disease Control', 'Childhood Immunization'],
-        equipment: ['Microscope', 'BP Apparatus', 'Glucometers', 'Cold Chain Refrigerator'],
-        operatingHours: 'OPD: 9 AM - 4 PM',
-        ambulanceAvailable: 1,
-        isOnline: true,
-    },
-
-    // 6. Sub-Centre (Ayushman Arogya Mandir)
-    {
-        id: 'sc-kothi',
-        name: 'Sub-Centre / Ayushman Arogya Mandir, Pemgiri',
-        nameMarathi: 'आरोग्य उपकेंद्र, पेमगिरी',
-        type: 'SC',
-        parentFacilityId: 'phc-bhamragad',
-        district: 'Ahilyanagar',
-        tehsil: 'Sangamner',
-        location: {
-            lat: 19.5100,
-            lng: 74.2700,
-            address: 'Pemgiri Gram Panchayat, Tal. Sangamner',
-        },
-        contact: '+91-9423-889911',
-        medicalOfficerInCharge: 'Sunita Gunjal (CHO / Community Health Officer)',
-        staff: {
-            doctors: 0,
-            nurses: 0,
-            ashaWorkers: 6,
-            anmWorkers: 1,
-            pharmacists: 0,
-            labTechnicians: 0,
-        },
-        beds: { total: 0, occupied: 0 },
-        services: ['First Contact Care', 'NCD Screening (BP/Sugar)', 'ANC Check-up', 'Immunization Day', 'ASHA Field Kit'],
-        equipment: ['Digital BP Monitor', 'Pulse Oximeter', 'Weighing Scale', 'RDT Malaria Kits', 'NalamMesh Offline PWA Device'],
-        operatingHours: '9:00 AM - 1:00 PM (Field Visits 2-5 PM)',
-        ambulanceAvailable: 0,
-        isOnline: false,
-    },
-
-    // 7. Sub-Centre Sawargaon Ghule
-    {
-        id: 'sc-govindpur',
-        name: 'Sub-Centre, Sawargaon Ghule',
-        nameMarathi: 'आरोग्य उपकेंद्र, सावरगाव घुले',
-        type: 'SC',
-        parentFacilityId: 'phc-bhamragad',
-        district: 'Ahilyanagar',
-        tehsil: 'Sangamner',
-        location: {
-            lat: 19.4800,
-            lng: 74.2300,
-            address: 'Sawargaon Ghule, Tal. Sangamner',
-        },
-        contact: '+91-9423-889922',
-        medicalOfficerInCharge: 'Ramesh Bhalerao (MPW) / Kavita Wakchaure (ANM)',
-        staff: {
-            doctors: 0,
-            nurses: 0,
-            ashaWorkers: 5,
-            anmWorkers: 1,
-            pharmacists: 0,
-            labTechnicians: 0,
-        },
-        beds: { total: 0, occupied: 0 },
-        services: ['Basic Triage', 'Maternal Follow-up', 'Child Malnutrition Screening'],
-        equipment: ['Pulse Oximeter', 'Infantometer', 'MUAC Tape', 'Oral Rehydration Point'],
-        operatingHours: '9:00 AM - 1:00 PM',
-        ambulanceAvailable: 0,
-        isOnline: true,
-    },
-];
+import { PRODUCTION } from '@/lib/config/mode';
+import districtConfig from '@/config/district.json';
 
 /**
- * Realistic initial patients dataset representing primary rural challenges */
-export const SEED_PATIENTS: Patient[] = [
-    {
-        id: 'p-gad-1001',
-        registeredAtFacilityId: 'sc-kothi',
-        abhaId: 'ABHA-9128-4421-8890',
-        aadhaarLast4: '4821',
-        name: 'Sunita M. Devi',
-        age: 26,
-        gender: 'F',
-        phone: '+91-98765-43210',
-        village: 'Pemgiri',
-        tehsil: 'Sangamner',
-        district: 'Ahilyanagar',
-        languagePreference: 'mr',
-        vitals: {
-            spo2: 94,
-            heartRate: 104,
-            bloodPressure: { systolic: 160, diastolic: 102 },
-            temperature: 99.2,
-            respiratoryRate: 22,
-            bloodGlucose: 110,
-            weight: 54,
-            consciousness: 'ALERT',
-            isPregnant: true,
-            gestationalWeeks: 32,
-            injuryType: 'High-risk Antenatal: Severe gestational hypertension with severe frontal headache and visual blurring',
-        },
-        triageStatus: 'RED',
-        triagePriority: 'EMERGENCY',
-        transportStatus: 'IN_TRANSIT',
-        gps: { lat: 19.5100, lng: 74.2700 },
-        isSynced: true,
-        timestamp: new Date(Date.now() - 45 * 60000).toISOString(),
-        chw_id: 'ASHA-PEM-01',
-        chw_name: 'Lakshmi Kale (ASHA)',
-        notes: 'Advised immediate transfer to CHC Sakur for parenteral antihypertensives and fetal monitoring. 102 ambulance dispatched.',
-        highRiskFlags: [
-            {
-                type: 'MATERNAL',
-                severity: 'HIGH',
-                identifiedDate: new Date(Date.now() - 3 * 86400000).toISOString(),
-                nextFollowUpDate: new Date(Date.now() + 2 * 86400000).toISOString(),
-                notes: 'Preeclampsia risk: Systolic BP > 150 consistently on 2 readings',
-                overdueDays: 0,
-            },
-            {
-                type: 'NCD_HYPERTENSION',
-                severity: 'HIGH',
-                identifiedDate: new Date(Date.now() - 30 * 86400000).toISOString(),
-                nextFollowUpDate: new Date(Date.now() + 2 * 86400000).toISOString(),
-                notes: 'Pregnancy-induced hypertension',
-            }
-        ],
-        visits: [
-            {
-                visitId: 'v-101',
-                patientId: 'p-gad-1001',
-                facilityId: 'sc-kothi',
-                facilityName: 'Sub-Centre Pemgiri',
-                facilityType: 'SC',
-                date: new Date(Date.now() - 14 * 86400000).toISOString(),
-                chiefComplaint: 'Routine 3rd ANC checkup',
-                vitals: {
-                    spo2: 98,
-                    heartRate: 82,
-                    bloodPressure: { systolic: 138, diastolic: 88 },
-                    temperature: 98.4,
-                    injuryType: 'Mild swelling over feet',
-                },
-                triageStatus: 'YELLOW',
-                diagnosis: 'ANC 30 weeks with mild pedal edema',
-                prescription: [
-                    { id: 'rx-1', medicine: 'Iron & Folic Acid (IFA)', dosage: '100mg elemental iron', frequency: '1-0-0', duration: '30 days', dispensed: true },
-                    { id: 'rx-2', medicine: 'Calcium Carbonate', dosage: '500mg', frequency: '0-1-0', duration: '30 days', dispensed: true }
-                ],
-                attendingStaff: 'Sunita Gunjal (CHO)',
-            }
-        ]
-    },
-    {
-        id: 'p-gad-1002',
-        registeredAtFacilityId: 'sc-govindpur',
-        abhaId: 'ABHA-7741-2309-1123',
-        aadhaarLast4: '1904',
-        name: 'Ramesh Pandu Patil',
-        age: 54,
-        gender: 'M',
-        phone: '+91-94218-77112',
-        village: 'Sawargaon Ghule',
-        tehsil: 'Sangamner',
-        district: 'Ahilyanagar',
-        languagePreference: 'mr',
-        vitals: {
-            spo2: 97,
-            heartRate: 88,
-            bloodPressure: { systolic: 154, diastolic: 96 },
-            temperature: 98.6,
-            respiratoryRate: 18,
-            bloodGlucose: 284,
-            weight: 68,
-            consciousness: 'ALERT',
-            injuryType: 'Uncontrolled Type-2 Diabetes with non-healing ulcer on right plantar foot (grade 2) for 3 weeks',
-        },
-        triageStatus: 'YELLOW',
-        triagePriority: 'URGENT',
-        transportStatus: 'PENDING',
-        gps: { lat: 19.4800, lng: 74.2300 },
-        isSynced: true,
-        timestamp: new Date(Date.now() - 90 * 60000).toISOString(),
-        chw_id: 'ASHA-SAW-02',
-        chw_name: 'Kavita Wakchaure (ANM)',
-        highRiskFlags: [
-            {
-                type: 'NCD_DIABETES',
-                severity: 'HIGH',
-                identifiedDate: new Date(Date.now() - 90 * 86400000).toISOString(),
-                nextFollowUpDate: new Date(Date.now() - 5 * 86400000).toISOString(),
-                notes: 'Random blood sugar > 280 mg/dL, diabetic foot ulcer',
-                overdueDays: 5,
-            }
-        ],
-    },
-    {
-        id: 'p-gad-1003',
-        registeredAtFacilityId: 'phc-perimili',
-        abhaId: 'ABHA-3319-8802-9914',
-        name: 'Baby Aarav (s/o Meena)',
-        age: 1.5,
-        gender: 'M',
-        village: 'Jawale Baleshwar',
-        tehsil: 'Sangamner',
-        district: 'Ahilyanagar',
-        languagePreference: 'mr',
-        vitals: {
-            spo2: 91,
-            heartRate: 138,
-            bloodPressure: { systolic: 85, diastolic: 55 },
-            temperature: 102.4,
-            respiratoryRate: 48,
-            weight: 7.1,
-            consciousness: 'ALERT',
-            childAgeMonths: 18,
-            injuryType: 'Severe Acute Malnutrition (SAM) with Fast Breathing & High Fever (Pneumonia suspect)',
-        },
-        triageStatus: 'RED',
-        triagePriority: 'EMERGENCY',
-        transportStatus: 'IN_TRANSIT',
-        gps: { lat: 19.4300, lng: 74.1800 },
-        isSynced: true,
-        timestamp: new Date(Date.now() - 20 * 60000).toISOString(),
-        chw_id: 'ASHA-PER-01',
-        chw_name: 'Sharda Pawar (ASHA)',
-        highRiskFlags: [
-            {
-                type: 'CHILD_U5',
-                severity: 'HIGH',
-                identifiedDate: new Date(Date.now() - 10 * 86400000).toISOString(),
-                nextFollowUpDate: new Date(Date.now()).toISOString(),
-                notes: 'MUAC < 11.5 cm, Severe wasting, fast breathing (48/min)',
-                overdueDays: 1,
-            },
-            {
-                type: 'MALNUTRITION',
-                severity: 'HIGH',
-                identifiedDate: new Date(Date.now() - 30 * 86400000).toISOString(),
-                nextFollowUpDate: new Date(Date.now()).toISOString(),
-            }
-        ]
-    },
-    {
-        id: 'p-gad-1004',
-        registeredAtFacilityId: 'phc-bhamragad',
-        abhaId: 'ABHA-5520-1194-6632',
-        name: 'Lata B. Jadhav',
-        age: 42,
-        gender: 'F',
-        phone: '+91-91300-44982',
-        village: 'Dhandarphal',
-        tehsil: 'Sangamner',
-        district: 'Ahilyanagar',
-        languagePreference: 'mr',
-        vitals: {
-            spo2: 96,
-            heartRate: 78,
-            bloodPressure: { systolic: 118, diastolic: 76 },
-            temperature: 99.0,
-            respiratoryRate: 16,
-            weight: 48,
-            consciousness: 'ALERT',
-            injuryType: 'Pulmonary Tuberculosis Month-3 Follow-up: Chronic cough reduced, sputum check needed',
-        },
-        triageStatus: 'GREEN',
-        triagePriority: 'ROUTINE',
-        gps: { lat: 19.5600, lng: 74.1500 },
-        isSynced: true,
-        timestamp: new Date(Date.now() - 180 * 60000).toISOString(),
-        highRiskFlags: [
-            {
-                type: 'TB',
-                severity: 'MEDIUM',
-                identifiedDate: new Date(Date.now() - 75 * 86400000).toISOString(),
-                nextFollowUpDate: new Date(Date.now() + 4 * 86400000).toISOString(),
-                notes: 'Nikshay ID: NK-MH-ANR-29402, DOTS regimen adherence good',
-            }
-        ]
-    },
-    {
-        id: 'p-gad-1005',
-        registeredAtFacilityId: 'phc-bhamragad',
-        name: 'Devendra Somu Yadav',
-        age: 34,
-        gender: 'M',
-        village: 'Nainer',
-        tehsil: 'Sangamner',
-        district: 'Ahilyanagar',
-        languagePreference: 'hi',
-        vitals: {
-            spo2: 98,
-            heartRate: 74,
-            bloodPressure: { systolic: 122, diastolic: 80 },
-            temperature: 98.4,
-            respiratoryRate: 14,
-            bloodGlucose: 98,
-            consciousness: 'ALERT',
-            injuryType: 'Mild seasonal viral fever and body ache since 2 days. No danger signs.',
-        },
-        triageStatus: 'GREEN',
-        triagePriority: 'ROUTINE',
-        gps: { lat: 19.4500, lng: 74.2000 },
-        isSynced: true,
-        timestamp: new Date(Date.now() - 240 * 60000).toISOString(),
-    },
+ * The district's facilities — read from config/district.json, the one file a
+ * deployment edits to serve another district (docs/DEPLOYING_A_DISTRICT.md).
+ * `npm run verify:district-config` checks the file before a build.
+ *
+ * Screens read the device's list through lib/facilities/directory.ts, never
+ * this constant: this is the first-run seed and the fallback before the
+ * device's own list has loaded.
+ *
+ * The demonstration district's phone numbers have the right area codes (02425
+ * for Sangamner, 0241 for Ahilyanagar), but go on with a 0, which no number in
+ * India does: a call made from the demonstration reaches nobody. The Super
+ * Admin enters the real ones.
+ */
+export const FACILITY_NETWORK: Facility[] = districtConfig.facilities as Facility[];
 
-    // Patients behind the seeded referrals below — one per lifecycle state the
-    // referral screens need to show on first open.
-    seedPatient('p-gad-1006', 'Mangesh Rahane', 38, 'M', 'Sawargaon Ghule', 'sc-govindpur', 'RED', 'EMERGENCY', 25,
-        { spo2: 95, heartRate: 112, bloodPressure: { systolic: 132, diastolic: 86 }, respiratoryRate: 22, consciousness: 'ALERT',
-          injuryType: 'Snake bite (suspected krait) 40 min ago while asleep on floor; early ptosis, abdominal pain' },
-        { lat: 19.4800, lng: 74.2300 }, 'Kavita Wakchaure (ANM)'),
-    seedPatient('p-gad-1007', 'Rukhmini Thorat', 65, 'F', 'Pemgiri', 'sc-kothi', 'YELLOW', 'URGENT', 55,
-        { spo2: 96, heartRate: 104, bloodPressure: { systolic: 104, diastolic: 68 }, temperature: 102.6, consciousness: 'ALERT',
-          injuryType: 'Fever 5 days, RDT malaria positive (Pf), repeated vomiting — cannot retain oral ACT' },
-        { lat: 19.5100, lng: 74.2700 }, 'Sunita Gunjal (ANM)'),
-    seedPatient('p-gad-1008', 'Sanjay Varpe', 22, 'M', 'Jawale Baleshwar', 'phc-perimili', 'RED', 'EMERGENCY', 140,
-        { spo2: 97, heartRate: 118, bloodPressure: { systolic: 112, diastolic: 70 }, consciousness: 'ALERT',
-          injuryType: 'Road traffic accident — closed fracture right tibia, deformity and swelling, distal pulse present' },
-        { lat: 19.4300, lng: 74.1800 }),
-    seedPatient('p-gad-1009', 'Pooja Kale', 24, 'F', 'Sawargaon Ghule', 'sc-govindpur', 'YELLOW', 'URGENT', 2 * 24 * 60,
-        { spo2: 98, heartRate: 108, bloodPressure: { systolic: 96, diastolic: 62 }, temperature: 99.1, consciousness: 'ALERT',
-          injuryType: 'Acute gastroenteritis with moderate dehydration — 9 loose stools since morning' },
-        { lat: 19.4800, lng: 74.2300 }, 'Kavita Wakchaure (ANM)'),
-    seedPatient('p-gad-1010', 'Vitthal Dighe', 58, 'M', 'Dhandarphal', 'phc-bhamragad', 'RED', 'EMERGENCY', 150,
-        { spo2: 93, heartRate: 96, bloodPressure: { systolic: 150, diastolic: 94 }, consciousness: 'ALERT',
-          injuryType: 'Central chest pain 2 hours, sweating; ECG shows ST elevation in V2–V4 (cardiac event suspected)' },
-        { lat: 19.5600, lng: 74.1500 }),
-    seedPatient('p-gad-1011', 'Kamla Usendi', 70, 'F', 'Jawale Baleshwar', 'phc-perimili', 'YELLOW', 'URGENT', 5 * 60,
-        { spo2: 94, heartRate: 116, bloodPressure: { systolic: 100, diastolic: 60 }, consciousness: 'ALERT',
-          injuryType: 'Severe anaemia (Hb 5.8 g/dL) with breathlessness on walking — needs transfusion' },
-        { lat: 19.4300, lng: 74.1800 }),
-];
+/**
+ * The facilities the evaluation demo is set in, and the tier each must have.
+ * The seeded patients, referrals, accounts, queue, stock and bed reports are
+ * written by hand for these. Another district's list will not have them, and
+ * then gets no demo records rather than a build that throws on import.
+ */
+export const DEMO_FACILITY_TYPES: Readonly<Record<string, FacilityType>> = {
+    'dh-district': 'DH',
+    'sdh-aheri': 'SDH',
+    'chc-etapalli': 'CHC',
+    'phc-bhamragad': 'PHC',
+    'phc-perimili': 'PHC',
+    'sc-kothi': 'SC',
+    'sc-govindpur': 'SC',
+};
+
+/**
+ * Why `facilities` cannot carry the evaluation demo records, or null when it
+ * can. Every caller of seedPatients() / seedReferrals() checks this first.
+ */
+export function demoSeedProblem(facilities: readonly Pick<Facility, 'id' | 'type'>[] = FACILITY_NETWORK): string | null {
+    const missing = Object.entries(DEMO_FACILITY_TYPES)
+        .filter(([id, type]) => facilities.find(f => f.id === id)?.type !== type)
+        .map(([id, type]) => `${id} (${type})`);
+    if (missing.length === 0) return null;
+    return `the facility list has no ${missing.join(', ')}; the demonstration records are written for those facilities`;
+}
+
+/** The first facility of a tier in `facilities`, else the first at all: a default where no session names one. */
+export function firstFacilityId(type: FacilityType, facilities: readonly Facility[] = FACILITY_NETWORK): string {
+    return facilities.find(f => f.type === type)?.id ?? facilities[0]?.id ?? '';
+}
+
+let seededPatients: Patient[] | null = null;
+
+/**
+ * The evaluation demo's patients, built on the first call and the same array
+ * after it (so a stored copy compares equal to the seed). Throws when a patient
+ * names a facility this build does not list: check demoSeedProblem() first. A
+ * production build never calls this.
+ */
+export function seedPatients(): Patient[] {
+    seededPatients ??= buildSeedPatients();
+    return seededPatients;
+}
+
+/** Seeded patients' record pages to prerender: none in a production build, or where the demo does not fit. */
+export function demoPatientRouteIds(): string[] {
+    if (PRODUCTION || demoSeedProblem()) return [];
+    return seedPatients().map(p => p.id);
+}
+
+/** A past day in clinic hours: counted back from now, an old visit could read "4:24 am". */
+function clinicTime(daysBefore: number, hour: number, minute: number): string {
+    const day = new Date();
+    day.setDate(day.getDate() - daysBefore);
+    day.setHours(hour, minute, 0, 0);
+    return day.toISOString();
+}
+
+/**
+ * Patients of the demonstration: one or more in each state the screens have to
+ * show. None of them exists, and a telephone number of theirs reaches nobody:
+ * after the area code it begins with 0, as no number in India does.
+ */
+function buildSeedPatients(): Patient[] {
+    return [
+        {
+            id: 'p-gad-1001',
+            registeredAtFacilityId: 'sc-kothi',
+            abhaId: '91-4417-2093-6628',
+            aadhaarLast4: '4821',
+            name: 'Savita Phatangare',
+            age: 26,
+            gender: 'F',
+            phone: '+91-2425-012846',
+            village: 'Pemgiri',
+            tehsil: 'Sangamner',
+            district: 'Ahilyanagar',
+            languagePreference: 'mr',
+            vitals: {
+                spo2: 94,
+                heartRate: 104,
+                bloodPressure: { systolic: 160, diastolic: 102 },
+                temperature: 99.2,
+                respiratoryRate: 22,
+                bloodGlucose: 110,
+                weight: 54,
+                consciousness: 'ALERT',
+                isPregnant: true,
+                gestationalWeeks: 32,
+                injuryType: 'Pregnant, 8th month. Severe headache since morning, blurred vision, swelling of feet',
+            },
+            triageStatus: 'RED',
+            triagePriority: 'EMERGENCY',
+            transportStatus: 'IN_TRANSIT',
+            gps: { lat: 19.4588, lng: 74.0908 },
+            isSynced: true,
+            timestamp: new Date(Date.now() - 65 * 60000).toISOString(),
+            chw_id: 'ASHA-PEM-01',
+            chw_name: 'Lakshmi Kale (ASHA)',
+            notes: 'Sent to CHC Sakur by 102 for BP treatment and fetal monitoring. Husband is with her.',
+            highRiskFlags: [
+                {
+                    type: 'MATERNAL',
+                    severity: 'HIGH',
+                    identifiedDate: clinicTime(3, 11, 20),
+                    nextFollowUpDate: new Date(Date.now() + 2 * 86400000).toISOString(),
+                    notes: 'BP above 150 systolic on two readings',
+                    overdueDays: 0,
+                },
+                {
+                    type: 'NCD_HYPERTENSION',
+                    severity: 'HIGH',
+                    identifiedDate: clinicTime(30, 10, 45),
+                    nextFollowUpDate: new Date(Date.now() + 2 * 86400000).toISOString(),
+                    notes: 'PIH since 28 weeks',
+                }
+            ],
+            visits: [
+                {
+                    visitId: 'v-101',
+                    patientId: 'p-gad-1001',
+                    facilityId: 'sc-kothi',
+                    facilityName: 'Sub-Centre Pemgiri',
+                    facilityType: 'SC',
+                    date: clinicTime(14, 10, 30),
+                    chiefComplaint: 'Third ANC check-up',
+                    vitals: {
+                        spo2: 98,
+                        heartRate: 82,
+                        bloodPressure: { systolic: 138, diastolic: 88 },
+                        temperature: 98.4,
+                        injuryType: 'Mild swelling over feet',
+                    },
+                    triageStatus: 'YELLOW',
+                    diagnosis: 'ANC 30 weeks, mild pedal oedema',
+                    prescription: [
+                        { id: 'rx-1', medicine: 'Iron & Folic Acid (IFA)', dosage: '100mg elemental iron', frequency: '1-0-0', duration: '30 days', dispensed: true },
+                        { id: 'rx-2', medicine: 'Calcium Carbonate', dosage: '500mg', frequency: '0-1-0', duration: '30 days', dispensed: true }
+                    ],
+                    attendingStaff: 'Sunita Gunjal (ANM)',
+                }
+            ]
+        },
+        {
+            id: 'p-gad-1002',
+            registeredAtFacilityId: 'sc-govindpur',
+            abhaId: '91-2085-7714-3906',
+            aadhaarLast4: '1904',
+            name: 'Ramesh Pandu Patil',
+            age: 54,
+            gender: 'M',
+            phone: '+91-2425-011937',
+            village: 'Sawargaon Ghule',
+            tehsil: 'Sangamner',
+            district: 'Ahilyanagar',
+            languagePreference: 'mr',
+            vitals: {
+                spo2: 97,
+                heartRate: 88,
+                bloodPressure: { systolic: 154, diastolic: 96 },
+                temperature: 98.6,
+                respiratoryRate: 18,
+                bloodGlucose: 284,
+                weight: 68,
+                consciousness: 'ALERT',
+                injuryType: 'Wound under the right foot for 3 weeks, not healing. Diabetic for 8 years',
+            },
+            triageStatus: 'YELLOW',
+            triagePriority: 'URGENT',
+            transportStatus: 'PENDING',
+            gps: { lat: 19.3983, lng: 74.1467 },
+            isSynced: true,
+            timestamp: new Date(Date.now() - 90 * 60000).toISOString(),
+            chw_id: 'ASHA-SAW-02',
+            chw_name: 'Kavita Wakchaure (ANM)',
+            highRiskFlags: [
+                {
+                    type: 'NCD_DIABETES',
+                    severity: 'HIGH',
+                    identifiedDate: clinicTime(90, 11, 5),
+                    nextFollowUpDate: new Date(Date.now() - 5 * 86400000).toISOString(),
+                    notes: 'Diabetes, RBS 284. Foot ulcer',
+                    overdueDays: 5,
+                }
+            ],
+        },
+        {
+            id: 'p-gad-1003',
+            registeredAtFacilityId: 'phc-perimili',
+            abhaId: '91-6630-1842-5579',
+            name: 'Baby Aarav (s/o Meena)',
+            age: 1.5,
+            gender: 'M',
+            village: 'Jawale Baleshwar',
+            tehsil: 'Sangamner',
+            district: 'Ahilyanagar',
+            languagePreference: 'mr',
+            vitals: {
+                spo2: 91,
+                heartRate: 138,
+                bloodPressure: { systolic: 85, diastolic: 55 },
+                temperature: 102.4,
+                respiratoryRate: 48,
+                weight: 7.1,
+                consciousness: 'ALERT',
+                childAgeMonths: 18,
+                injuryType: 'Fever and cough for 3 days, fast breathing, not feeding',
+            },
+            triageStatus: 'RED',
+            triagePriority: 'EMERGENCY',
+            transportStatus: 'IN_TRANSIT',
+            gps: { lat: 19.4198, lng: 74.1191 },
+            isSynced: true,
+            timestamp: new Date(Date.now() - 195 * 60000).toISOString(),
+            chw_id: 'ASHA-JAW-01',
+            chw_name: 'Sharda Pawar (ASHA)',
+            highRiskFlags: [
+                {
+                    type: 'CHILD_U5',
+                    severity: 'HIGH',
+                    identifiedDate: clinicTime(10, 10, 10),
+                    nextFollowUpDate: new Date(Date.now()).toISOString(),
+                    notes: 'MUAC 11.1 cm, visible wasting',
+                    overdueDays: 1,
+                },
+                {
+                    type: 'MALNUTRITION',
+                    severity: 'HIGH',
+                    identifiedDate: clinicTime(30, 10, 45),
+                    nextFollowUpDate: new Date(Date.now()).toISOString(),
+                }
+            ]
+        },
+        {
+            id: 'p-gad-1004',
+            registeredAtFacilityId: 'phc-bhamragad',
+            abhaId: '91-3958-0261-7743',
+            name: 'Lata B. Jadhav',
+            age: 42,
+            gender: 'F',
+            phone: '+91-2425-014471',
+            village: 'Dhandarphal',
+            tehsil: 'Sangamner',
+            district: 'Ahilyanagar',
+            languagePreference: 'mr',
+            vitals: {
+                spo2: 96,
+                heartRate: 78,
+                bloodPressure: { systolic: 118, diastolic: 76 },
+                temperature: 99.0,
+                respiratoryRate: 16,
+                weight: 48,
+                consciousness: 'ALERT',
+                injuryType: 'TB treatment, 3rd month. Cough is less',
+            },
+            triageStatus: 'GREEN',
+            triagePriority: 'ROUTINE',
+            gps: { lat: 19.5460, lng: 74.1215 },
+            isSynced: true,
+            timestamp: new Date(Date.now() - 27 * 60 * 60000).toISOString(),
+            highRiskFlags: [
+                {
+                    type: 'TB',
+                    severity: 'MEDIUM',
+                    identifiedDate: clinicTime(75, 12, 15),
+                    nextFollowUpDate: new Date(Date.now() + 4 * 86400000).toISOString(),
+                    notes: 'Pulmonary TB, 3rd month of treatment. Nikshay ID NK-MH-ANR-29402',
+                }
+            ]
+        },
+        {
+            id: 'p-gad-1005',
+            registeredAtFacilityId: 'phc-bhamragad',
+            name: 'Devendra Somu Yadav',
+            age: 34,
+            gender: 'M',
+            village: 'Dhandarphal',
+            tehsil: 'Sangamner',
+            district: 'Ahilyanagar',
+            languagePreference: 'hi',
+            vitals: {
+                spo2: 98,
+                heartRate: 74,
+                bloodPressure: { systolic: 122, diastolic: 80 },
+                temperature: 98.4,
+                respiratoryRate: 14,
+                bloodGlucose: 98,
+                consciousness: 'ALERT',
+                injuryType: 'Fever and body ache for 2 days',
+            },
+            triageStatus: 'GREEN',
+            triagePriority: 'ROUTINE',
+            gps: { lat: 19.5460, lng: 74.1215 },
+            isSynced: true,
+            timestamp: new Date(Date.now() - 240 * 60000).toISOString(),
+        },
+
+        // Patients behind the seeded referrals below — one per lifecycle state the
+        // referral screens need to show on first open.
+        seedPatient('p-gad-1006', 'Mangesh Rahane', 38, 'M', 'Sawargaon Ghule', 'sc-govindpur', 'RED', 'EMERGENCY', 25,
+            { spo2: 95, heartRate: 112, bloodPressure: { systolic: 132, diastolic: 86 }, respiratoryRate: 22, consciousness: 'ALERT',
+              injuryType: 'Snake bite on the left hand while sleeping. Stomach pain, eyelids drooping' },
+            { lat: 19.3983, lng: 74.1467 }, 'Kavita Wakchaure (ANM)'),
+        seedPatient('p-gad-1007', 'Rukhmini Thorat', 65, 'F', 'Pemgiri', 'sc-kothi', 'YELLOW', 'URGENT', 55,
+            { spo2: 96, heartRate: 104, bloodPressure: { systolic: 104, diastolic: 68 }, temperature: 102.6, consciousness: 'ALERT',
+              injuryType: 'Fever with shivering for 5 days, vomiting, cannot keep tablets down' },
+            { lat: 19.4588, lng: 74.0908 }, 'Sunita Gunjal (ANM)'),
+        seedPatient('p-gad-1008', 'Sanjay Varpe', 22, 'M', 'Jawale Baleshwar', 'phc-perimili', 'RED', 'EMERGENCY', 155,
+            { spo2: 97, heartRate: 118, bloodPressure: { systolic: 112, diastolic: 70 }, consciousness: 'ALERT',
+              injuryType: 'Motorcycle accident. Right leg swollen, cannot stand' },
+            { lat: 19.4198, lng: 74.1191 }),
+        seedPatient('p-gad-1009', 'Pooja Kale', 24, 'F', 'Sawargaon Ghule', 'sc-govindpur', 'YELLOW', 'URGENT', 2 * 24 * 60 + 20,
+            { spo2: 98, heartRate: 108, bloodPressure: { systolic: 96, diastolic: 62 }, temperature: 99.1, consciousness: 'ALERT',
+              injuryType: 'Loose motions 9 times since morning, vomiting, weak' },
+            { lat: 19.3983, lng: 74.1467 }, 'Kavita Wakchaure (ANM)'),
+        seedPatient('p-gad-1010', 'Vitthal Dighe', 58, 'M', 'Dhandarphal', 'phc-bhamragad', 'RED', 'EMERGENCY', 165,
+            { spo2: 93, heartRate: 96, bloodPressure: { systolic: 150, diastolic: 94 }, consciousness: 'ALERT',
+              injuryType: 'Chest pain for 2 hours, sweating' },
+            { lat: 19.5460, lng: 74.1215 }),
+        seedPatient('p-gad-1011', 'Kamla Gaikwad', 70, 'F', 'Jawale Baleshwar', 'phc-perimili', 'YELLOW', 'URGENT', 5 * 60,
+            { spo2: 94, heartRate: 116, bloodPressure: { systolic: 100, diastolic: 60 }, consciousness: 'ALERT',
+              injuryType: 'Weakness for 2 months, breathless on walking' },
+            { lat: 19.4198, lng: 74.1191 }),
+
+        // Waiting in the OPD at Dhandarphal (SEED_QUEUE below).
+        seedPatient('p-gad-1012', 'Baban Ganpat Shinde', 61, 'M', 'Dhandarphal', 'phc-bhamragad', 'YELLOW', 'URGENT', 25,
+            { spo2: 93, heartRate: 104, bloodPressure: { systolic: 146, diastolic: 92 }, temperature: 99.4, respiratoryRate: 24, consciousness: 'ALERT',
+              injuryType: 'Breathless on walking for 3 days, cough for 2 weeks' },
+            { lat: 19.5460, lng: 74.1215 }),
+        seedPatient('p-gad-1013', 'Aradhya Santosh Kadam', 3, 'F', 'Dhandarphal', 'phc-bhamragad', 'RED', 'EMERGENCY', 15,
+            { spo2: 94, heartRate: 152, bloodPressure: { systolic: 92, diastolic: 58 }, temperature: 104.2, respiratoryRate: 46, weight: 12.5, consciousness: 'VOICE', childAgeMonths: 40,
+              injuryType: 'High fever for 2 days. Had a fit 20 minutes ago, drowsy now' },
+            { lat: 19.5460, lng: 74.1215 }),
+        seedPatient('p-gad-1014', 'Anita Ganesh Wakchaure', 22, 'F', 'Dhandarphal', 'phc-bhamragad', 'GREEN', 'ROUTINE', 5,
+            { spo2: 99, heartRate: 80, bloodPressure: { systolic: 112, diastolic: 72 }, temperature: 98.2, respiratoryRate: 16, weight: 51, consciousness: 'ALERT', isPregnant: true, gestationalWeeks: 10,
+              injuryType: 'First pregnancy check-up, 10 weeks. No complaints' },
+            { lat: 19.5460, lng: 74.1215 }),
+    ];
+}
 
 /** A compact seed patient for the referral scenarios — same shape the OPD writes. */
 function seedPatient(
@@ -575,7 +425,7 @@ export const SEED_QUEUE: QueueEntry[] = [
         registeredAt: new Date(Date.now() - 35 * 60000).toISOString(),
         calledAt: new Date(Date.now() - 12 * 60000).toISOString(),
         priority: 'ROUTINE',
-        chiefComplaint: 'TB Follow-up & Sputum Result Review',
+        chiefComplaint: 'TB follow-up, sputum result',
         status: 'IN_CONSULTATION',
         consultingDoctor: 'Dr. Suresh Thorat',
         roomNo: 'Room 2 (General OPD)',
@@ -584,30 +434,30 @@ export const SEED_QUEUE: QueueEntry[] = [
         id: 'q-039',
         tokenNumber: 'T-039',
         sequence: 39,
-        patientId: 'p-gad-1002',
-        patientName: 'Ramesh Pandu Patil',
-        patientAge: 54,
+        patientId: 'p-gad-1012',
+        patientName: 'Baban Ganpat Shinde',
+        patientAge: 61,
         patientGender: 'M',
         facilityId: 'phc-bhamragad',
         facilityName: 'PHC Dhandarphal',
         registeredAt: new Date(Date.now() - 25 * 60000).toISOString(),
         priority: 'URGENT',
-        chiefComplaint: 'Diabetic Foot Ulcer & Blood Sugar 284',
+        chiefComplaint: 'Breathless on walking, cough for 2 weeks',
         status: 'WAITING',
     },
     {
         id: 'q-040',
         tokenNumber: 'T-040',
         sequence: 40,
-        patientId: 'p-gad-1001',
-        patientName: 'Sunita M. Devi',
-        patientAge: 26,
+        patientId: 'p-gad-1013',
+        patientName: 'Aradhya Santosh Kadam',
+        patientAge: 3,
         patientGender: 'F',
         facilityId: 'phc-bhamragad',
         facilityName: 'PHC Dhandarphal',
         registeredAt: new Date(Date.now() - 15 * 60000).toISOString(),
         priority: 'EMERGENCY',
-        chiefComplaint: 'Pregnancy 32w with Severe BP 160/100',
+        chiefComplaint: 'Fever for 2 days, had a fit 20 minutes ago',
         status: 'WAITING',
     },
     {
@@ -622,25 +472,34 @@ export const SEED_QUEUE: QueueEntry[] = [
         facilityName: 'PHC Dhandarphal',
         registeredAt: new Date(Date.now() - 10 * 60000).toISOString(),
         priority: 'ROUTINE',
-        chiefComplaint: 'Viral Fever & Generalized Body Ache',
+        chiefComplaint: 'Fever and body ache',
         status: 'WAITING',
     },
     {
         id: 'q-042',
         tokenNumber: 'T-042',
         sequence: 42,
-        patientId: 'p-gad-1006',
-        patientName: 'Anita Kumari Wakchaure',
+        patientId: 'p-gad-1014',
+        patientName: 'Anita Ganesh Wakchaure',
         patientAge: 22,
         patientGender: 'F',
         facilityId: 'phc-bhamragad',
         facilityName: 'PHC Dhandarphal',
         registeredAt: new Date(Date.now() - 5 * 60000).toISOString(),
         priority: 'ROUTINE',
-        chiefComplaint: 'Routine 1st Trimester ANC Registration',
+        chiefComplaint: 'First ANC visit, 10 weeks',
         status: 'WAITING',
     }
 ];
+
+/**
+ * Dates on the demonstration stock are counted from today. Fixed ones went out
+ * of date with the calendar, and every medicine read as expired.
+ */
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** The last day of the month, `months` from now, as printed on a pack. */
+const expiresIn = (months: number) => isoDay(new Date(new Date().getFullYear(), new Date().getMonth() + months + 1, 0));
+const daysAgo = (days: number) => isoDay(new Date(Date.now() - days * 86_400_000));
 
 /**
  * Essential Medicines Dataset based on Indian Public Health Standards (IPHS) for PHC/CHC */
@@ -649,130 +508,163 @@ export const SEED_MEDICINES: MedicineStockItem[] = [
         id: 'med-01',
         facilityId: 'phc-bhamragad',
         facilityName: 'PHC Dhandarphal',
-        name: 'Paracetamol Tablets 500mg',
+        name: 'Tab. Paracetamol 500 mg',
         category: 'Analgesic',
         dosageForm: 'Tablet',
         currentStock: 450,
         unit: 'tabs',
         minimumRequiredStock: 200,
         isEssentialIPHS: true,
-        batchNumber: 'PCM-2024-88',
-        expiryDate: '2026-11-30',
+        batchNumber: 'PT24K118',
+        expiryDate: expiresIn(11),
         status: 'ADEQUATE',
-        lastRestocked: '2025-07-15',
+        lastRestocked: daysAgo(18),
     },
     {
         id: 'med-02',
         facilityId: 'phc-bhamragad',
         facilityName: 'PHC Dhandarphal',
-        name: 'Amoxicillin Capsules 250mg',
+        name: 'Cap. Amoxicillin 250 mg',
         category: 'Antibiotic',
         dosageForm: 'Capsule',
         currentStock: 24,
         unit: 'caps',
         minimumRequiredStock: 100,
         isEssentialIPHS: true,
-        batchNumber: 'AMX-2024-12',
-        expiryDate: '2026-05-15',
+        batchNumber: 'AX4092',
+        expiryDate: expiresIn(5),
         status: 'LOW',
-        lastRestocked: '2025-06-01',
+        lastRestocked: daysAgo(74),
     },
     {
         id: 'med-03',
         facilityId: 'sc-kothi',
         facilityName: 'Sub-Centre Pemgiri',
-        name: 'Iron & Folic Acid (IFA Large)',
+        name: 'Tab. Iron and Folic Acid (IFA red)',
         category: 'Maternal/ANC',
         dosageForm: 'Tablet',
         currentStock: 0,
         unit: 'tabs',
         minimumRequiredStock: 500,
         isEssentialIPHS: true,
-        batchNumber: 'IFA-2024-04',
-        expiryDate: '2026-08-30',
+        batchNumber: 'IFL-2317',
+        expiryDate: expiresIn(8),
         status: 'OUT_OF_STOCK',
-        lastRestocked: '2025-04-10',
+        lastRestocked: daysAgo(121),
     },
     {
         id: 'med-04',
         facilityId: 'phc-bhamragad',
         facilityName: 'PHC Dhandarphal',
-        name: 'Oral Rehydration Salts (ORS) WHO Formula',
+        name: 'Oral Rehydration Salts (ORS), WHO formula',
         category: 'Rehydration',
         dosageForm: 'Packet',
         currentStock: 140,
         unit: 'packs',
         minimumRequiredStock: 80,
         isEssentialIPHS: true,
-        batchNumber: 'ORS-2025-01',
-        expiryDate: '2027-01-31',
+        batchNumber: 'OR25A06',
+        expiryDate: expiresIn(13),
         status: 'ADEQUATE',
-        lastRestocked: '2025-07-20',
+        lastRestocked: daysAgo(12),
     },
     {
         id: 'med-05',
         facilityId: 'phc-bhamragad',
         facilityName: 'PHC Dhandarphal',
-        name: 'Metformin Tablets 500mg',
+        name: 'Tab. Metformin 500 mg',
         category: 'Anti-diabetic',
         dosageForm: 'Tablet',
         currentStock: 18,
         unit: 'tabs',
         minimumRequiredStock: 150,
         isEssentialIPHS: true,
-        batchNumber: 'MET-2024-91',
-        expiryDate: '2026-04-30',
+        batchNumber: 'MTF41022',
+        expiryDate: expiresIn(4),
         status: 'LOW',
-        lastRestocked: '2025-05-18',
+        lastRestocked: daysAgo(88),
     },
     {
         id: 'med-06',
         facilityId: 'phc-bhamragad',
         facilityName: 'PHC Dhandarphal',
-        name: 'Human Insulin Regular (100 IU/ml Vial)',
+        name: 'Inj. Insulin (soluble) 40 IU/ml',
         category: 'Anti-diabetic',
         dosageForm: 'Injection',
         currentStock: 0,
         unit: 'vials',
         minimumRequiredStock: 10,
         isEssentialIPHS: true,
-        batchNumber: 'INS-2024-03',
-        expiryDate: '2025-12-31',
+        batchNumber: 'B4387',
+        expiryDate: expiresIn(6),
         status: 'OUT_OF_STOCK',
-        lastRestocked: '2025-03-12',
+        lastRestocked: daysAgo(140),
     },
     {
         id: 'med-07',
         facilityId: 'phc-bhamragad',
         facilityName: 'PHC Dhandarphal',
-        name: 'Oxytocin Injection 5 IU/ml Ampoules',
+        name: 'Inj. Oxytocin 5 IU/ml',
         category: 'Maternal/ANC',
         dosageForm: 'Injection',
         currentStock: 6,
         unit: 'amps',
         minimumRequiredStock: 25,
         isEssentialIPHS: true,
-        batchNumber: 'OXY-2024-77',
-        expiryDate: '2025-09-30',
+        batchNumber: 'OX2406B',
+        expiryDate: expiresIn(1),
         status: 'NEAR_EXPIRY',
-        lastRestocked: '2025-02-14',
+        lastRestocked: daysAgo(96),
     },
     {
         id: 'med-08',
         facilityId: 'phc-bhamragad',
         facilityName: 'PHC Dhandarphal',
-        name: 'Artemether-Lumefantrine (ACT Kit)',
-        category: 'Emergency',
+        name: 'Tab. Artemether and Lumefantrine (ACT)',
+        category: 'Antimalarial',
         dosageForm: 'Tablet',
         currentStock: 85,
         unit: 'kits',
         minimumRequiredStock: 40,
         isEssentialIPHS: true,
-        batchNumber: 'ACT-2024-55',
-        expiryDate: '2027-03-31',
+        batchNumber: 'ALU24077',
+        expiryDate: expiresIn(15),
         status: 'ADEQUATE',
-        lastRestocked: '2025-07-01',
+        lastRestocked: daysAgo(25),
     }
+];
+
+/** The next `weekday` after today (0 is Sunday), as the appointment book writes a day. */
+const nextDay = (weekday: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + ((weekday - d.getDay() + 7) % 7 || 7));
+    return isoDay(d);
+};
+
+const booking = (id: string, patientId: string, patientName: string, department: string, requestedDate: string, slot: string, status: Appointment['status'], tokenId?: string): Appointment => ({
+    id,
+    patientId,
+    patientName,
+    facilityId: 'phc-bhamragad',
+    facilityName: 'PHC Dhandarphal',
+    department,
+    requestedDate,
+    slot,
+    status,
+    createdVia: status === 'REQUESTED' ? 'SELF_REQUESTED' : 'ASHA_BOOKED',
+    createdAt: clinicTime(3, 11, 40),
+    ...(tokenId ? { tokenId } : {}),
+});
+
+/** Appointments at PHC Dhandarphal: today's OPD, then the clinic days (lib/data/patientServices.ts). */
+export const SEED_APPOINTMENTS: Appointment[] = [
+    booking('appt-seed-1', 'p-gad-1004', 'Lata B. Jadhav', 'General OPD', isoDay(new Date()), '09:00–10:00', 'CONVERTED_TO_TOKEN', 'q-038'),
+    booking('appt-seed-2', 'p-gad-1002', 'Ramesh Pandu Patil', 'General OPD', isoDay(new Date()), '11:00–12:00', 'CONFIRMED'),
+    booking('appt-seed-3', 'p-gad-1009', 'Pooja Kale', 'General OPD', isoDay(new Date()), '14:00–15:00', 'REQUESTED'),
+    booking('appt-seed-4', 'p-gad-1012', 'Baban Ganpat Shinde', 'NCD Clinic (BP/Sugar)', nextDay(1), '10:00–11:00', 'CONFIRMED'),
+    booking('appt-seed-5', 'p-gad-1002', 'Ramesh Pandu Patil', 'NCD Clinic (BP/Sugar)', nextDay(1), '11:00–12:00', 'REQUESTED'),
+    booking('appt-seed-6', 'p-gad-1014', 'Anita Ganesh Wakchaure', 'ANC Clinic', nextDay(2), '09:00–10:00', 'CONFIRMED'),
+    booking('appt-seed-7', 'p-gad-1003', 'Baby Aarav (s/o Meena)', 'Immunisation', nextDay(4), '10:00–11:00', 'CONFIRMED'),
 ];
 
 /**
@@ -785,15 +677,15 @@ export const SEED_DIAGNOSTICS: DiagnosticOrder[] = [
         patientAge: 54,
         facilityId: 'phc-bhamragad',
         facilityName: 'PHC Dhandarphal',
-        testName: 'Fasting Blood Glucose (FBG) & HbA1c',
+        testName: 'HbA1c and fasting blood sugar',
         category: 'Biochemistry',
         orderedBy: 'Dr. Suresh Thorat',
         orderedAt: new Date(Date.now() - 90 * 60000).toISOString(),
         status: 'COMPLETED',
-        resultSummary: 'FBG: 284 mg/dL (High), HbA1c: 9.4% (Poor control)',
+        resultSummary: 'Fasting sugar 284 mg/dL, HbA1c 9.4%',
         isAbnormal: true,
         completedAt: new Date(Date.now() - 20 * 60000).toISOString(),
-        normalRange: 'FBG: 70-100 mg/dL, HbA1c: < 6.5%',
+        normalRange: 'Fasting sugar 70 to 100 mg/dL, HbA1c under 6.5%',
     },
     {
         id: 'diag-02',
@@ -802,31 +694,31 @@ export const SEED_DIAGNOSTICS: DiagnosticOrder[] = [
         patientAge: 42,
         facilityId: 'phc-bhamragad',
         facilityName: 'PHC Dhandarphal',
-        testName: 'Sputum Smear for AFB (Ziehl-Neelsen)',
+        testName: 'Sputum test for TB (AFB or CBNAAT)',
         category: 'Microbiology/Sputum',
         orderedBy: 'Dr. Suresh Thorat',
         orderedAt: new Date(Date.now() - 24 * 3600000).toISOString(),
         status: 'COMPLETED',
-        resultSummary: 'No Acid-Fast Bacilli Seen (Negative on 2 smears)',
+        resultSummary: 'No TB bacilli seen on 2 smears',
         isAbnormal: false,
-        completedAt: new Date(Date.now() - 3 * 3600000).toISOString(),
-        normalRange: 'Negative / No AFB observed',
+        completedAt: new Date(Date.now() - 45 * 60000).toISOString(),
+        normalRange: 'None seen',
     },
     {
         id: 'diag-03',
         patientId: 'p-gad-1001',
-        patientName: 'Sunita M. Devi',
+        patientName: 'Savita Phatangare',
         patientAge: 26,
         facilityId: 'phc-bhamragad',
         facilityName: 'PHC Dhandarphal',
-        testName: 'Urine Albumin (Proteinuria Check) & Hb%',
+        testName: 'Urine albumin (dipstick)',
         category: 'Urine',
-        orderedBy: 'Sunita Gunjal (CHO)',
-        orderedAt: new Date(Date.now() - 40 * 60000).toISOString(),
+        orderedBy: 'Sunita Gunjal (ANM)',
+        orderedAt: new Date(Date.now() - 60 * 60000).toISOString(),
         status: 'IN_PROGRESS',
-        resultSummary: 'Dipstick: Albumin +++ (3+), Hb: 9.8 g/dL (Mild Anemia)',
+        resultSummary: 'Albumin 3+',
         isAbnormal: true,
-        normalRange: 'Albumin: Nil, Hb: 11-14 g/dL',
+        normalRange: 'Nil',
     },
     {
         id: 'diag-04',
@@ -835,12 +727,12 @@ export const SEED_DIAGNOSTICS: DiagnosticOrder[] = [
         patientAge: 1.5,
         facilityId: 'phc-perimili',
         facilityName: 'PHC Jawale Baleshwar',
-        testName: 'Rapid Malaria Antigen (Pf/Pv RDT)',
+        testName: 'Malaria rapid test (Pf/Pv)',
         category: 'Rapid Test',
         orderedBy: 'Dr. Anjali Kanawade',
         orderedAt: new Date(Date.now() - 25 * 60000).toISOString(),
         status: 'COMPLETED',
-        resultSummary: 'Plasmodium Falciparum (Pf) Positive (+)',
+        resultSummary: 'Positive for falciparum (Pf)',
         isAbnormal: true,
         completedAt: new Date(Date.now() - 10 * 60000).toISOString(),
         normalRange: 'Negative',
@@ -852,20 +744,20 @@ export const SEED_DIAGNOSTICS: DiagnosticOrder[] = [
 export const SEED_TELECONSULT: TeleconsultSession = {
     id: 'tele-2025-99',
     patientId: 'p-gad-1001',
-    patientName: 'Sunita M. Devi',
+    patientName: 'Savita Phatangare',
     patientAge: 26,
     patientGender: 'F',
     initiatingFacilityId: 'sc-kothi',
     initiatingFacilityName: 'Sub-Centre Pemgiri',
-    initiatorRole: 'CHO',
-    initiatorName: 'Sunita Gunjal (CHO)',
+    initiatorRole: 'ANM',
+    initiatorName: 'Sunita Gunjal (ANM)',
     specialistDoctorId: 'doc-priya-dh',
-    specialistDoctorName: 'Dr. Priya Sharma (MD, OBGYN)',
+    specialistDoctorName: 'Dr. Vaishali Deshmukh',
     specialistHospital: 'District Hospital, Ahilyanagar',
     specialty: 'Obstetrics & High-Risk Maternal Care',
     scheduledTime: new Date(Date.now() - 15 * 60000).toISOString(),
     status: 'IN_PROGRESS',
-    reasonForConsult: '32 weeks pregnant with severe headache, BP 160/102, urine protein 3+. Need emergency stabilization protocol before transfer.',
+    reasonForConsult: '32 weeks, severe headache, BP 160/102, urine albumin 3+',
     currentVitals: {
         spo2: 94,
         heartRate: 104,
@@ -873,13 +765,13 @@ export const SEED_TELECONSULT: TeleconsultSession = {
         temperature: 99.2,
         respiratoryRate: 22,
         consciousness: 'ALERT',
-        injuryType: 'Preeclampsia warning signs',
+        injuryType: 'Severe headache, blurred vision',
     },
-    consultationNotes: 'Patient is in impending eclampsia state. Initiate loading dose Magnesium Sulfate per national protocol if available or Tab Labetalol 100mg stat. Expedite transfer to CHC/DH via 102 ambulance with left lateral tilt position.',
-    specialistDiagnosis: 'Severe Preeclampsia in 3rd Trimester (32w)',
+    consultationNotes: 'Impending eclampsia. Magnesium sulphate loading dose as per national protocol if available, or labetalol 100 mg stat. Refer at once by 102, left lateral position.',
+    specialistDiagnosis: 'Severe pre-eclampsia, 32 weeks',
     prescriptionGenerated: [
-        { medicine: 'Tab Labetalol', dosage: '100mg', frequency: 'Stat (Now)', duration: '1 dose' },
-        { medicine: 'Inj Magnesium Sulfate (50%)', dosage: '4g IV slowly over 10 min', frequency: 'Loading Dose', duration: 'Stat under monitoring' }
+        { medicine: 'Tab. Labetalol', dosage: '100 mg', frequency: 'Stat', duration: 'one dose' },
+        { medicine: 'Inj. Magnesium sulphate 50%', dosage: '4 g IV, slowly over 10 min', frequency: 'Loading dose', duration: 'under monitoring' },
     ],
     referralRecommended: true,
     isLowBandwidthMode: false,

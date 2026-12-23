@@ -170,18 +170,18 @@ for (const language of ['en', 'hi', 'mr'] as Language[]) {
     for (const isStaff of [true, false]) {
         const who = isStaff ? 'staff' : 'public';
         const r = outOfScopeReply(language, isStaff);
-        if (!r.text.trim() || !r.source.trim()) {
-            fail(`${language}/${who} refusal is populated`, 'empty text or source');
+        if (!r.trim()) {
+            fail(`${language}/${who} refusal is populated`, 'empty text');
             continue;
         }
-        if (!r.text.includes('NalamMesh')) {
-            fail(`${language}/${who} refusal names the product`, JSON.stringify(r.text.slice(0, 80)));
+        if (!r.includes('NalamMesh')) {
+            fail(`${language}/${who} refusal names the product`, JSON.stringify(r.slice(0, 80)));
             continue;
         }
         // A bare "no" teaches nothing and the next message is the same question
         // reworded. The reply must carry examples of what it will answer.
-        if (r.text.length < 90) {
-            fail(`${language}/${who} refusal suggests what to ask instead`, `only ${r.text.length} chars`);
+        if (r.length < 90) {
+            fail(`${language}/${who} refusal suggests what to ask instead`, `only ${r.length} chars`);
             continue;
         }
         pass(`${language}/${who} refusal names the product and suggests alternatives`);
@@ -189,8 +189,8 @@ for (const language of ['en', 'hi', 'mr'] as Language[]) {
 }
 
 for (const language of ['en', 'hi', 'mr'] as Language[]) {
-    const staff = outOfScopeReply(language, true).text;
-    const publicText = outOfScopeReply(language, false).text;
+    const staff = outOfScopeReply(language, true);
+    const publicText = outOfScopeReply(language, false);
     if (staff !== publicText) pass(`${language}: staff and public refusals are worded for their audience`);
     else fail(`${language}: staff and public refusals differ`, 'both audiences got the same text');
 }

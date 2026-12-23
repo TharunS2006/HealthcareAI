@@ -1,5 +1,5 @@
 /**
- * "Connected — enter your PIN to sync."
+ * "The network is back. Enter your PIN to send your work."
  *
  * A session signed in while the relay was unreachable, or whose token has
  * expired, keeps working on this device but sends nothing to the network
@@ -14,6 +14,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { useMeshStatus } from '@/lib/hooks/useMeshStatus';
 import { relaySignIn } from '@/lib/auth/signIn';
 import { useReferralStore } from '@/stores/referralStore';
+import { useSay } from '@/lib/hooks/useSay';
 import toast from 'react-hot-toast';
 
 export default function NetworkSignIn() {
@@ -24,6 +25,7 @@ export default function NetworkSignIn() {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [now, setNow] = useState(() => Date.now());
+    const say = useSay();
 
     // Re-check expiry each minute, so an expired token is noticed without a reload.
     useEffect(() => {
@@ -43,34 +45,35 @@ export default function NetworkSignIn() {
         if (answer.kind === 'token') {
             setToken(answer.token, answer.expiresAt);
             setPin('');
-            toast.success('Connected — your changes are syncing');
+            toast.success(say('Connected. Saved records are being sent.', 'जुड़ गया। सहेजे गए रिकॉर्ड भेजे जा रहे हैं।', 'जोडले. जतन केलेल्या नोंदी पाठवल्या जात आहेत.'));
             void useReferralStore.getState().pushPending();
         } else {
-            setError(answer.kind === 'refused' ? answer.message : 'The network could not be reached — try again');
+            setError(answer.kind === 'refused' ? answer.message : say('Network not available. Try again.', 'नेटवर्क उपलब्ध नहीं। फिर कोशिश करें।', 'नेटवर्क उपलब्ध नाही. पुन्हा प्रयत्न करा.'));
         }
     };
 
     return (
-        <div role="region" aria-label="Sign in to the network" className="bg-amber-50 border-b border-amber-300">
-            <form onSubmit={submit} className="max-w-7xl mx-auto px-4 py-2 flex flex-wrap items-center gap-2 text-[12px] text-amber-900">
-                <strong>The referral network is reachable.</strong>
-                <span>Re-enter your PIN to send the work kept on this device.</span>
+        <section aria-label={say('Connect to the referral network', 'रेफरल नेटवर्क से जुड़ें', 'संदर्भ नेटवर्कशी जोडा')} className="border-b border-brand-line bg-brand-tint">
+            <form onSubmit={submit} className="wrap flex flex-wrap items-center gap-x-3 gap-y-2 py-2 text-sm">
+                <label htmlFor="network-pin">
+                    <strong className="font-semibold">{say('Referral network available.', 'रेफरल नेटवर्क उपलब्ध है।', 'संदर्भ नेटवर्क उपलब्ध आहे.')}</strong>{' '}
+                    {say('Enter your PIN to send the records saved on this device.', 'इस डिवाइस पर सहेजे गए रिकॉर्ड भेजने के लिए अपना पिन डालें।', 'या उपकरणावर जतन केलेल्या नोंदी पाठवण्यासाठी तुमचा पिन टाका.')}
+                </label>
                 <input
+                    id="network-pin"
                     type="password"
                     inputMode="numeric"
                     autoComplete="current-password"
-                    aria-label="PIN"
-                    maxLength={6}
+                    maxLength={8}
                     value={pin}
                     onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
-                    className="w-24 px-2 py-1 border border-amber-400 rounded bg-white font-mono"
-                    placeholder="PIN"
+                    className="input input-sm w-24"
                 />
-                <button type="submit" disabled={busy || pin.length < 4} className="px-3 py-1 rounded bg-[#1F3A6E] text-white font-bold disabled:opacity-50">
-                    {busy ? 'Checking…' : 'Connect'}
+                <button type="submit" disabled={busy || pin.length < 4} className="btn btn-primary btn-sm">
+                    {busy ? say('Checking', 'जाँच जारी', 'तपासणी सुरू') : say('Connect', 'जोड़ें', 'जोडा')}
                 </button>
-                {error && <span role="alert" className="text-red-700 font-semibold">{error}</span>}
+                {error && <span role="alert" className="font-medium text-red">{error}</span>}
             </form>
-        </div>
+        </section>
     );
 }

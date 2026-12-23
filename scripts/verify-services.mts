@@ -13,12 +13,15 @@
  *                    and totals never exceed the facility's essential-medicine records.
  *   3. ENTITLEMENTS  PMJAY admission cover is shown only from CHC upward (where inpatient
  *                    care exists), never at SC/PHC where it would mislead.
+ *   4. HEALTH DAYS   the home page's calendar lists the next days in order, none of them
+ *                    over, with the antenatal check-up on the 9th in every month.
  *
  * Uses tsx (already a devDependency); dynamic import because lib/ is CJS here.
  */
 const { nextOccurrence, getEntitlements, freeEssentialMedicinesAt, TIER_SERVICE_SCHEDULE } =
     await import('../lib/data/patientServices');
 const { SEED_MEDICINES, FACILITY_NETWORK } = await import('../lib/data/facilities');
+const { HEALTH_DAYS, comingHealthDays } = await import('../lib/data/healthDays');
 
 let failures = 0;
 function check(label: string, cond: boolean, detail = ''): void {
@@ -61,7 +64,7 @@ for (const f of FACILITY_NETWORK) {
     const s = freeEssentialMedicinesAt(f.id, SEED_MEDICINES);
     const essentialHere = SEED_MEDICINES.filter(m => m.facilityId === f.id && m.isEssentialIPHS).length;
     check(`${f.id}: in-stock (${s.inStock}) <= total (${s.total}) <= essential records (${essentialHere})`,
-        s.inStock <= s.total && s.total === essentialHere && s.sample.length <= 4);
+        s.inStock <= s.total && s.total === essentialHere && s.names.length === s.inStock);
 }
 
 // ---------------------------------------------------------------------------
@@ -79,6 +82,35 @@ check('every tier states free OPD + free essential meds', (['SC','PHC','CHC','SD
 }));
 check('every tier has at least one scheduled clinic/camp', (['SC','PHC','CHC','SDH','DH'] as const).every(
     t => TIER_SERVICE_SCHEDULE[t].length >= 1));
+
+// ---------------------------------------------------------------------------
+console.log('\n4. HEALTH DAYS');
+// ---------------------------------------------------------------------------
+check('every day is a real date, in three languages', HEALTH_DAYS.every(({ month, day, until = day, name, note }) => {
+    const real = (d: number) => new Date(2027, month - 1, d).getMonth() === month - 1;
+    return real(day) && real(until) && until >= day && [name, ...(note ? [note] : [])].every(text => text.en && text.hi && text.mr);
+}));
+// Every day of two years, so the turn of the year and a leap day are among them.
+let noneOver = true, inOrder = true, fullList = true, ninthListed = true;
+for (let from = new Date(2027, 0, 1, 15, 30); from < new Date(2029, 0, 1); from.setDate(from.getDate() + 1)) {
+    const today = midnight(from);
+    const coming = comingHealthDays(5, from);
+    if (coming.length !== 5) fullList = false;
+    if (coming.some(d => d.ends < today)) noneOver = false;
+    if (coming.some((d, i) => i > 0 && d.starts < coming[i - 1].starts)) inOrder = false;
+    const all = comingHealthDays(HEALTH_DAYS.length + 1, from);
+    const ninth = all.find(d => d.name.en.includes('PMSMA'));
+    if (!ninth || ninth.starts.getDate() !== 9 || ninth.starts < today || (ninth.starts.getTime() - today.getTime()) / 86_400_000 > 31) ninthListed = false;
+}
+check('five are always listed', fullList);
+check('none of them is over', noneOver);
+check('they are in order of date', inOrder);
+check('the free antenatal check-up is on the next 9th, at most a month away', ninthListed);
+const names = (y: number, m: number, d: number) => comingHealthDays(5, new Date(y, m - 1, d, 9)).map(day => day.name.en);
+check('a day is still listed on the day itself', names(2027, 2, 10)[0] === 'National Deworming Day');
+check('and is gone the day after', names(2027, 2, 11)[0] !== 'National Deworming Day');
+check('a week is listed until its last day', names(2027, 4, 30).includes('World Immunization Week') && !names(2027, 5, 1).includes('World Immunization Week'));
+check('after the last day of the year comes January', names(2026, 12, 22)[0].includes('PMSMA') && names(2026, 12, 22)[1] === 'Anti-Leprosy Day');
 
 // ---------------------------------------------------------------------------
 console.log(failures === 0 ? '\nAll patient-service checks passed.\n' : `\n${failures} check(s) FAILED.\n`);

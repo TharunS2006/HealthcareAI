@@ -24,6 +24,7 @@ function reachable(url: string): string {
 }
 import { colourForPatient, colourForPriority } from '@/lib/care/priority';
 import type { Patient, ReferralRecord } from '@/types/patient';
+import type { FacilityRecordKind } from '@/lib/db';
 
 export type UploadOutcome =
     | { ok: true; duplicate: boolean; updated: boolean }
@@ -302,7 +303,7 @@ export type StoreResult =
 /**
  * Everything the district record store is currently holding.
  *
- * Backs the Data Inspector screen. Like fetchIncoming it is cloud-only with no
+ * Backs the Data verification screen. Like fetchIncoming it is cloud-only with no
  * local fallback, and a failure returns a reason rather than an empty store —
  * "the cloud has no records" and "I could not reach the cloud" are opposite
  * claims about the same screen, and only one of them is ever true.
@@ -495,28 +496,30 @@ export async function fetchAllStoreRecords<T>(table: 'patient_records' | 'care_r
     return { ok: false, reason: 'error' };
 }
 
-// ── a facility's queue, stock and appointments ──────────────────────────────
+// ── a facility's working records ─────────────────────────────────────────────
+// Queue tokens, appointments, stock lines, diagnostic orders, maintenance
+// tickets and the facility's bed and equipment report.
 
-/** The facility records a replacement device restores besides its patients. */
-export type FacilityRecordKind = 'queue' | 'stock' | 'appointments';
-
-/** What the three kinds have in common on the wire: an id, the facility that holds it, and a status. */
-export interface FacilityRecordLike {
-    id: string;
-    facilityId: string;
-    status: string;
-}
+// One definition, in lib/db.ts, so the two cannot drift apart.
+export type { FacilityRecordKind };
 
 /**
- * Upload one OPD queue token, stock line or appointment. Same contract as
- * uploadPatientRecord: the record goes verbatim, `changedAt` is when the change
- * was made on this device, and the service keeps the newest copy by it.
+ * Upload one facility working record, so it outlives the device it was made
+ * on. Same contract as uploadPatientRecord: the record goes verbatim,
+ * `changedAt` is when the change was made on this device, and the service keeps
+ * the newest copy by it. `id` is the record's key (lib/db.ts facilityRecordKey:
+ * the facility's id for its bed report, which has none of its own).
  */
-export function uploadFacilityRecord(kind: FacilityRecordKind, record: FacilityRecordLike, changedAt: string): Promise<UploadOutcome> {
-    return post(`/api/v1/records/${kind}`, {
-        id: record.id,
+export function uploadFacilityRecord(
+    kind: FacilityRecordKind,
+    id: string,
+    record: { facilityId: string },
+    changedAt: string,
+): Promise<UploadOutcome> {
+    return post('/api/v1/records/facility', {
+        kind,
+        id,
         facility_id: record.facilityId,
-        status: record.status,
         updated_at: changedAt,
         payload: record,
     });
@@ -550,17 +553,19 @@ export type FacilityRecordsResult<T> =
     | ReadFailure;
 
 /**
- * One page of a facility's queue tokens, stock lines or appointments at the
- * district service — only their ids with `idsOnly`. Open to that facility's
- * staff who manage them (queue:manage, stock:manage, appointments:manage).
+ * One page of a facility's working records of one kind at the district service,
+ * only their ids with `idsOnly`. Open to that facility's staff who work with
+ * that kind (lib/sync/restore.ts). `sinceDays` leaves out what last changed
+ * before that.
  */
 export async function fetchFacilityRecords<T>(
     kind: FacilityRecordKind,
     facilityId: string,
-    { idsOnly = false, offset = 0, limit = 500 }: { idsOnly?: boolean; offset?: number; limit?: number } = {},
+    { idsOnly = false, offset = 0, limit = 500, sinceDays }: { idsOnly?: boolean; offset?: number; limit?: number; sinceDays?: number } = {},
 ): Promise<FacilityRecordsResult<T>> {
-    const query = new URLSearchParams({ facility_id: facilityId, ids_only: String(idsOnly), offset: String(offset), limit: String(limit) });
-    const got = await getJson(`/api/v1/records/${kind}?${query}`);
+    const query = new URLSearchParams({ facility_id: facilityId, kind, ids_only: String(idsOnly), offset: String(offset), limit: String(limit) });
+    if (sinceDays !== undefined) query.set('since_days', String(sinceDays));
+    const got = await getJson(`/api/v1/records/facility?${query}`);
     if (!got.ok) return got;
     const data = got.data as { total?: unknown; ids?: unknown; updated_at?: unknown; records?: unknown };
     if (typeof data.total !== 'number' || !Array.isArray(data.ids) || !Array.isArray(data.records)) {

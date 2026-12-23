@@ -9,6 +9,7 @@
 import { relayBaseUrl } from '@/lib/socket';
 import { blockedAsMixedContent } from '@/lib/cloudEndpoint';
 import { identityHeaders } from '@/lib/referrals/transport';
+import { sayNow } from '@/lib/hooks/useSay';
 
 export type AppLanguage = 'en' | 'hi' | 'mr';
 export const MAX_RECORDING_SECONDS = 20;
@@ -31,11 +32,17 @@ export async function bhashiniAvailable(): Promise<boolean> {
     return value;
 }
 
+const notReached = () => sayNow(
+    'The language service did not answer. Try again.',
+    'भाषा सेवा से जवाब नहीं मिला। फिर कोशिश करें।',
+    'भाषा सेवेकडून उत्तर मिळाले नाही. पुन्हा प्रयत्न करा.'
+);
+
 async function relayPost<T>(path: string, body: object): Promise<T> {
     const url = `${relayBaseUrl()}${path}`;
-    if (blockedAsMixedContent(url)) throw new Error('The language service cannot be reached from this page');
+    if (blockedAsMixedContent(url)) throw new Error(notReached());
     const headers = identityHeaders();
-    if (!headers.Authorization) throw new Error('Sign in to the referral network (re-enter your PIN) to use Bhashini');
+    if (!headers.Authorization) throw new Error(sayNow('Sign out, and sign in again while connected, to use this.', 'इसके लिए साइन आउट करें और नेटवर्क रहते फिर साइन इन करें।', 'यासाठी साइन आउट करा आणि नेटवर्क असताना पुन्हा साइन इन करा.'));
     let response: Response;
     try {
         response = await fetch(url, {
@@ -45,10 +52,10 @@ async function relayPost<T>(path: string, body: object): Promise<T> {
             signal: AbortSignal.timeout(45_000),
         });
     } catch {
-        throw new Error('The language service could not be reached');
+        throw new Error(notReached());
     }
     const data = (await response.json().catch(() => ({}))) as T & { error?: string };
-    if (!response.ok) throw new Error(data.error ?? `Bhashini request failed (HTTP ${response.status})`);
+    if (!response.ok) throw new Error(data.error ?? notReached());
     return data;
 }
 

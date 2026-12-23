@@ -1,28 +1,26 @@
 /**
- * /dashboard/[id] — Prerendered patient record pages.
+ * /dashboard/<id>: the same record page at an older address.
  *
- * `output: 'export'` means ONLY the ids returned below get an HTML file. Patients
- * created at runtime must use /record?id=<patientId>, which is statically exportable
- * and works for any id. These entries exist so seeded demo deep links keep working.
+ * Only the ids returned below get a file, because the site is exported
+ * (`output: 'export'`). A patient registered since the build has no page here;
+ * /record?id=… works for everyone. These keep links to the demonstration
+ * patients working.
  */
 
+import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import PatientDetailClient from '@/components/dashboard/PatientDetailClient';
-import { SEED_PATIENTS } from '@/lib/data/facilities';
+import { demoPatientRouteIds } from '@/lib/data/facilities';
+
+export const metadata: Metadata = { title: 'Patient record' };
 
 export function generateStaticParams() {
-    return [{ id: 'demo' }, ...SEED_PATIENTS.map((p) => ({ id: p.id }))];
+    return [{ id: 'demo' }, ...demoPatientRouteIds().map(id => ({ id }))];
 }
 
 export default function PatientDetailPage() {
     return (
-        <Suspense
-            fallback={
-                <div className="min-h-[60vh] flex items-center justify-center">
-                    <div className="w-16 h-16 border-4 border-teal-accent border-t-transparent rounded-full animate-spin" />
-                </div>
-            }
-        >
+        <Suspense>
             <PatientDetailClient />
         </Suspense>
     );

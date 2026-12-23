@@ -9,6 +9,8 @@
  * `updatedAt`; its version is its registration time, as before.
  */
 
+import { syncedNow } from './clock';
+
 type Versioned = { updatedAt?: string; timestamp: Date | string };
 
 /** Milliseconds since the epoch of the record's last change; 0 if it carries no usable time. */
@@ -24,7 +26,11 @@ export function isNewerPatient(incoming: Versioned, existing: Versioned | undefi
     return !existing || patientVersion(incoming) > patientVersion(existing);
 }
 
-/** The record as changed now: `updatedAt` set, `timestamp` (registration) untouched. */
-export function stampChange<T extends Versioned>(p: T, now: Date = new Date()): T {
+/**
+ * The record as changed now: `updatedAt` set, `timestamp` (registration) untouched.
+ * "Now" is the relay's clock where this device has been told it (./clock.ts), so
+ * a tablet with the wrong date does not win, or lose, every comparison.
+ */
+export function stampChange<T extends Versioned>(p: T, now: Date = syncedNow()): T {
     return { ...p, updatedAt: now.toISOString() };
 }

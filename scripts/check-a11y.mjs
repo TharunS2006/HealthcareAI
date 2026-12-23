@@ -10,7 +10,8 @@
  * Each page is a full load, which locks the records on the device
  * (lib/security/vault.ts): the check runs axe on that lock screen once per
  * role, then opens the records with the PIN, as staff would, and checks the
- * page itself. A signed-in page load that does not lock fails the check.
+ * page itself. A signed-in page load that does not lock fails the check. A page
+ * with tabs is checked once per tab.
  *
  * It needs an evaluation build (the default: it has the demo accounts) and a
  * Chromium that Playwright can launch — `npx playwright install chromium`
@@ -32,11 +33,15 @@ const ROOT = new URL('../out/', import.meta.url).pathname;
 const PAGES = {
     visitor: ['/', '/services-info', '/facilities', '/emergency', '/login', '/staff/login', '/privacy', '/terms',
         '/accessibility', '/rti', '/feedback', '/copyright', '/hyperlinking'],
-    'District Health Officer': ['/dashboard', '/audit', '/data'],
+    'District Health Officer': [
+        ['/dashboard', 'Figures', 'High-risk patients', 'Devices', 'State figures'],
+        ['/audit', 'Record access log'],
+        ['/data', 'Pilot study'],
+    ],
     'Medical Officer': ['/referrals', '/incoming', '/opd', '/queue', '/medicine', '/diagnostics', '/appointments',
         '/followup', '/facility-resources'],
     'ANM / Nurse': ['/my-dashboard', '/teleconsult', '/record?id=p-gad-1001'],
-    'Super Admin': ['/admin'],
+    'Super Admin': [['/admin', 'Role permissions', 'Facilities'], '/demo/simulation'],
 };
 
 const TYPES = {
@@ -80,8 +85,11 @@ async function openRecords(page) {
 }
 
 async function axeViolations(page) {
+    // A message fades in and out, and text measured mid-fade reads as low
+    // contrast: while measuring, every fade is at its end.
+    const noFades = await page.addStyleTag({ content: '*, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; }' });
     await page.addScriptTag({ content: AXE });
-    return page.evaluate(async () => {
+    const violations = await page.evaluate(async () => {
         // eslint-disable-next-line no-undef
         const result = await axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } });
         return result.violations.map(v => ({
@@ -89,6 +97,8 @@ async function axeViolations(page) {
             nodes: v.nodes.slice(0, 5).map(n => `${n.target.join(' ')} — ${(n.any[0] ?? n.all[0] ?? n.none[0])?.message ?? ''}`),
         }));
     });
+    await noFades.evaluate(el => el.remove());
+    return violations;
 }
 
 function report(role, path, violations) {
@@ -115,7 +125,7 @@ try {
             await page.waitForURL(url => !url.pathname.startsWith('/staff/login'), { timeout: 20000 });
         }
         let lockScreenChecked = false;
-        for (const path of paths) {
+        for (const [path, ...tabs] of paths.map(entry => [entry].flat())) {
             await page.goto(`${BASE}${path}`);
             if (role !== 'visitor') {
                 if (!(await lockedRecords(page))) {
@@ -134,9 +144,17 @@ try {
                     continue;
                 }
             }
-            await page.waitForLoadState('networkidle').catch(() => {});
+            // The relay and district service are not running here and the app keeps
+            // retrying them, so 'networkidle' never comes; uncapped it cost 30 s a page.
+            await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
             await page.waitForTimeout(800);
             report(role, path, await axeViolations(page));
+            for (const tab of tabs) {
+                // A tab's name is followed by its count, where it has one.
+                await page.getByRole('group').getByRole('button', { name: new RegExp(`^${tab}( ?\\(\\d+\\))?$`) }).click();
+                await page.waitForTimeout(400);
+                report(role, `${path}, ${tab}`, await axeViolations(page));
+            }
         }
         await context.close();
     }

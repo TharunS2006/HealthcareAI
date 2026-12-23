@@ -18,6 +18,8 @@
 import type * as TF from '@tensorflow/tfjs';
 import { Vitals, TriageStatus, TriagePriority, FacilityType } from '@/types/patient';
 import { assessDangerSigns, dangerSign } from '@/lib/triage/dangerSigns';
+import { missingReadings, vitalLimits } from '@/lib/triage/readings';
+import { triageAction, triageReasons } from '@/lib/triage/words';
 
 /**
  * Who decided. Every new result is 'RULE_ENGINE': the danger-sign rules decide
@@ -38,7 +40,7 @@ export type TriageDecisionSource =
  * Medical Officer to take a look. It never changes the colour.
  */
 export type ModelCheck =
-    | { ran: false; reason: 'UNAVAILABLE' | 'NOT_FOR_CHILDREN' }
+    | { ran: false; reason: 'UNAVAILABLE' | 'NOT_FOR_CHILDREN' | 'INCOMPLETE_VITALS' }
     | {
         ran: true;
         status: TriageStatus;
@@ -310,6 +312,8 @@ interface ClinicalAssessment {
     flagsDetected: string[];
     isHighRiskMaternal: boolean;
     isHighRiskChild: boolean;
+    /** A core reading was not taken. */
+    incomplete: boolean;
     features: FeatureInput;
 }
 
@@ -318,17 +322,22 @@ interface ClinicalAssessment {
  * Runs before and independently of the network so it can never be skipped.
  */
 function assessClinically(vitals: Vitals): ClinicalAssessment {
-    // Defaults are healthy-adult values, used only when a reading was not taken.
-    const spo2 = vitals.spo2 || 96;
-    const hr = vitals.heartRate || 80;
-    const sys = vitals.bloodPressure?.systolic || 120;
-    const dia = vitals.bloodPressure?.diastolic || 80;
-    const temp = vitals.temperature || 98.6;
-    const glucose = vitals.bloodGlucose || 100;
-    const rr = vitals.respiratoryRate || 16;
+    // A reading that was not taken is NaN, never a healthy stand-in: no
+    // threshold fires on it (every comparison with NaN is false), and a missing
+    // core reading is itself a finding — see ASSESSMENT_INCOMPLETE below.
+    const taken = (n: number | undefined) => (typeof n === 'number' && n > 0 ? n : NaN);
+    const spo2 = taken(vitals.spo2);
+    const hr = taken(vitals.heartRate);
+    const sys = taken(vitals.bloodPressure?.systolic);
+    const dia = taken(vitals.bloodPressure?.diastolic);
+    const temp = taken(vitals.temperature);
+    const glucose = taken(vitals.bloodGlucose);
+    const rr = taken(vitals.respiratoryRate);
 
-    // `!== undefined`, not truthiness: a newborn is entered as 0 months.
-    const isChild = vitals.childAgeMonths !== undefined && vitals.childAgeMonths >= 0 && vitals.childAgeMonths <= 60;
+    const limits = vitalLimits(vitals);
+    const isChild = limits.band === 'UNDER_FIVE';
+    // Months for the under-five rules; a child entered only in years is taken at the start of that year.
+    const ageMonths = vitals.childAgeMonths ?? (vitals.ageYears ?? 0) * 12;
     // Danger signs ticked on the form or reported in the complaint, in English,
     // Hindi or Marathi, with plain negations ("no bleeding") ignored.
     const danger = assessDangerSigns({
@@ -344,7 +353,7 @@ function assessClinically(vitals: Vitals): ClinicalAssessment {
     // Under-fives: low SpO2 or a general danger sign. A young infant (< 2 months)
     // with fever is a possible serious bacterial infection (IMNCI). Fast breathing
     // is judged against the child's age in assessChildVitals, not a single cut-off.
-    const youngInfant = isChild && (vitals.childAgeMonths as number) < 2;
+    const youngInfant = isChild && ageMonths < 2;
     const isHighRiskChild = !!(isChild && (
         spo2 < 92 || criticalSign('CHILD') ||
         (youngInfant && vitals.temperature !== undefined && (vitals.temperature >= 99.5 || vitals.temperature < 95.9))
@@ -352,101 +361,73 @@ function assessClinically(vitals: Vitals): ClinicalAssessment {
 
     const criticalFlags: string[] = [];
     const cautionFlags: string[] = [];
-    const reasoningFactors: string[] = [];
 
-    for (const d of danger) {
-        (d.level === 'critical' ? criticalFlags : cautionFlags).push(`DANGER_${d.id}`);
-        reasoningFactors.push(`Danger sign: ${d.label}${d.source === 'text' ? ` (reported: "${d.phrase}")` : ''}`);
-    }
+    for (const d of danger) (d.level === 'critical' ? criticalFlags : cautionFlags).push(`DANGER_${d.id}`);
 
-    if (spo2 < 90) { criticalFlags.push('SPO2_CRITICAL'); reasoningFactors.push(`Critical hypoxia (SpO2 ${spo2}%)`); }
-    else if (spo2 < 95) { cautionFlags.push('SPO2_LOW'); reasoningFactors.push(`Low oxygen saturation (${spo2}%)`); }
+    if (spo2 < 90) criticalFlags.push('SPO2_CRITICAL');
+    else if (spo2 < 95) cautionFlags.push('SPO2_LOW');
 
     if (isChild) {
-        assessChildVitals(vitals.childAgeMonths as number, { hr, sys, dia, rr }, criticalFlags, cautionFlags, reasoningFactors);
+        assessChildVitals(ageMonths, { hr, sys, rr }, criticalFlags, cautionFlags);
     } else {
-        if (hr > 130) { criticalFlags.push('TACHYCARDIA_SEVERE'); reasoningFactors.push(`Severe tachycardia (${hr} bpm)`); }
-        else if (hr < 48) { criticalFlags.push('BRADYCARDIA_SEVERE'); reasoningFactors.push(`Severe bradycardia (${hr} bpm)`); }
-        else if (hr > 105) { cautionFlags.push('TACHYCARDIA'); reasoningFactors.push(`Tachycardia (${hr} bpm)`); }
+        // Adults, and 5-17 year olds against limits for their age (vitalLimits).
+        if (hr > limits.hrCriticalAbove) criticalFlags.push('TACHYCARDIA_SEVERE');
+        else if (hr < limits.hrCriticalBelow) criticalFlags.push('BRADYCARDIA_SEVERE');
+        else if (hr > limits.hrCautionAbove) cautionFlags.push('TACHYCARDIA');
 
-        if (sys <= 85) { criticalFlags.push('HYPOTENSION_SHOCK'); reasoningFactors.push(`Hypotension / shock (${sys}/${dia} mmHg)`); }
-        else if (sys >= 160 || dia >= 100) { criticalFlags.push('HYPERTENSION_SEVERE'); reasoningFactors.push(`Stage-2 severe hypertension (${sys}/${dia} mmHg)`); }
-        else if (sys >= 140 || dia >= 90) { cautionFlags.push('HYPERTENSION'); reasoningFactors.push(`Raised blood pressure (${sys}/${dia} mmHg)`); }
+        const [critSys, critDia] = limits.bpCritical ?? [Infinity, Infinity];
+        const [cautSys, cautDia] = limits.bpCaution ?? [Infinity, Infinity];
+        if (sys < limits.sysCriticalBelow) criticalFlags.push('HYPOTENSION_SHOCK');
+        else if (sys >= critSys || dia >= critDia) criticalFlags.push('HYPERTENSION_SEVERE');
+        else if (sys >= cautSys || dia >= cautDia) cautionFlags.push('HYPERTENSION');
 
-        if (rr >= 36) { criticalFlags.push('RESP_RATE_CRITICAL'); reasoningFactors.push(`Severe tachypnoea (RR ${rr}/min)`); }
-        else if (rr <= 8) { criticalFlags.push('RESP_RATE_LOW'); reasoningFactors.push(`Bradypnoea — impending respiratory arrest (RR ${rr}/min)`); }
-        else if (rr >= 27) { cautionFlags.push('RESP_RATE_HIGH'); reasoningFactors.push(`Tachypnoea (RR ${rr}/min)`); }
+        if (rr >= limits.rrCriticalAtOrAbove) criticalFlags.push('RESP_RATE_CRITICAL');
+        else if (rr <= limits.rrCriticalAtOrBelow) criticalFlags.push('RESP_RATE_LOW');
+        else if (rr >= limits.rrCautionAtOrAbove) cautionFlags.push('RESP_RATE_HIGH');
     }
 
-    if (temp >= 102.5) { cautionFlags.push('HIGH_FEVER'); reasoningFactors.push(`High-grade pyrexia (${temp}°F)`); }
+    // A reading that could not be taken cannot be assumed normal: at least
+    // YELLOW, and the slip says which one is missing (triageReasons), so that it
+    // is taken at the next level.
+    const missing = missingReadings(vitals);
+    if (missing.length > 0) cautionFlags.push('ASSESSMENT_INCOMPLETE');
 
-    if (glucose <= 55) { criticalFlags.push('HYPOGLYCEMIA_CRITICAL'); reasoningFactors.push(`Hypoglycaemia (${glucose} mg/dL) — immediate glucose required`); }
-    else if (glucose >= 280) { criticalFlags.push('HYPERGLYCEMIA_CRITICAL'); reasoningFactors.push(`Marked hyperglycaemia (${glucose} mg/dL)`); }
-    else if (glucose >= 180) { cautionFlags.push('HYPERGLYCEMIA'); reasoningFactors.push(`Hyperglycaemia (${glucose} mg/dL)`); }
+    if (temp >= 102.5) cautionFlags.push('HIGH_FEVER');
 
-    // The specific sign is already named above; these say what it means for referral.
-    if (isHighRiskMaternal) {
-        criticalFlags.push('HIGH_RISK_MATERNAL');
-        reasoningFactors.push(sys >= 150 || dia >= 95
-            ? `High-risk pregnancy — raised blood pressure (${sys}/${dia} mmHg), possible pre-eclampsia`
-            : 'High-risk pregnancy — maternal danger sign');
-    }
-    if (isHighRiskChild) { criticalFlags.push('HIGH_RISK_PEDIATRIC'); reasoningFactors.push('High-risk under-five — danger sign or low oxygen'); }
+    if (glucose <= 55) criticalFlags.push('HYPOGLYCEMIA_CRITICAL');
+    else if (glucose >= 280) criticalFlags.push('HYPERGLYCEMIA_CRITICAL');
+    else if (glucose >= 180) cautionFlags.push('HYPERGLYCEMIA');
 
-    if (vitals.consciousness === 'UNRESPONSIVE' || vitals.consciousness === 'PAIN') {
-        criticalFlags.push('CONSCIOUSNESS_CRITICAL');
-        reasoningFactors.push(`Altered sensorium (AVPU: ${vitals.consciousness})`);
-    } else if (vitals.consciousness === 'VOICE') {
-        cautionFlags.push('CONSCIOUSNESS_ALTERED');
-        reasoningFactors.push('Responds to voice only (AVPU: VOICE)');
-    }
+    // The specific sign is already flagged above; these say what it means for referral.
+    if (isHighRiskMaternal) criticalFlags.push('HIGH_RISK_MATERNAL');
+    if (isHighRiskChild) criticalFlags.push('HIGH_RISK_PEDIATRIC');
 
+    if (vitals.consciousness === 'UNRESPONSIVE' || vitals.consciousness === 'PAIN') criticalFlags.push('CONSCIOUSNESS_CRITICAL');
+    else if (vitals.consciousness === 'VOICE') cautionFlags.push('CONSCIOUSNESS_ALTERED');
+
+    const flagsDetected = [...criticalFlags, ...cautionFlags];
     return {
         criticalFlags,
         cautionFlags,
-        flagsDetected: [...criticalFlags, ...cautionFlags],
-        reasoning: reasoningFactors.length > 0
-            ? reasoningFactors.join('. ') + '.'
-            : 'All recorded vital parameters within normal primary-care limits.',
+        flagsDetected,
+        reasoning: `${triageReasons(vitals, flagsDetected).join('. ')}.`,
         isHighRiskMaternal,
         isHighRiskChild,
+        incomplete: missing.length > 0,
         features: {
-            spo2, hr, sys, dia, temp, glucose, rr,
-            danger: (isHighRiskMaternal || isHighRiskChild) ? 1 : 0,
+            // The network only runs on a complete adult record (classifyTriage);
+            // temperature and glucose are optional there and sit at its centre.
+            spo2, hr, sys, dia, rr,
+            temp: Number.isNaN(temp) ? 98.6 : temp,
+            glucose: Number.isNaN(glucose) ? 100 : glucose,
+            danger: (isHighRiskMaternal || isHighRiskChild || danger.some(d => d.level === 'critical')) ? 1 : 0,
         },
     };
 }
 
-/** Referral tier + action text for a decided status (shared by both decision paths). */
-function buildRecommendation(
-    status: TriageStatus,
-    isHighRiskMaternal: boolean,
-    isHighRiskChild: boolean
-): { tier: FacilityType; action: string } {
-    if (status === 'RED') {
-        // CHC is the First Referral Unit; maternal/paediatric emergencies need CEmONC/SNCU at DH.
-        return {
-            tier: (isHighRiskMaternal || isHighRiskChild) ? 'DH' : 'CHC',
-            action: isHighRiskMaternal
-                ? 'Immediate 102 Janani ambulance dispatch to a CEmONC facility (CHC/DH). Teleconsult a specialist for stabilisation en route.'
-                : isHighRiskChild
-                ? 'Immediate 108 dispatch to DH with SNCU/NRC capability. Begin paediatric stabilisation protocol.'
-                : 'Immediate stabilisation and emergency referral (108 ambulance) to the First Referral Unit (CHC/DH).',
-        };
-    }
-
-    if (status === 'YELLOW') {
-        return {
-            tier: 'CHC',
-            action: 'Expedited medical officer consultation at PHC/CHC. Order lab investigations and schedule follow-up within 48 hours.',
-        };
-    }
-
-    return {
-        tier: 'PHC',
-        action: 'Routine OPD consultation and standard medicine dispensing at the PHC.',
-    };
-}
+/** The level to refer a decided status to. CHC is the First Referral Unit; mothers and children at risk need the CEmONC or SNCU at the DH. */
+const tierFor = (status: TriageStatus, atRisk: boolean): FacilityType =>
+    status === 'RED' ? (atRisk ? 'DH' : 'CHC') : status === 'YELLOW' ? 'CHC' : 'PHC';
 
 /**
  * Pulse, breathing and blood pressure for an under-five, against limits for
@@ -466,29 +447,24 @@ function buildRecommendation(
  */
 function assessChildVitals(
     ageMonths: number,
-    v: { hr: number; sys: number; dia: number; rr: number },
-    critical: string[], caution: string[], reasons: string[],
+    v: { hr: number; sys: number; rr: number },
+    critical: string[], caution: string[],
 ): void {
-    const infant = ageMonths < 12;
-    const fastBreathing = ageMonths < 2 ? 60 : infant ? 50 : 40;
-    const hrCaution = infant ? 160 : 140;
-    const hrBrady = infant ? 80 : 60;
-    const minSystolic = infant ? 70 : 70 + 2 * Math.floor(ageMonths / 12);
+    const limits = vitalLimits({ childAgeMonths: ageMonths });
+    const fastBreathing = limits.rrCautionAtOrAbove;
+    const hrCaution = limits.hrCautionAbove;
+    const hrBrady = limits.hrCriticalBelow;
+    const minSystolic = limits.sysCriticalBelow;
 
-    if (v.hr > hrCaution + 20) { critical.push('TACHYCARDIA_SEVERE'); reasons.push(`Severe tachycardia for age (${v.hr} bpm, ${ageMonths} months)`); }
-    else if (v.hr < hrBrady) { critical.push('BRADYCARDIA_SEVERE'); reasons.push(`Bradycardia for age (${v.hr} bpm, ${ageMonths} months)`); }
-    else if (v.hr > hrCaution) { caution.push('TACHYCARDIA'); reasons.push(`Fast pulse for age (${v.hr} bpm, ${ageMonths} months)`); }
+    if (v.hr > hrCaution + 20) critical.push('TACHYCARDIA_SEVERE');
+    else if (v.hr < hrBrady) critical.push('BRADYCARDIA_SEVERE');
+    else if (v.hr > hrCaution) caution.push('TACHYCARDIA');
 
-    if (v.sys < minSystolic) { critical.push('HYPOTENSION_SHOCK'); reasons.push(`Low blood pressure for age (${v.sys}/${v.dia} mmHg; lower limit ${minSystolic})`); }
+    if (v.sys < minSystolic) critical.push('HYPOTENSION_SHOCK');
 
-    if (v.rr >= 70 || (ageMonths < 2 && v.rr >= fastBreathing)) {
-        critical.push('RESP_RATE_CRITICAL');
-        reasons.push(`${ageMonths < 2 ? 'Fast breathing in a young infant' : 'Very fast breathing'} (RR ${v.rr}/min, ${ageMonths} months)`);
-    } else if (v.rr >= fastBreathing) {
-        caution.push('RESP_RATE_HIGH'); reasons.push(`Fast breathing for age (RR ${v.rr}/min; IMNCI limit ${fastBreathing})`);
-    } else if (v.rr <= 10) {
-        critical.push('RESP_RATE_LOW'); reasons.push(`Slow breathing (RR ${v.rr}/min)`);
-    }
+    if (v.rr >= 70 || (ageMonths < 2 && v.rr >= fastBreathing)) critical.push('RESP_RATE_CRITICAL');
+    else if (v.rr >= fastBreathing) caution.push('RESP_RATE_HIGH');
+    else if (v.rr <= 10) critical.push('RESP_RATE_LOW');
 }
 
 const PRIORITY_BY_STATUS: Record<TriageStatus, TriagePriority> = {
@@ -507,11 +483,16 @@ export async function classifyTriage(vitals: Vitals): Promise<TriageResult> {
     const assessment = assessClinically(vitals);
     const verdict = ruleEngineVerdict(assessment, startTime);
 
-    // The network was trained on adult-range vitals only; for an under-five it
-    // rates almost every healthy child "more urgent", which would bury the one
-    // note that matters. Children get the rules alone.
-    if (vitals.childAgeMonths !== undefined && vitals.childAgeMonths <= 60) {
+    // The network was trained on adult-range vitals only; for a child it rates
+    // almost every healthy one "more urgent", which would bury the one note
+    // that matters. Everyone under 18 gets the rules alone.
+    if (vitalLimits(vitals).band !== 'ADULT') {
         return { ...verdict, modelCheck: { ran: false, reason: 'NOT_FOR_CHILDREN' } };
+    }
+    // Nor is it asked about a patient whose readings are incomplete: it would
+    // be scoring numbers nobody measured.
+    if (assessment.incomplete) {
+        return { ...verdict, modelCheck: { ran: false, reason: 'INCOMPLETE_VITALS' } };
     }
 
     try {
@@ -569,14 +550,12 @@ function ruleEngineVerdict(assessment: ClinicalAssessment, startTime: number): T
     const status: TriageStatus =
         criticalFlags.length > 0 ? 'RED' : cautionFlags.length > 0 ? 'YELLOW' : 'GREEN';
 
-    const { tier, action } = buildRecommendation(status, isHighRiskMaternal, isHighRiskChild);
-
     return {
         status,
         priority: PRIORITY_BY_STATUS[status],
         reasoning,
-        recommendedFacilityTier: tier,
-        recommendedAction: action,
+        recommendedFacilityTier: tierFor(status, isHighRiskMaternal || isHighRiskChild),
+        recommendedAction: triageAction(status, flagsDetected),
         processingTime: Math.round(performance.now() - startTime),
         modelUsed: 'Clinical Rule Engine (IPHS Standard)',
         modelCheck: { ran: false, reason: 'UNAVAILABLE' },

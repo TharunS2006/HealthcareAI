@@ -83,6 +83,15 @@ for (const started = Date.now(); !ready && Date.now() - started < 300_000;) {
 try {
     if (!ready) throw new Error('The package manager did not answer within 300 s');
     await withTimeout(device.installApk(APK), 300_000, 'Installing the APK');
+    // The system hears of a new package by broadcast, on an emulator still busy
+    // after its boot as much as half a minute later, and then starts an app
+    // that is already open anew ("finishDrawing of relaunch"). The test then
+    // held the web view of the activity thrown away: its page closed (7da80af),
+    // or it lived on without a window, 0×0 (676e095, 48d8b75, 0e9e680). So the
+    // app is opened once every broadcast sent by now has been delivered.
+    const installed = Date.now();
+    const heard = await shell('am wait-for-broadcast-barrier --flush-broadcast-loopers || am wait-for-broadcast-barrier', 180_000).catch(error => error.message);
+    console.log(`  the system has heard of the app after ${Math.round((Date.now() - installed) / 1000)} s (${heard.split('\n').pop()})`);
     await shell(`am start -W -n ${PKG}/.MainActivity`, 120_000);
 } catch (error) {
     console.log(`FAIL ${error.message}`);
@@ -114,7 +123,10 @@ async function explain() {
         'dumpsys activity activities | grep -E "ResumedActivity"',
         'dumpsys power | grep -E "mWakefulness="',
         `pidof ${PKG} || echo "${PKG} is not running"`,
-        `logcat -d -t 2000 | grep -iE "${PKG}|chromium|webview|sandboxed_process|lowmemorykiller|lmkd|has died|Killing " | tail -60`,
+        // The app's activity created, started anew by the system, or destroyed: the test holds the first one's web view.
+        `logcat -d -b events | grep -E "wm_(create|relaunch|destroy|on_create|on_destroy)" | grep "${PKG}" | tail -20`,
+        // Without the lines of the test's own polling (adbd), which would fill it.
+        `logcat -d -t 6000 | grep -v " adbd " | grep -iE "${PKG}|chromium|webview|sandboxed_process|lowmemorykiller|lmkd|has died|Killing " | tail -60`,
     ];
     for (const command of commands) {
         const out = await shell(command).catch(error => `(${error.message})`);
@@ -295,7 +307,7 @@ check(relay === '200', `the relay answers over plain HTTP on the LAN (${RELAY}/h
 }
 
 // Back button: a screen opened from home goes back to home.
-await page.getByRole('link', { name: /Staff Login/ }).first().click();
+await page.getByRole('link', { name: /Staff login/i }).first().click();
 await page.waitForURL(url => url.pathname === '/staff/login', { timeout: 30_000 });
 await page.waitForTimeout(1000);
 await shot('staff-login');

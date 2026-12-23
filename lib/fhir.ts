@@ -4,6 +4,7 @@
 
 import { Patient } from '@/types/patient';
 import { saveTextFile, type SaveOutcome } from '@/lib/native/files';
+import { DEPLOYMENT } from '@/lib/config/deployment';
 
 export interface FHIRBundle {
     resourceType: 'Bundle';
@@ -42,12 +43,8 @@ export function generateFHIRBundle(patient: Patient): FHIRBundle {
                 resource: {
                     resourceType: 'Patient',
                     id: patient.id,
-                    identifier: [
-                        {
-                            system: 'https://healthid.ndhm.gov.in',
-                            value: patient.abhaId || `ABHA-${patient.id.slice(0, 4)}-${patient.id.slice(4, 8)}`,
-                        },
-                    ],
+                    // Only a real ABHA number: one made up from the record id would read as someone's.
+                    identifier: patient.abhaId ? [{ system: 'https://healthid.ndhm.gov.in', value: patient.abhaId }] : undefined,
                     name: [
                         {
                             text: patient.name || `Patient #${patient.id.slice(0, 6)}`,
@@ -57,9 +54,12 @@ export function generateFHIRBundle(patient: Patient): FHIRBundle {
                     active: true,
                     address: [
                         {
-                            city: patient.village || 'Pemgiri',
-                            district: patient.district || 'Ahilyanagar',
-                            state: patient.state || 'Maharashtra',
+                            // What the record says; where it is silent, the district
+                            // and state this instance serves (config/district.json).
+                            // No village is invented: an unknown one is left out.
+                            city: patient.village || undefined,
+                            district: patient.district || DEPLOYMENT.district.en || undefined,
+                            state: patient.state || DEPLOYMENT.state.en || undefined,
                             country: 'India',
                         },
                     ],
@@ -84,15 +84,15 @@ export function generateFHIRBundle(patient: Patient): FHIRBundle {
                     location: [
                         {
                             location: {
-                                display: `GPS Coordinate [${patient.gps.lat.toFixed(4)}, ${patient.gps.lng.toFixed(4)}] • Village: ${patient.village}`,
+                                display: `${patient.village} (${patient.gps.lat.toFixed(4)}, ${patient.gps.lng.toFixed(4)})`,
                             },
                         },
                     ],
                 },
             },
 
-            // 3. Observation: SpO2
-            {
+            // 3. Observation: SpO2. A reading nobody took is stored as 0; it is left out, not exported as 0%.
+            ...(patient.vitals.spo2 > 0 ? [{
                 fullUrl: `urn:uuid:obs-spo2-${patient.id}`,
                 resource: {
                     resourceType: 'Observation',
@@ -117,10 +117,10 @@ export function generateFHIRBundle(patient: Patient): FHIRBundle {
                         code: '%',
                     },
                 },
-            },
+            }] : []),
 
-            // 4. Observation: Pulse Rate
-            {
+            // 4. Observation: Pulse Rate (if taken)
+            ...(patient.vitals.heartRate > 0 ? [{
                 fullUrl: `urn:uuid:obs-hr-${patient.id}`,
                 resource: {
                     resourceType: 'Observation',
@@ -145,7 +145,7 @@ export function generateFHIRBundle(patient: Patient): FHIRBundle {
                         code: '/min',
                     },
                 },
-            },
+            }] : []),
 
             // 5. Observation: Blood Pressure (if available)
             ...(patient.vitals.bloodPressure ? [{
@@ -222,6 +222,9 @@ export function generateFHIRBundle(patient: Patient): FHIRBundle {
         ],
     };
 
+    // A reading that was not taken (0) is not an observation of zero.
+    if (!(patient.vitals.spo2 > 0)) bundle.entry = bundle.entry.filter(e => !e.fullUrl.startsWith('urn:uuid:obs-spo2-'));
+    if (!(patient.vitals.heartRate > 0)) bundle.entry = bundle.entry.filter(e => !e.fullUrl.startsWith('urn:uuid:obs-hr-'));
     return bundle;
 }
 

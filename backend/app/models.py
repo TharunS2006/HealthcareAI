@@ -5,10 +5,9 @@ The first group mirrors only what a District Health Officer needs for
 aggregate reporting — counts, tiers, triage outcomes, referral throughput —
 and holds no identifiers. The second (patient_records, care_referrals) holds
 identified records on purpose, for one job: the receiving facility's
-pre-arrival board; see the note above those tables. The third (queue, stock
-and appointment records) is what a replacement device restores besides its
-patients, and device_status is each device's last check-in. access_log
-records who read or uploaded any of them.
+pre-arrival board; see the note above those tables. facility_records is what
+a replacement device restores besides its patients, and device_status is each
+device's last check-in. access_log records who read or uploaded any of them.
 """
 
 from datetime import datetime, timezone
@@ -142,7 +141,7 @@ class PatientRecord(SQLModel, table=True):
     # When this service last ACCEPTED a copy, refreshed on every applied
     # update. Server clock, unlike updated_at, so it is the one field that
     # orders records from different devices against each other — which is
-    # what the Data Inspector sorts on.
+    # what the Data verification page sorts on.
     received_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -175,53 +174,35 @@ class CareReferral(SQLModel, table=True):
 
 
 # ─────────────────── facility records (so a lost phone loses less) ───────────────────
-#
-# A facility's OPD queue tokens, medicine stock lines and appointments used to
-# live on its devices only, so a lost or broken phone took them with it. Devices
-# now upload them through the same outbox as patients and referrals, and a
-# replacement device restores them from here. Same contract as the tables above:
-# the payload is the device's record verbatim, the columns are only what this
-# service filters on, and updated_at (the device's change time) decides which
-# copy wins when two arrive out of order. Queue tokens and appointments name the
-# patient, so these are identified records too, under the same access rules.
 
 
-class QueueRecord(SQLModel, table=True):
-    """One OPD queue token as the issuing device holds it."""
+class FacilityRecord(SQLModel, table=True):
+    """
+    A facility's working data that used to live on one device only.
 
-    __tablename__ = "queue_records"
+    Queue tokens, appointments, medicine stock lines, diagnostic orders,
+    maintenance tickets and the facility's bed and equipment report were kept in
+    the browser's storage and nowhere else, so a lost or reset phone took the
+    day's queue, the stock register, the lab orders and the bed report with it.
+    Each is uploaded here through the same outbox as patients and referrals, and
+    a replacement device restores them (GET /api/v1/records/facility).
 
+    One table for every kind: apart from the district's totals, the service does
+    nothing with their contents except hand them back to the facility they
+    belong to, so the payload is the record and the columns are only what is
+    filtered on. updated_at (the device's change time) decides which copy wins
+    when two arrive out of order. Queue tokens, appointments and diagnostic
+    orders name a patient, so the payload is sealed like a patient's.
+    """
+
+    __tablename__ = "facility_records"
+
+    # "<kind>:<device id>" — device ids are only unique within a kind.
     id: str = Field(primary_key=True)
+    kind: str = Field(index=True, description="queue | appointment | stock | diagnostic | ticket | resource")
     facility_id: str = Field(index=True)
-    status: str = Field(index=True)
     updated_at: datetime = Field(index=True)
-    payload: str = Field(description="Full token as JSON, exactly as the device holds it")
-    received_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
-
-class StockRecord(SQLModel, table=True):
-    """One medicine stock line of a facility."""
-
-    __tablename__ = "stock_records"
-
-    id: str = Field(primary_key=True)
-    facility_id: str = Field(index=True)
-    status: str = Field(index=True)
-    updated_at: datetime = Field(index=True)
-    payload: str = Field(description="Full stock line as JSON, exactly as the device holds it")
-    received_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
-
-class AppointmentRecord(SQLModel, table=True):
-    """One booked appointment."""
-
-    __tablename__ = "appointment_records"
-
-    id: str = Field(primary_key=True)
-    facility_id: str = Field(index=True)
-    status: str = Field(index=True)
-    updated_at: datetime = Field(index=True)
-    payload: str = Field(description="Full appointment as JSON, exactly as the device holds it")
+    payload: str = Field(description="The record as JSON, exactly as the device holds it")
     received_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 

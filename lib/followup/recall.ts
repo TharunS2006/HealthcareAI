@@ -13,6 +13,7 @@
  * scripts/verify-followup.mts checks this.
  */
 
+import type { Language } from '@/stores/languageStore';
 import type { HighRiskFlag, Patient } from '@/types/patient';
 
 export type Cohort = 'MATERNAL' | 'CHILD' | 'CHRONIC';
@@ -57,31 +58,61 @@ const COHORT_OF: Record<HighRiskFlag['type'], Cohort> = {
     OTHER: 'CHRONIC',
 };
 
-const LABEL_OF: Record<HighRiskFlag['type'], string> = {
-    MATERNAL: 'High-risk pregnancy',
-    CHILD_U5: 'Under-five child at risk',
-    MALNUTRITION: 'Malnutrition',
-    NCD_DIABETES: 'Diabetes',
-    NCD_HYPERTENSION: 'Hypertension',
-    TB: 'Tuberculosis treatment',
-    OTHER: 'High-risk follow-up',
+type Words = Record<Language, string>;
+
+const LABEL_OF: Record<HighRiskFlag['type'], Words> = {
+    MATERNAL: { en: 'High-risk pregnancy', hi: 'उच्च जोखिम गर्भावस्था', mr: 'अतिजोखमीचे गरोदरपण' },
+    CHILD_U5: { en: 'Under-five child at risk', hi: 'पाँच साल से छोटा बच्चा, जोखिम में', mr: 'पाच वर्षांखालील बालक, जोखमीत' },
+    MALNUTRITION: { en: 'Malnutrition', hi: 'कुपोषण', mr: 'कुपोषण' },
+    NCD_DIABETES: { en: 'Diabetes', hi: 'मधुमेह', mr: 'मधुमेह' },
+    NCD_HYPERTENSION: { en: 'High blood pressure', hi: 'उच्च रक्तचाप', mr: 'उच्च रक्तदाब' },
+    TB: { en: 'Tuberculosis treatment', hi: 'टीबी का इलाज', mr: 'क्षयरोग उपचार' },
+    OTHER: { en: 'High-risk follow-up', hi: 'उच्च जोखिम फॉलो-अप', mr: 'अतिजोखमीचा पाठपुरावा' },
 };
 
-/** What the field worker checks and reports — observations, not treatment. */
-const ACTION_OF: Record<HighRiskFlag['type'], string> = {
-    MATERNAL: 'Check blood pressure and danger signs (headache, blurred vision, bleeding, swelling, reduced fetal movement); confirm the next ANC visit and the 102 number.',
-    CHILD_U5: 'Weigh the child, count the breathing rate, check danger signs and the immunisation card.',
-    MALNUTRITION: 'Measure MUAC and weight, check for swelling of both feet and appetite; refer at once if the child is unwell.',
-    NCD_DIABETES: 'Check blood glucose and feet, ask whether medicines prescribed are being taken, note any symptoms for the Medical Officer.',
-    NCD_HYPERTENSION: 'Check blood pressure, ask whether medicines prescribed are being taken, note headache, chest pain or breathlessness.',
-    TB: 'Check that treatment doses are being taken, record weight and cough; arrange the follow-up sputum test when due.',
-    OTHER: 'Visit, record vital signs and report any change to the Medical Officer.',
+/** What the field worker checks and reports: observations, not treatment. */
+const ACTION_OF: Record<HighRiskFlag['type'], Words> = {
+    MATERNAL: {
+        en: 'Check blood pressure and danger signs (headache, blurred vision, bleeding, swelling, baby moving less). Confirm the next check-up and that the family has the 102 number.',
+        hi: 'रक्तचाप और ख़तरे के संकेत देखें (सिरदर्द, धुंधला दिखना, रक्तस्राव, सूजन, बच्चे की हलचल कम)। अगली जाँच पक्की करें और देखें कि परिवार के पास 102 नंबर है।',
+        mr: 'रक्तदाब व धोक्याची लक्षणे पाहा (डोकेदुखी, अंधुक दिसणे, रक्तस्राव, सूज, बाळाची हालचाल कमी). पुढील तपासणी निश्चित करा आणि कुटुंबाकडे 102 क्रमांक आहे याची खात्री करा.',
+    },
+    CHILD_U5: {
+        en: 'Weigh the child, count the breathing rate, look for danger signs and check the immunisation card.',
+        hi: 'बच्चे का वज़न लें, साँस की गति गिनें, ख़तरे के संकेत देखें और टीकाकरण कार्ड जाँचें।',
+        mr: 'बालकाचे वजन घ्या, श्वासाचा वेग मोजा, धोक्याची लक्षणे पाहा आणि लसीकरण कार्ड तपासा.',
+    },
+    MALNUTRITION: {
+        en: 'Measure the arm (MUAC) and weight. Look for swelling of both feet and ask about appetite. Refer at once if the child is unwell.',
+        hi: 'बाँह का घेरा (MUAC) और वज़न लें। दोनों पैरों की सूजन देखें, भूख के बारे में पूछें। बच्चा बीमार हो तो तुरंत रेफर करें।',
+        mr: 'दंडाचा घेर (MUAC) व वजन घ्या. दोन्ही पायांवर सूज पाहा, भूक विचारा. बालक आजारी असल्यास लगेच संदर्भित करा.',
+    },
+    NCD_DIABETES: {
+        en: 'Check blood sugar and the feet, and ask whether the prescribed medicines are being taken. Note any symptoms for the Medical Officer.',
+        hi: 'रक्त शर्करा और पैर जाँचें, पूछें कि लिखी दवाएँ ली जा रही हैं या नहीं। कोई लक्षण हो तो चिकित्सा अधिकारी के लिए लिखें।',
+        mr: 'रक्तातील साखर व पाय तपासा, लिहून दिलेली औषधे घेतात का ते विचारा. लक्षणे असल्यास वैद्यकीय अधिकाऱ्यांसाठी नोंदवा.',
+    },
+    NCD_HYPERTENSION: {
+        en: 'Check blood pressure and ask whether the prescribed medicines are being taken. Note headache, chest pain or breathlessness.',
+        hi: 'रक्तचाप जाँचें, पूछें कि लिखी दवाएँ ली जा रही हैं या नहीं। सिरदर्द, सीने में दर्द या साँस फूलना लिखें।',
+        mr: 'रक्तदाब तपासा, लिहून दिलेली औषधे घेतात का ते विचारा. डोकेदुखी, छातीत दुखणे किंवा धाप लागणे नोंदवा.',
+    },
+    TB: {
+        en: 'Check that the treatment doses are being taken, and record weight and cough. Arrange the follow-up sputum test when it is due.',
+        hi: 'देखें कि इलाज की ख़ुराकें ली जा रही हैं, वज़न और खाँसी लिखें। समय होने पर बलगम की जाँच कराएँ।',
+        mr: 'उपचाराच्या मात्रा घेतल्या जात आहेत का ते पाहा, वजन व खोकला नोंदवा. वेळ झाल्यावर थुंकीची तपासणी करून घ्या.',
+    },
+    OTHER: {
+        en: 'Visit, record vital signs and report any change to the Medical Officer.',
+        hi: 'मिलें, जाँच के आँकड़े लिखें और कोई बदलाव हो तो चिकित्सा अधिकारी को बताएँ।',
+        mr: 'भेट द्या, तपासणीचे आकडे नोंदवा आणि बदल असल्यास वैद्यकीय अधिकाऱ्यांना कळवा.',
+    },
 };
 
 const DAY = 86_400_000;
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
-export function recallTasksFrom(patients: readonly Patient[], now = new Date()): RecallTask[] {
+export function recallTasksFrom(patients: readonly Patient[], now = new Date(), language: Language = 'en'): RecallTask[] {
     const tasks: RecallTask[] = [];
     for (const patient of patients) {
         (patient.highRiskFlags ?? []).forEach((flag, flagIndex) => {
@@ -99,14 +130,14 @@ export function recallTasksFrom(patients: readonly Patient[], now = new Date()):
                 age: patient.age,
                 gender: patient.gender,
                 cohort,
-                condition: flag.notes?.trim() || LABEL_OF[flag.type],
+                condition: flag.notes?.trim() || (LABEL_OF[flag.type] ?? LABEL_OF.OTHER)[language],
                 village: patient.village || '',
                 fieldWorker: patient.chw_name || '',
                 dueInDays: validDue ? Math.round((startOfDay(validDue) - startOfDay(now)) / DAY) : null,
                 dueDate: validDue ? validDue.toISOString() : null,
                 priority: flag.severity === 'HIGH' ? 'CRITICAL' : flag.severity === 'MEDIUM' ? 'HIGH' : 'ROUTINE',
                 phone: patient.phone || '',
-                actionNeeded: ACTION_OF[flag.type] ?? ACTION_OF.OTHER,
+                actionNeeded: (ACTION_OF[flag.type] ?? ACTION_OF.OTHER)[language],
                 lastVisitAt: validLast ? validLast.toISOString() : null,
                 visited: Boolean(validLast && intervalStart !== null && validLast.getTime() >= intervalStart),
                 registeredAtFacilityId: patient.registeredAtFacilityId,

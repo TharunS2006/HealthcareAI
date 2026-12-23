@@ -5,6 +5,7 @@
  * Strategy:
  *   • Static export routes (HTML) → network-first, cache fallback (fresh when online, works offline)
  *   • /_next/static/* (content-hashed, immutable) → cache-first (instant + offline safe)
+ *   • API calls and anything sent with credentials → network only, never cached
  *   • Everything else GET → network-first, cache fallback
  *   • Navigation miss → cached shell for that route, else '/' , else offline response
  *
@@ -21,7 +22,7 @@
 // Bump on every change to PRECACHE_URLS — the activate handler deletes caches whose
 // key doesn't match, so a stale client would otherwise keep serving the old app shell
 // and never pick up newly added routes.
-const CACHE_VERSION = 'v4.1.0';
+const CACHE_VERSION = 'v4.2.0';
 
 // Filled in after `next build` by scripts/stamp-service-worker.mjs (npm run build runs
 // it): this build's id, so every deploy installs afresh and caches its own files, and
@@ -207,8 +208,19 @@ self.addEventListener('activate', (event) => {
             );
             await self.clients.claim();
         })()
+        // Not waited for: a page opened now is answered only once this event is over.
+        .then(() => { void leaveDataFiles(); })
     );
 });
+
+/** Move a tab the version before left on a data file (see pageBehind) to its page. */
+async function leaveDataFiles() {
+    const tabs = await self.clients.matchAll({ type: 'window' });
+    await Promise.all(tabs.map(async (tab) => {
+        const page = await pageBehind(tab.url);
+        if (page) await tab.navigate(page).catch(() => null);
+    }));
+}
 
 // ---------------------------------------------------------------------------
 // Fetch
@@ -224,6 +236,11 @@ self.addEventListener('fetch', (event) => {
     // Same-origin only — leave CDN fonts/tiles to the browser HTTP cache
     if (url.origin !== self.location.origin) return;
 
+    // Patient records and staff data come from the APIs, in plain JSON. An API
+    // proxied onto this origin, or any request carrying a token, goes to the
+    // network and is never written to Cache Storage, where it would sit unencrypted.
+    if (url.pathname.startsWith('/api/') || request.headers.has('Authorization')) return;
+
     // Next.js dev HMR + build manifests must always hit the network
     if (url.pathname.includes('/_next/webpack-hmr') || url.pathname.includes('hot-update')) return;
 
@@ -233,8 +250,30 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
+    // A reader, not the app, asking for a page's data file (see pageBehind).
+    if (request.mode === 'navigate' && url.pathname.endsWith('.txt')) {
+        event.respondWith(pageBehind(request.url).then((page) => (page ? Response.redirect(page, 302) : networkFirst(request))));
+        return;
+    }
+
     event.respondWith(networkFirst(request));
 });
+
+/**
+ * The address of the page a data file belongs to: /privacy for /privacy.txt. Null for
+ * any other address, and for a text file that is no page's, such as a licence.
+ *
+ * Next.js writes privacy.txt beside privacy.html for a click inside the app. A tab
+ * that was open while a new version of the site was published cannot use the new
+ * file, and Next.js then opens the file itself, so the reader saw its raw text.
+ * vercel.json does the same where no worker is installed yet. */
+async function pageBehind(address) {
+    const url = new URL(address);
+    if (!url.pathname.endsWith('.txt')) return null;
+    url.pathname = url.pathname.slice(0, -'.txt'.length).replace(/^\/index$/, '/');
+    const page = await networkFirst(new Request(url.href));
+    return page.status === 404 ? null : url.href;
+}
 
 /**
  * Immutable assets: serve from cache, populate on first miss. */
@@ -295,15 +334,18 @@ async function networkFirst(request) {
             if (routeMatch) return routeMatch;
 
             return new Response(
-                `<!DOCTYPE html><html lang="mr"><head><meta charset="utf-8">
+                `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
                  <meta name="viewport" content="width=device-width,initial-scale=1">
-                 <title>ऑफलाइन — NalamMesh</title></head>
-                 <body style="font-family:system-ui,sans-serif;padding:2.5rem;text-align:center;color:#0F172A">
-                 <h1 style="color:#1F3A6E;font-size:1.25rem">ऑफलाइन / Offline</h1>
-                 <p style="font-size:.875rem;color:#475569">
-                   हे पृष्ठ ऑफलाइन उपलब्ध नाही. कृपया इंटरनेट जोडणी तपासा.<br>
-                   This page is not available offline. Saved records remain safe on this device.
-                 </p></body></html>`,
+                 <title>No network | NalamMesh</title></head>
+                 <body style="margin:0;font:16px/1.6 'Noto Sans',system-ui,sans-serif;color:#1b2430">
+                 <p style="margin:0;padding:.75rem 1.25rem;border-top:4px solid #ff9933;background:#1f3a6e;color:#fff;font-size:1.25rem;font-weight:700">NalamMesh</p>
+                 <main style="max-width:38rem;padding:1.5rem 1.25rem">
+                 <h1 style="margin:0 0 1rem;color:#1f3a6e;font-size:1.5rem;font-weight:700;line-height:1.3">This page needs a network</h1>
+                 <p>It has not been opened on this device before, so there is no copy of it here. Your saved records are safe.</p>
+                 <p lang="mr">या पानासाठी नेटवर्क हवे. हे पान या उपकरणावर आधी उघडलेले नाही. जतन केलेल्या नोंदी सुरक्षित आहेत.</p>
+                 <p lang="hi">इस पृष्ठ के लिए नेटवर्क चाहिए। यह इस डिवाइस पर पहले नहीं खुला है। सहेजे गए रिकॉर्ड सुरक्षित हैं।</p>
+                 <p><a href="/" style="color:#1f3a6e">Home</a></p>
+                 </main></body></html>`,
                 { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
             );
         }

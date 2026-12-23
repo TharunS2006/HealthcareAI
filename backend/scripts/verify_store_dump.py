@@ -1,7 +1,7 @@
 """
-Data Inspector store check — `python3 scripts/verify_store_dump.py`
+Data verification store check — `python3 scripts/verify_store_dump.py`
 
-/api/v1/store is what the Data Inspector screen renders, and that screen exists
+/api/v1/store is what the Data verification screen renders, and that screen exists
 to make one claim checkable in front of a judge: a record captured on a device
 with no signal really does arrive here, whole. A screen that quietly shows the
 wrong thing is worse than no screen, because it is believed. Four ways it could
@@ -224,6 +224,6 @@ print("")
 if failures:
     print(f"{len(failures)} check(s) failed: {', '.join(failures)}\n")
     sys.exit(1)
-print("All checks passed — the Data Inspector reads honest totals, newest-arrival")
+print("All checks passed — the Data verification page reads honest totals, newest-arrival")
 print("ordering that a wrong device clock cannot disturb, and payloads that reach")
 print("the browser exactly as the device wrote them.\n")

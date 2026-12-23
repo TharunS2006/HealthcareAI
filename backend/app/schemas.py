@@ -10,7 +10,7 @@ import os
 from datetime import datetime
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # Imported for its side effect: backend/.env is loaded before the read below.
 from . import env  # noqa: F401
@@ -220,7 +220,7 @@ class IncomingList(BaseModel):
 
 
 # ───────────────────────── store inspection ─────────────────────────
-# Read-only views of the record-sync tables, for the Data Inspector screen.
+# Read-only views of the record-sync tables, for the Data verification screen.
 #
 # Every other reporting response is a rollup: counts, rates, a board filtered to
 # one facility. This one is deliberately raw. Its whole job is to let somebody
@@ -328,11 +328,18 @@ class FacilityPatients(BaseModel):
     patients: List[dict]
 
 
-# ─────────────────── facility records (queue, stock, appointments) ───────────────────
+# ─────────────────── a facility's working records ───────────────────
+
+# The kinds of facility working record the service holds. "resource" is a
+# facility's bed and equipment report: one per facility, keyed by its id.
+FacilityRecordKind = Literal["queue", "appointment", "stock", "diagnostic", "ticket", "resource"]
+
 
 class FacilityRecordIn(BaseModel):
     """
-    One OPD queue token, medicine stock line or appointment, as the device holds it.
+    A facility working record, as the device holds it: a queue token, an
+    appointment, a medicine stock line, a diagnostic order, a maintenance ticket,
+    or the facility's bed and equipment report.
 
     Same contract as PatientRecordIn: `payload` is the record verbatim, the
     fields beside it are what the service files and orders it by, and
@@ -340,17 +347,34 @@ class FacilityRecordIn(BaseModel):
     whether an arriving copy replaces the stored one.
     """
 
+    kind: FacilityRecordKind
     id: str = Field(min_length=1, max_length=200, examples=["tok-7f3a"])
     facility_id: str = Field(min_length=1, max_length=100, examples=["phc-bhamragad"])
-    status: str = Field(min_length=1, max_length=40, examples=["WAITING"])
     updated_at: datetime = Field(examples=["2026-12-21T09:30:00"])
     payload: dict = Field(description="The record as the device holds it")
 
+    @model_validator(mode="after")
+    def _says_whose_it_is(self):
+        # A bed report is the facility's own: keyed by it, so "resource:phc-a"
+        # can never be filed under phc-b, which would let phc-b's staff write it.
+        if self.kind == "resource" and self.id != self.facility_id:
+            raise ValueError("a bed and equipment report's id is its facility's id")
+        # The record itself says which it is and whose, and must say the same as
+        # the fields a replacement device restores by, or one facility's device
+        # would be handed a record that names another.
+        named_id = self.payload.get("id")
+        if named_id is not None and named_id != self.id:
+            raise ValueError("payload.id does not match id")
+        named_facility = self.payload.get("facilityId")
+        if named_facility is not None and named_facility != self.facility_id:
+            raise ValueError("payload.facilityId does not match facility_id")
+        return self
+
 
 class FacilityRecordsPage(BaseModel):
-    """One page of a facility's queue tokens, stock lines or appointments, to restore a replacement device."""
+    """One page of a facility's working records of one kind, to restore a replacement device."""
 
-    kind: Literal["queue", "stock", "appointments"]
+    kind: FacilityRecordKind
     facility_id: str
     total: int
     offset: int

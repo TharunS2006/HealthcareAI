@@ -1,17 +1,20 @@
 {
-    "name": "NalamMesh — Rural Public Healthcare Platform | Govt of Maharashtra",
+    "name": "NalamMesh",
     "short_name": "NalamMesh",
-    "description": "Offline-capable rural public healthcare platform for OPD triage, high-risk follow-up, essential medicine stock and 108/102 emergency referrals. Public Health Department, Government of Maharashtra & National Health Mission (NHM).",
-    "lang": "mr",
+    "description": "Directory of government health facilities, services and clinic days. OPD registration, triage, referral and follow-up for health staff, with or without a network.",
+    "lang": "en",
     "dir": "ltr",
-    "theme_color": "#1F3A6E",
-    "background_color": "#F4F6FA",
+    "theme_color": "#11223F",
+    "background_color": "#FFFFFF",
     "display": "standalone",
     "orientation": "any",
     "scope": "/",
     "start_url": "/",
     "id": "/",
-    "categories": ["medical", "health", "government"],
+    "categories": [
+        "medical",
+        "health"
+    ],
     "icons": [
         {
             "src": "/icon-192.png",
@@ -38,31 +41,25 @@
             "purpose": "maskable"
         }
     ],
-    "screenshots": [],
     "shortcuts": [
         {
-            "name": "OPD Triage",
-            "short_name": "Triage",
-            "url": "/opd",
-            "description": "Register a patient and run on-device AI triage"
+            "name": "Register a patient",
+            "short_name": "Register",
+            "url": "/opd"
         },
         {
-            "name": "District Command Centre",
-            "short_name": "Dashboard",
-            "url": "/dashboard",
-            "description": "District health operations dashboard"
+            "name": "Referrals",
+            "url": "/referrals"
         },
         {
-            "name": "Emergency SOS (108 / 102)",
-            "short_name": "SOS",
-            "url": "/emergency",
-            "description": "Emergency escalation and ambulance dispatch"
-        },
-        {
-            "name": "OPD Queue",
+            "name": "OPD queue",
             "short_name": "Queue",
-            "url": "/queue",
-            "description": "Token and waiting queue management"
+            "url": "/queue"
+        },
+        {
+            "name": "Emergency",
+            "url": "/emergency",
+            "description": "Call 108 or 102 and raise an emergency referral"
         }
     ]
 }

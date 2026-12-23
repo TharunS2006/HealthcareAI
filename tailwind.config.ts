@@ -1,114 +1,71 @@
 import type { Config } from "tailwindcss";
 
+/**
+ * Colours, type sizes and corners for the whole app.
+ *
+ * The look is an Indian government department's: navy, with the tricolour as
+ * a line at the top of the page, square boxes with a heading bar, and Noto
+ * Sans, the typeface the Government of India's Digital Brand Identity Manual
+ * (v3.0, 2025) asks for in every script. The type sizes are that manual's:
+ * 36, 24, 20, 16, 14 and 12px, with 28 and 18 between them.
+ *
+ * Each colour is a CSS variable set in app/globals.css, so high contrast mode
+ * changes all of them in one place. This list replaces Tailwind's own palette
+ * instead of extending it: a stock class such as `bg-slate-100` produces
+ * nothing here, which keeps stray colours out.
+ *
+ * Red, yellow and green mean triage priority, and red also means danger or a
+ * failure. Do not use them for decoration.
+ */
+const token = (name: string) => `rgb(var(--c-${name}) / <alpha-value>)`;
+
 const config: Config = {
     content: [
-        "./pages/**/*.{js,ts,jsx,tsx,mdx}",
         "./components/**/*.{js,ts,jsx,tsx,mdx}",
         "./app/**/*.{js,ts,jsx,tsx,mdx}",
+        "./lib/**/*.{ts,tsx}",
     ],
     theme: {
+        colors: {
+            transparent: 'transparent',
+            current: 'currentColor',
+            inherit: 'inherit',
+            ground: token('ground'),
+            page: token('page'),
+            wash: token('wash'),
+            ink: { DEFAULT: token('ink'), 2: token('ink-2'), 3: token('ink-3') },
+            line: { DEFAULT: token('line'), strong: token('line-strong') },
+            brand: { DEFAULT: token('brand'), dark: token('brand-dark'), tint: token('brand-tint'), line: token('brand-line') },
+            'on-brand': token('on-brand'),
+            bar: { DEFAULT: token('bar'), dark: token('bar-dark') },
+            'on-bar': token('on-bar'),
+            saffron: token('saffron'),
+            'flag-green': token('flag-green'),
+            red: { DEFAULT: token('red'), dark: token('red-dark'), tint: token('red-tint') },
+            'on-red': token('on-red'),
+            yellow: { DEFAULT: token('yellow'), tint: token('yellow-tint') },
+            'on-yellow': token('on-yellow'),
+            green: { DEFAULT: token('green'), tint: token('green-tint') },
+            'on-green': token('on-green'),
+        },
+        fontFamily: {
+            sans: ['Noto Sans', 'Noto Sans Devanagari', 'Nirmala UI', 'Kohinoor Devanagari', 'Arial', 'sans-serif'],
+        },
+        fontSize: {
+            xs: ['0.75rem', '1.125rem'],
+            sm: ['0.875rem', '1.3125rem'],
+            base: ['1rem', '1.5rem'],
+            lg: ['1.125rem', '1.625rem'],
+            xl: ['1.25rem', '1.75rem'],
+            '2xl': ['1.5rem', '2rem'],
+            '3xl': ['1.75rem', '2.25rem'],
+            '4xl': ['2.25rem', '2.875rem'],
+        },
+        fontWeight: { normal: '400', medium: '500', semibold: '600', bold: '700' },
+        borderRadius: { none: '0', sm: '2px', DEFAULT: '2px', full: '9999px' },
+        boxShadow: { none: 'none', pop: '0 8px 28px rgb(0 0 0 / 0.18)' },
         extend: {
-            colors: {
-                // Official Government of India & Maharashtra Color System
-                gov: {
-                    navy: '#1F3A6E',
-                    'navy-dark': '#11223F',
-                    'navy-light': '#284B8C',
-                    'navy-hover': '#16294E',
-                    saffron: '#FF9933',
-                    'saffron-dark': '#B45309',
-                    green: '#138808',
-                    'green-dark': '#0D6E06',
-                    'green-bg': '#E8F5E9',
-                    'green-border': '#A5D6A7',
-                    red: '#C53030',
-                    'red-bg': '#FEF2F2',
-                    amber: '#B45309',
-                    'amber-bg': '#FFFBEB',
-                    blue: '#1D4ED8',
-                    'blue-bg': '#EFF6FF',
-                    'blue-border': '#93C5FD',
-                    success: '#15803D',
-                    'success-bg': '#F0FDF4',
-                    // Module accent hues — used only to differentiate service cards
-                    'accent-sky': '#0284C7',
-                    'accent-indigo': '#4F46E5',
-                    'accent-teal': '#0D9488',
-                    'accent-violet': '#7C3AED',
-                    'accent-crimson': '#DC2626',
-                },
-                // Backward-compatible theme tokens mapped to official Gov colors
-                emerald: {
-                    deep: '#1F3A6E',   // Primary Gov Navy
-                    dark: '#11223F',   // Dark Gov Header Navy
-                    light: '#284B8C',  // Light Gov Navy
-                },
-                teal: {
-                    accent: '#138808', // National Health Green
-                    hover: '#0D6E06',
-                    soft: '#F0FDF4',
-                },
-                // Status Colors (WCAG 2.1 AAA Compliant)
-                status: {
-                    red: '#C53030',
-                    'red-bg': '#FEF2F2',
-                    yellow: '#B45309',
-                    'yellow-bg': '#FFFBEB',
-                    green: '#15803D',
-                    'green-bg': '#F0FDF4',
-                },
-                // Surfaces
-                bg: {
-                    page: '#F4F6FA',
-                    surface: '#FFFFFF',
-                    'surface-hover': '#F8FAFC',
-                    sidebar: '#11223F',
-                },
-                // Text
-                txt: {
-                    primary: '#0F172A',
-                    secondary: '#475569',
-                    muted: '#475569', // slate-600: 4.5:1 or better on the page grey and light tints (WCAG AA)
-                    onDark: '#FFFFFF',
-                    onDarkMuted: 'rgba(255, 255, 255, 0.85)',
-                },
-                // Borders
-                border: {
-                    subtle: '#CBD5E1',
-                    active: '#94A3B8',
-                },
-            },
-            fontFamily: {
-                sans: ['Noto Sans', 'Noto Sans Devanagari', 'Arial', 'Helvetica', 'sans-serif'],
-                mono: ['JetBrains Mono', 'Courier New', 'monospace'],
-            },
-            borderRadius: {
-                // NIC/GIGW portals are built from square bordered boxes. Anything
-                // above ~2px starts reading as a modern SaaS card rather than a
-                // government panel. 'full' is kept for genuine pills and avatars.
-                DEFAULT: '0px',
-                'none': '0px',
-                'sm': '0px',
-                'md': '2px',
-                'lg': '2px',
-                'xl': '2px',
-                '2xl': '2px',
-                '3xl': '2px',
-                'full': '9999px',
-            },
-            boxShadow: {
-                // Elevation is not a government-portal idiom — separation comes from
-                // a 1px rule. These stay defined (many files reference them) but are
-                // reduced to nothing so the whole app flattens at once.
-                'soft': 'none',
-                'card': 'none',
-                'elevated': 'none',
-                'sm': 'none',
-                DEFAULT: 'none',
-                'md': 'none',
-                'lg': 'none',
-                'xl': 'none',
-            },
+            maxWidth: { page: '84rem', text: '44rem' },
         },
     },
     plugins: [],

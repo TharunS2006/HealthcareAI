@@ -91,7 +91,7 @@ export function requirementsFor(input: RequirementInput): ResourceRequirements {
         bed = { ward: 'MATERNITY', reason: 'Obstetric case' };
         specialists.set('OBSTETRICS', 'Obstetric case');
         if (MATERNAL_BLEED.test(text) || input.priority === 'EMERGENCY') {
-            equipment.set('BLOOD_BANK', 'Obstetric emergency — blood must be available');
+            equipment.set('BLOOD_BANK', 'Obstetric emergency: blood must be available');
         }
         if (isUrgent) equipment.set('ULTRASOUND', 'Fetal and placental assessment');
     }
@@ -105,7 +105,7 @@ export function requirementsFor(input: RequirementInput): ResourceRequirements {
         equipment.set('OXYGEN', spo2 !== undefined ? `SpO2 ${spo2}% at referral` : 'Respiratory presentation');
     }
     if (criticalAirway) {
-        equipment.set('VENTILATOR', spo2 !== undefined && spo2 < 90 ? `SpO2 ${spo2}% — may need ventilation` : 'Airway may fail');
+        equipment.set('VENTILATOR', spo2 !== undefined && spo2 < 90 ? `SpO2 ${spo2}%, may need ventilation` : 'Airway may fail');
         equipment.set('OXYGEN', equipment.get('OXYGEN') ?? 'Airway at risk');
         specialists.set('ANAESTHESIA', 'Airway management');
         // An adult with a failing airway needs intensive care; a child or a

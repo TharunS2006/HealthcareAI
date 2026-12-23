@@ -139,7 +139,7 @@ const DB = await import('../lib/db');
 const V = await import('../lib/security/vault');
 // Sections 1–12 are a production build's rules: no shared evaluation copy (section 13 is the evaluation build's).
 V.setEvaluationCopiesForTests(false);
-const { SEED_PATIENTS } = await import('../lib/data/facilities');
+const SEED_PATIENTS = (await import('../lib/data/facilities')).seedPatients();
 const { openDB } = await import('idb');
 
 const PIN = '2468';
@@ -234,7 +234,7 @@ check('stock, facilities and the directory stay readable (public pages, no patie
 const { wraps } = await vaultDbRows();
 check('the key itself is stored nowhere — only a copy locked with the PIN', wraps.length === 1 && wraps[0].userId === MO.userId && !('key' in wraps[0]));
 const snapshot = (await DB.inspectStores(50)).find(s => s.name === 'patients')!;
-check('the Data Inspector shows the records decrypted, and says they are sealed', snapshot.sealed > 0 && snapshot.rows.some(r => (r as { name?: string }).name === after.name));
+check('the Data verification page shows the records decrypted, and says they are sealed', snapshot.sealed > 0 && snapshot.rows.some(r => (r as { name?: string }).name === after.name));
 
 print('\n3. RELOAD');
 await reload();
@@ -258,11 +258,11 @@ const nurseFirst = await V.openVaultForUser(NURSE, '1357', null);
 check('a new user at the facility, offline, cannot open it alone', nurseFirst.state === 'locked' && 'reason' in nurseFirst && nurseFirst.reason === 'not-enrolled');
 check('…and the lock screen is told why', V.vaultNeedsHelp(NURSE.userId) === 'not-enrolled');
 const wrongColleague = await V.openVaultWithColleague(MO.userId, '0000');
-check("a colleague's wrong PIN does not open it, and counts down", !wrongColleague.ok && /4 attempt/.test(wrongColleague.ok ? '' : wrongColleague.message));
+check("a colleague's wrong PIN does not open it, and counts down", !wrongColleague.ok && /4 tries/.test(wrongColleague.ok ? '' : wrongColleague.message));
 await reload();
 await V.openVaultForUser(NURSE, '1357', null);
 const afterReload = await V.openVaultWithColleague(MO.userId, '0000');
-check('…and a reload does not give the tries back', !afterReload.ok && /3 attempt/.test(afterReload.ok ? '' : afterReload.message), afterReload.ok ? '' : afterReload.message);
+check('…and a reload does not give the tries back', !afterReload.ok && /3 tries/.test(afterReload.ok ? '' : afterReload.message), afterReload.ok ? '' : afterReload.message);
 check('a colleague who has not used this device cannot', !(await V.openVaultWithColleague('u-anm-kothi', PIN)).ok);
 check("a colleague's right PIN opens it", (await V.openVaultWithColleague(MO.userId, PIN)).ok && V.vaultState() === 'unlocked');
 await new Promise(res => setTimeout(res, 50));
@@ -334,7 +334,7 @@ check('a queued change that will not open is marked so, beside its ciphertext, a
 check('…and its upload status is unknown, never "uploaded"', (await uploadStatusOf('REFERRAL', 'REF-BROKEN')) === 'UNKNOWN');
 check('…nor counted in the "waiting to upload" figure', (await DB.getSyncQueueDepth()) === overviewAfter.pending + overviewAfter.blocked);
 await rawPut('queue', { ...sealed, id: 'q-broken' });
-check('a restore leaves a held record that will not open as it is', !(await DB.restoreQueueEntry({ id: 'q-broken', facilityId: 'phc-bhamragad' } as never)) && (await raw('queue', 'q-broken'))?._ct === sealed._ct);
+check('a restore leaves a held record that will not open as it is', !(await DB.restoreFacilityRecord('queue', { id: 'q-broken', facilityId: 'phc-bhamragad' } as never, async () => true)) && (await raw('queue', 'q-broken'))?._ct === sealed._ct);
 {
     const d = await openDB('nalammesh-rural-db');
     await d.delete('syncQueue', 'referral:REF-BROKEN');
@@ -609,7 +609,7 @@ check('the device moves on as before: a district officer starts it over, then th
 
 print('\n14. LOCKED ARRIVALS');
 const { useReferralStore } = await import('../stores/referralStore');
-const { SEED_REFERRALS } = await import('../lib/data/referralSeed');
+const SEED_REFERRALS = (await import('../lib/data/referralSeed')).seedReferrals();
 const { REFERRALS_PUSHED_KEY } = await import('../lib/sync/syncPoints');
 const seedReferral = SEED_REFERRALS.find(r => r.timeline.length > 0)!;
 // Accepted here while the relay was out of reach: one step more than the mesh has.

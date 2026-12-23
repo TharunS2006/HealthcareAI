@@ -22,7 +22,7 @@ import type { NotificationRecord, ReferralEvent } from '@/types/referral';
 import type { FacilityResources, MaintenanceTicket, WardType } from '@/types/resources';
 import type { StaffUser } from '@/lib/auth/users';
 import { SEED_USERS } from '@/lib/auth/users';
-import { SEED_REFERRALS, SEED_NOTIFICATIONS } from '@/lib/data/referralSeed';
+import { seedReferrals, seedNotifications } from '@/lib/data/referralSeed';
 import { SEED_RESOURCES, SEED_MAINTENANCE } from '@/lib/data/resources';
 import { RETIRED_FACILITY_IDS, remapRetiredFacilityIds } from '@/lib/data/facilityIds';
 import { PLACE_NAME_STORES, restorePlaceNames } from '@/lib/data/placeNames';
@@ -43,6 +43,7 @@ import {
 } from '@/lib/security/vault';
 import { isDistrictWide, type StaffRole } from '@/lib/auth/permissions';
 import { forgetSyncPoints } from '@/lib/sync/syncPoints';
+import { changeStamp } from '@/lib/sync/clock';
 
 /** Seeded accounts as they were before the demo moved to Sangamner (2026-10-22). */
 const OLD_SEED_STAFF: Record<string, { staffId: string; name: string }> = {
@@ -61,12 +62,15 @@ import { PRODUCTION } from '@/lib/config/mode';
 import { normalizeReferral } from '@/lib/referrals/workflow';
 import { v4 as uuidv4 } from 'uuid';
 import { logger } from '@/lib/logger';
+import { sayNow } from '@/lib/hooks/useSay';
 import { retry } from '@/lib/utils/retry';
 import {
-    SEED_PATIENTS,
+    seedPatients,
+    demoSeedProblem,
     SEED_QUEUE,
     SEED_MEDICINES,
     SEED_DIAGNOSTICS,
+    SEED_APPOINTMENTS,
     FACILITY_NETWORK
 } from '@/lib/data/facilities';
 
@@ -201,7 +205,11 @@ const FACILITY_REFERENCING_STORES = [
     'syncQueue', 'notifications', 'users', 'maintenanceLog',
 ] as const;
 
-const SUPERSEDED_MESSAGE = 'NalamMesh was updated in another tab. Reload this page to keep working.';
+const supersededMessage = () => sayNow(
+    'NalamMesh was updated in another tab. Reload this page to keep working.',
+    'NalamMesh दूसरे टैब में अपडेट हुआ है। काम जारी रखने के लिए यह पृष्ठ फिर से खोलें।',
+    'NalamMesh दुसऱ्या टॅबमध्ये अद्ययावत झाले आहे. काम सुरू ठेवण्यासाठी हे पान पुन्हा उघडा.'
+);
 
 /** This page's one connection, open or opening. */
 let dbPromise: Promise<IDBPDatabase<NalamMeshDB>> | null = null;
@@ -223,7 +231,7 @@ export class DatabaseError extends Error {
  * left open — and a connection left open blocks the next upgrade.
  */
 export async function getDB(): Promise<IDBPDatabase<NalamMeshDB>> {
-    if (superseded) throw new DatabaseError(SUPERSEDED_MESSAGE);
+    if (superseded) throw new DatabaseError(supersededMessage());
     if (!dbPromise) {
         dbPromise = openDatabase().catch((error: unknown) => {
             dbPromise = null; // the next call tries again
@@ -273,7 +281,11 @@ function openDatabase(): Promise<IDBPDatabase<NalamMeshDB>> {
                 // It carries on by itself once that tab closes or reloads.
                 blocked() {
                     logger.warn('IndexedDB upgrade waiting for another NalamMesh tab');
-                    toast.error('NalamMesh is open in another tab on an older version. Close or reload that tab to continue.', {
+                    toast.error(sayNow(
+                        'NalamMesh is open in another tab on an older version. Close or reload that tab to continue.',
+                        'NalamMesh दूसरे टैब में पुराने संस्करण पर खुला है। जारी रखने के लिए वह टैब बंद करें या फिर से खोलें।',
+                        'NalamMesh दुसऱ्या टॅबमध्ये जुन्या आवृत्तीत उघडे आहे. पुढे जाण्यासाठी तो टॅब बंद करा किंवा पुन्हा उघडा.'
+                    ), {
                         id: 'db-blocked',
                         duration: 15000,
                     });
@@ -283,7 +295,7 @@ function openDatabase(): Promise<IDBPDatabase<NalamMeshDB>> {
                     (event.target as IDBDatabase).close();
                     superseded = true;
                     dbPromise = null;
-                    toast.error(SUPERSEDED_MESSAGE, { id: 'db-superseded', duration: Infinity });
+                    toast.error(supersededMessage(), { id: 'db-superseded', duration: Infinity });
                 },
                 // Closed by the browser (site data cleared, storage failure): reopen on next use.
                 terminated() {
@@ -428,9 +440,13 @@ async function upgradeDatabase(
             cursor = await cursor.continue();
         }
         const patientStore = tx.objectStore('patients');
-        for (const seed of SEED_PATIENTS) {
-            const existing = await patientStore.get(seed.id);
-            await patientStore.put(existing ? { ...existing, registeredAtFacilityId: existing.registeredAtFacilityId ?? seed.registeredAtFacilityId } : seed);
+        // The demo patients only where this build carries the demo — never in
+        // production, where they would join real records.
+        if (demoRecordsFit()) {
+            for (const seed of seedPatients()) {
+                const existing = await patientStore.get(seed.id);
+                await patientStore.put(existing ? { ...existing, registeredAtFacilityId: existing.registeredAtFacilityId ?? seed.registeredAtFacilityId } : seed);
+            }
         }
         // Other pre-v5 patients: from their first referral, else
         // their latest visit. With neither, left unset rather than
@@ -447,9 +463,9 @@ async function upgradeDatabase(
             }
             pc = await pc.continue();
         }
-        if (!PRODUCTION) {
-            for (const r of SEED_REFERRALS) await refStore.put(r);
-            for (const n of SEED_NOTIFICATIONS) await tx.objectStore('notifications').put(n);
+        if (demoRecordsFit()) {
+            for (const r of seedReferrals()) await refStore.put(r);
+            for (const n of seedNotifications()) await tx.objectStore('notifications').put(n);
         }
     }
 
@@ -495,17 +511,52 @@ async function retireFacilityIds(tx: UpgradeTransaction, replaceFacilityList: bo
     }
 }
 
+/** This page has said once why it seeds no demonstration records. */
+let demoSkipLogged = false;
+
+/**
+ * Whether this build seeds the demonstration records. Never in production.
+ * In an evaluation build whose facility list lacks the demo facilities (another
+ * district's config), the device gets its facility list and the demo accounts,
+ * no demo patients or referrals, and one warning — not a database that throws
+ * on every open.
+ */
+function demoRecordsFit(): boolean {
+    if (PRODUCTION) return false;
+    const problem = demoSeedProblem();
+    if (problem && !demoSkipLogged) {
+        demoSkipLogged = true;
+        logger.warn('Evaluation build: demonstration records not seeded', {
+            reason: problem,
+            seeded: 'the facility list and the demo accounts; accounts posted at the missing facilities name a facility this list does not have',
+        });
+    }
+    return !problem;
+}
+
+/**
+ * Put each facility in this build's list that the device does not hold yet,
+ * on every open — so a rebuild that adds a facility reaches devices already
+ * installed. A stored entry is never overwritten: it may carry the Super
+ * Admin's edit. Needs no version change.
+ */
+async function addMissingFacilities(db: IDBPDatabase<NalamMeshDB>): Promise<void> {
+    const tx = db.transaction('facilities', 'readwrite');
+    const stored = new Set(await tx.store.getAllKeys());
+    const missing = FACILITY_NETWORK.filter(f => !stored.has(f.id));
+    await Promise.all(missing.map(f => tx.store.put(f)));
+    await tx.done;
+    if (missing.length > 0 && stored.size > 0) logger.info('Facilities added from this build', { ids: missing.map(f => f.id) });
+}
+
 /** Seed what is missing: everything on a fresh device, reference data on an upgraded one. */
 async function seedDatabase(db: IDBPDatabase<NalamMeshDB>): Promise<void> {
+    await addMissingFacilities(db);
+
     // A production build starts with the facility list and nothing else: no
     // fictional patients, referrals or stock, and no demo accounts on the
     // public PIN (lib/config/mode.ts). Staff come from the relay's directory.
     if (PRODUCTION) {
-        if ((await db.count('facilities')) === 0) {
-            const tx = db.transaction('facilities', 'readwrite');
-            await Promise.all(FACILITY_NETWORK.map(f => tx.store.put(f)));
-            await tx.done;
-        }
         // An evaluation build served at this address before seeded its demo
         // roster here, with the public PIN's hash, beside any account made on
         // the evaluation relay, with whatever PIN someone chose there. A
@@ -514,8 +565,8 @@ async function seedDatabase(db: IDBPDatabase<NalamMeshDB>): Promise<void> {
         // one: its accounts' ids come from the Super Admin's screen, or are the
         // bootstrap admin's): the whole directory goes, once, and the
         // production relay sends the real one at the next sign-in.
-        const demo = new Set(SEED_USERS.map(u => u.id));
-        if ((await db.getAllKeys('users')).some(id => demo.has(String(id)))) {
+        const demoAccounts = new Set(SEED_USERS.map(u => u.id));
+        if ((await db.getAllKeys('users')).some(id => demoAccounts.has(String(id)))) {
             const tx = db.transaction('users', 'readwrite');
             await tx.store.clear();
             await tx.done;
@@ -524,21 +575,22 @@ async function seedDatabase(db: IDBPDatabase<NalamMeshDB>): Promise<void> {
     }
 
     // Auto-seed if empty
+    const demo = demoRecordsFit();
     const patientCount = await db.count('patients');
-    if (patientCount === 0) {
+    if (demo && patientCount === 0) {
         const tx = db.transaction(
-            ['patients', 'referrals', 'queue', 'facilities', 'medicineStock', 'diagnostics', 'notifications'],
+            ['patients', 'referrals', 'queue', 'medicineStock', 'diagnostics', 'appointments', 'notifications'],
             'readwrite'
         );
 
         await Promise.all([
-            ...SEED_PATIENTS.map(p => tx.objectStore('patients').put(p)),
-            ...SEED_REFERRALS.map(r => tx.objectStore('referrals').put(r)),
+            ...seedPatients().map(p => tx.objectStore('patients').put(p)),
+            ...seedReferrals().map(r => tx.objectStore('referrals').put(r)),
             ...SEED_QUEUE.map(q => tx.objectStore('queue').put(q)),
-            ...FACILITY_NETWORK.map(f => tx.objectStore('facilities').put(f)),
             ...SEED_MEDICINES.map(m => tx.objectStore('medicineStock').put(m)),
             ...SEED_DIAGNOSTICS.map(d => tx.objectStore('diagnostics').put(d)),
-            ...SEED_NOTIFICATIONS.map(n => tx.objectStore('notifications').put(n)),
+            ...SEED_APPOINTMENTS.map(a => tx.objectStore('appointments').put(a)),
+            ...seedNotifications().map(n => tx.objectStore('notifications').put(n)),
         ]);
         await tx.done;
         logger.info('Database seeded with authentic Maharashtra healthcare dataset');
@@ -570,7 +622,7 @@ async function seedDatabase(db: IDBPDatabase<NalamMeshDB>): Promise<void> {
         }
         await tx.done;
     }
-    if ((await db.count('facilityResources')) === 0) {
+    if (demo && (await db.count('facilityResources')) === 0) {
         const tx = db.transaction(['facilityResources', 'maintenanceLog'], 'readwrite');
         await Promise.all([
             ...SEED_RESOURCES.map(r => tx.objectStore('facilityResources').put(r)),
@@ -775,7 +827,7 @@ async function updateRows<S extends Store>(
         await tx.done;
         left = raced;
     }
-    if (left.length > 0) throw new DatabaseError(`${store} ${left.join(', ')} kept changing — not updated`);
+    if (left.length > 0) throw new DatabaseError(`${store} ${left.join(', ')} kept changing and was not updated`);
     return written;
 }
 
@@ -788,15 +840,15 @@ async function updateRows<S extends Store>(
  * Resolves to the copy it replaced (undefined: there was none), or null when
  * it left the record as it is.
  */
-async function restoreIfStill<S extends 'queue' | 'appointments' | 'medicineStock'>(
+async function restoreIfStill<S extends FacilityRecordStore>(
     store: S,
+    key: string,
     record: Value<S>,
     wanted: (current: Value<S> | undefined) => Promise<boolean>,
 ): Promise<{ replaced: Value<S> | undefined } | null> {
-    const id = (record as { id: string }).id;
     for (let attempt = 0; attempt < 3; attempt++) {
         const db = await getDB();
-        const raw = await db.get(store, id);
+        const raw = await db.get(store, key);
         let current: Value<S> | undefined;
         try {
             current = raw === undefined ? undefined : await unseal(store, raw);
@@ -807,7 +859,7 @@ async function restoreIfStill<S extends 'queue' | 'appointments' | 'medicineStoc
         if (!(await wanted(current))) return null;
         const row = await seal(store, record);
         const tx = db.transaction(store, 'readwrite');
-        const now = await tx.store.get(id);
+        const now = await tx.store.get(key);
         const same = sameRow(now, raw);
         if (same) await tx.store.put(row);
         await tx.done;
@@ -1021,7 +1073,9 @@ function auditReferralEvent(ref: ReferralRecord, event: ReferralEvent): Promise<
                 from: ref.fromFacilityId,
                 to: ref.toFacilityId,
                 priority: ref.priority,
-                ...(event.note ? { note: event.note.slice(0, 140) } : {}),
+                // The length only, as for comments: a note is free text — rejection
+                // detail, onward-referral reasons — and can name or describe the patient.
+                ...(event.note ? { noteLength: event.note.length } : {}),
             },
         },
         {
@@ -1119,8 +1173,8 @@ export async function getUsers(): Promise<StaffUser[]> {
  * the exception (see saveReferral), because each one carries its own actor.
  */
 export async function storeFromMesh(
-    store: 'users' | 'facilityResources' | 'maintenanceLog',
-    row: StaffUser | FacilityResources | MaintenanceTicket
+    store: 'users' | 'facilityResources' | 'maintenanceLog' | 'facilities',
+    row: StaffUser | FacilityResources | MaintenanceTicket | Facility
 ): Promise<void> {
     const db = await getDB();
     // The union is narrowed by the store name at every call site.
@@ -1151,6 +1205,7 @@ export async function saveResources(resources: FacilityResources, change: string
     const db = await getDB();
     const existing = await db.get('facilityResources', resources.facilityId);
     await db.put('facilityResources', resources);
+    facilityRecordSaved('resource', resources);
     await logAudit('RESOURCES', resources.facilityId, change, {
         ...(existing ? { before: summariseResources(existing) } : {}),
         after: summariseResources(resources),
@@ -1182,17 +1237,18 @@ export async function adjustOccupancy(
     const stored: FacilityResources | undefined = await db.get('facilityResources', facilityId);
     // Only a bed report the facility filed: never a demonstration figure standing in for one.
     const res = stored;
-    if (!res) throw new DatabaseError(`No bed report on this device for ${facilityId} — bed count not changed`);
+    if (!res) throw new DatabaseError(sayNow('Beds not reported by this facility. The count was not changed.', 'इस केंद्र से बिस्तरों की सूचना प्राप्त नहीं। संख्या नहीं बदली गई।', 'या संस्थेकडून खाटांची माहिती प्राप्त नाही. संख्या बदलली नाही.'));
     const line = res.wards.find(w => w.ward === ward);
-    if (!line) throw new DatabaseError(`${facilityId} has no ${ward} ward — bed count not changed`);
+    if (!line) throw new DatabaseError(sayNow('Ward not available at this facility. The count was not changed.', 'यह वार्ड इस केंद्र में नहीं है। संख्या नहीं बदली गई।', 'हा विभाग या संस्थेत नाही. संख्या बदलली नाही.'));
     const before = line.occupied;
     const next: FacilityResources = {
         ...res,
         wards: res.wards.map(w => (w.ward === ward ? { ...w, occupied: Math.max(0, w.occupied + delta) } : w)),
-        updatedAt: new Date().toISOString(),
+        updatedAt: changeStamp(),
         updatedBy: actor.actorName ?? actor.actorId,
     };
     await db.put('facilityResources', next);
+    facilityRecordSaved('resource', next);
     await logAudit('RESOURCES', facilityId, delta > 0 ? 'ADMISSION → BED OCCUPIED' : 'DISCHARGE → BED FREED', {
         before: { ward, occupied: before },
         after: { ward, occupied: Math.max(0, before + delta), referral: referralId },
@@ -1210,6 +1266,7 @@ export async function saveMaintenanceTicket(ticket: MaintenanceTicket, change: s
     const db = await getDB();
     const existing = await db.get('maintenanceLog', ticket.id);
     await db.put('maintenanceLog', ticket);
+    facilityRecordSaved('ticket', ticket);
     await logAudit('MAINTENANCE', ticket.id, change, {
         ...(existing ? { before: { status: existing.status } } : {}),
         after: {
@@ -1219,6 +1276,125 @@ export async function saveMaintenanceTicket(ticket: MaintenanceTicket, change: s
             status: ticket.status,
         },
     });
+}
+
+// -------------------------------------------------------------
+// Facility working records: queue tokens, appointments, stock lines,
+// diagnostic orders, maintenance tickets and the facility's bed/equipment report
+// -------------------------------------------------------------
+// A lost phone must not take the day's queue, the stock register, the lab
+// orders and the bed report with it. Each save (here and in the
+// resource/maintenance and diagnostics sections) reports the record to a
+// listener — the upload outbox (lib/sync/outbox.ts), which registers itself at
+// app start. A listener rather than an import, so this module keeps no
+// dependency on the network code and a save can never wait on, or fail with, it.
+
+export type FacilityRecordKind = 'queue' | 'appointment' | 'stock' | 'diagnostic' | 'ticket' | 'resource';
+export type FacilityWorkingRecord =
+    | QueueEntry
+    | Appointment
+    | MedicineStockItem
+    | DiagnosticOrder
+    | MaintenanceTicket
+    | FacilityResources;
+type FacilityRecordListener = (kind: FacilityRecordKind, record: FacilityWorkingRecord) => void;
+
+let facilityRecordListener: FacilityRecordListener | null = null;
+
+/** Register the one listener told of every saved facility record. Returns an unregister function. */
+export function onFacilityRecordSaved(listener: FacilityRecordListener): () => void {
+    facilityRecordListener = listener;
+    return () => {
+        if (facilityRecordListener === listener) facilityRecordListener = null;
+    };
+}
+
+function facilityRecordSaved(kind: FacilityRecordKind, record: FacilityWorkingRecord): void {
+    try {
+        facilityRecordListener?.(kind, record);
+    } catch (err) {
+        // The record is saved; only its upload was not queued.
+        console.warn('[db] facility record listener failed:', err);
+    }
+}
+
+const FACILITY_RECORD_STORE = {
+    queue: 'queue',
+    appointment: 'appointments',
+    stock: 'medicineStock',
+    diagnostic: 'diagnostics',
+    ticket: 'maintenanceLog',
+    resource: 'facilityResources',
+} as const;
+type FacilityRecordStore = (typeof FACILITY_RECORD_STORE)[FacilityRecordKind];
+
+/**
+ * The id a facility record is known by on this device, in the outbox and at
+ * the district service. A facility's bed/equipment report has no id of its own:
+ * there is one per facility, stored under the facility's id.
+ */
+export function facilityRecordKey(kind: FacilityRecordKind, record: FacilityWorkingRecord): string {
+    if (!record || typeof record !== 'object') return '';
+    const key = kind === 'resource' ? record.facilityId : (record as { id?: unknown }).id;
+    return typeof key === 'string' ? key : '';
+}
+
+/** The records of one kind this device holds for a facility. */
+export async function facilityRecordsHeld(kind: FacilityRecordKind, facilityId: string): Promise<FacilityWorkingRecord[]> {
+    const rows = (await readAll(FACILITY_RECORD_STORE[kind])) as FacilityWorkingRecord[];
+    return rows.filter(record => record.facilityId === facilityId);
+}
+
+/** Whether this device holds no queue token at all: a new or replacement device. Readable while the records are locked. */
+export async function holdsNoQueue(): Promise<boolean> {
+    return (await (await getDB()).count('queue')) === 0;
+}
+
+/**
+ * Store a record restored from the district service, if `wanted` still holds
+ * for the copy this device has at that moment; by default, only when it has
+ * none. Not reported to the listener (it came from the service, so uploading it
+ * again would be a loop), and audited as a restore, not as someone's change: nobody
+ * booked, counted or reported anything on this device. Queue tokens and lab
+ * orders are not audited when saved here either. Resolves to whether it was stored.
+ */
+export async function restoreFacilityRecord(
+    kind: FacilityRecordKind,
+    record: FacilityWorkingRecord,
+    wanted: (current: FacilityWorkingRecord | undefined) => Promise<boolean> = async current => current === undefined,
+): Promise<boolean> {
+    const key = facilityRecordKey(kind, record);
+    if (!key) return false;
+    const store = FACILITY_RECORD_STORE[kind];
+    const done = await restoreIfStill(store, key, record as Value<typeof store>, wanted as (current: Value<typeof store> | undefined) => Promise<boolean>);
+    if (!done) return false;
+    const entry = restoreAudit(kind, record, done.replaced as FacilityWorkingRecord | undefined);
+    if (entry) await logAudit(entry.entity, key, 'RESTORED FROM DISTRICT', entry.values);
+    return true;
+}
+
+function restoreAudit(kind: FacilityRecordKind, record: FacilityWorkingRecord, replaced: FacilityWorkingRecord | undefined) {
+    if (kind === 'appointment') {
+        return { entity: 'APPOINTMENT' as const, values: { after: { status: (record as Appointment).status } } };
+    }
+    if (kind === 'stock') {
+        const line = (m: MedicineStockItem) => ({ name: m.name, stock: m.currentStock, status: m.status });
+        return {
+            entity: 'MEDICINE' as const,
+            values: { ...(replaced ? { before: line(replaced as MedicineStockItem) } : {}), after: line(record as MedicineStockItem) },
+        };
+    }
+    if (kind === 'ticket') {
+        const { facilityId, status } = record as MaintenanceTicket;
+        return { entity: 'MAINTENANCE' as const, values: { after: { facility: facilityId, status } } };
+    }
+    if (kind === 'resource') {
+        return {
+            entity: 'RESOURCES' as const,
+            values: { ...(replaced ? { before: summariseResources(replaced as FacilityResources) } : {}), after: summariseResources(record as FacilityResources) },
+        };
+    }
+    return null;
 }
 
 // -------------------------------------------------------------
@@ -1234,21 +1410,10 @@ export async function getAppointment(id: string): Promise<Appointment | undefine
     return readOne('appointments', id);
 }
 
-/**
- * Store an appointment restored from the district service — audited as a
- * restore, not a booking — if `wanted` still holds for the copy stored here.
- * Resolves to whether it was stored.
- */
-export async function restoreAppointment(appt: Appointment, wanted: (current: Appointment | undefined) => Promise<boolean> = async () => true): Promise<boolean> {
-    const done = await restoreIfStill('appointments', appt, wanted);
-    if (!done) return false;
-    await logAudit('APPOINTMENT', appt.id, 'RESTORED FROM DISTRICT', { after: { status: appt.status } });
-    return true;
-}
-
 /** Persist a citizen booking and record it in the audit trail. */
 export async function saveAppointment(appt: Appointment): Promise<void> {
     await writeOne('appointments', appt);
+    facilityRecordSaved('appointment', appt);
     await logAudit('APPOINTMENT', appt.id, 'BOOK', {
         after: { facility: appt.facilityName, date: appt.requestedDate, slot: appt.slot, dept: appt.department },
     });
@@ -1265,7 +1430,7 @@ export async function updateAppointmentStatus(
     patch?: { tokenId?: string }
 ): Promise<Appointment> {
     let previousStatus: Appointment['status'] | undefined;
-    const at = new Date().toISOString();
+    const at = changeStamp();
     const written = await updateRows('appointments', [id], appt => {
         previousStatus = appt.status;
         return { ...appt, status, ...(patch?.tokenId ? { tokenId: patch.tokenId } : {}), updatedAt: at };
@@ -1274,8 +1439,9 @@ export async function updateAppointmentStatus(
     // Throw on missing, like the referral/queue mutations: a booking that silently fails
     // to change must not read as confirmed/checked-in on screen while stored otherwise.
     if (!appt) {
-        throw new DatabaseError(`Appointment ${id} not found — status not updated to ${status}`);
+        throw new DatabaseError(`Appointment ${id} was not found, so its status was not changed to ${status}`);
     }
+    facilityRecordSaved('appointment', appt);
     await logAudit('APPOINTMENT', id, `STATUS → ${status}`, {
         before: { status: previousStatus },
         after: { status, ...(patch?.tokenId ? { token: patch.tokenId } : {}) },
@@ -1300,11 +1466,7 @@ export async function getQueueEntry(id: string): Promise<QueueEntry | undefined>
 /** Persist one OPD queue token. */
 export async function saveQueueEntry(entry: QueueEntry): Promise<void> {
     await writeOne('queue', entry);
-}
-
-/** Store a queue token restored from the district service, if `wanted` still holds for the copy stored here. */
-export async function restoreQueueEntry(entry: QueueEntry, wanted: (current: QueueEntry | undefined) => Promise<boolean> = async () => true): Promise<boolean> {
-    return Boolean(await restoreIfStill('queue', entry, wanted));
+    facilityRecordSaved('queue', entry);
 }
 
 /**
@@ -1329,15 +1491,16 @@ export async function updateQueueStatus(
             ...(doctor ? { consultingDoctor: doctor } : {}),
             ...(status === 'IN_CONSULTATION' ? { calledAt: at } : {}),
             ...(status === 'COMPLETED' ? { completedAt: at } : {}),
-            updatedAt: at,
+            updatedAt: changeStamp(),
         };
     });
     const q = written.get(id);
     // Throw rather than return quietly: a token silently failing to move means the board and
     // the stored queue disagree about who has been seen.
     if (!q) {
-        throw new DatabaseError(`Queue entry ${id} not found — status not updated to ${status}`);
+        throw new DatabaseError(`Queue entry ${id} was not found, so its status was not changed to ${status}`);
     }
+    facilityRecordSaved('queue', q);
     // Token number only, never the patient's name: the audit store is a separate,
     // DHO-readable surface, and entityId already resolves to the queue record that
     // holds the identity. Copying PII across widens exposure for no added traceability.
@@ -1364,21 +1527,6 @@ export async function getMedicine(id: string): Promise<MedicineStockItem | undef
 }
 
 /**
- * Store a stock line restored from the district service. Audited as a restore,
- * not as a count: nobody counted anything on this device.
- */
-export async function restoreMedicine(medicine: MedicineStockItem, wanted: (current: MedicineStockItem | undefined) => Promise<boolean> = async () => true): Promise<boolean> {
-    const done = await restoreIfStill('medicineStock', medicine, wanted);
-    if (!done) return false;
-    const existing = done.replaced;
-    await logAudit('MEDICINE', medicine.id, 'RESTORED FROM DISTRICT', {
-        ...(existing ? { before: { stock: existing.currentStock, status: existing.status } } : {}),
-        after: { name: medicine.name, stock: medicine.currentStock, status: medicine.status },
-    });
-    return true;
-}
-
-/**
  * Upsert a medicine stock line, auditing the quantity change.
  *
  * Reads the existing row first so the audit entry can record the before/after
@@ -1388,6 +1536,7 @@ export async function saveMedicine(medicine: MedicineStockItem): Promise<void> {
     const db = await getDB();
     const existing = await db.get('medicineStock', medicine.id);
     await db.put('medicineStock', medicine);
+    facilityRecordSaved('stock', medicine);
     await logAudit('MEDICINE', medicine.id, existing ? 'STOCK_UPDATE' : 'STOCK_CREATE', {
         ...(existing ? { before: { stock: existing.currentStock, status: existing.status } } : {}),
         after: { name: medicine.name, stock: medicine.currentStock, status: medicine.status },
@@ -1402,26 +1551,39 @@ export async function getAllDiagnostics(): Promise<DiagnosticOrder[]> {
 /** Persist a diagnostic order or its result. */
 export async function saveDiagnostic(diagnostic: DiagnosticOrder): Promise<void> {
     await writeOne('diagnostics', diagnostic);
+    facilityRecordSaved('diagnostic', diagnostic);
 }
 
 // -------------------------------------------------------------
 // Facilities
 // -------------------------------------------------------------
 
+/**
+ * The directory in its own order, district hospital down to Sub-Centre. The
+ * store returns rows by id, which would reshuffle a list already on screen.
+ */
 export async function getAllFacilities(): Promise<Facility[]> {
     const db = await getDB();
     const facs = await db.getAll('facilities');
-    return facs.length > 0 ? facs : FACILITY_NETWORK;
+    if (facs.length === 0) return FACILITY_NETWORK;
+    const place = new Map(FACILITY_NETWORK.map((f, i) => [f.id, i]));
+    const placeOf = (f: Facility) => place.get(f.id) ?? FACILITY_NETWORK.length;
+    return facs.sort((a, b) => placeOf(a) - placeOf(b));
 }
 
-/** Super Admin edits to a facility's directory entry. */
+/**
+ * This device's copy of a facility entry the Super Admin changed here and the
+ * relay accepted (stores/facilityStore.ts) — audited here, because this
+ * device's user made the change. Entries changed elsewhere arrive through
+ * storeFromMesh and are not.
+ */
 export async function saveFacility(facility: Facility): Promise<void> {
     const db = await getDB();
     const existing = await db.get('facilities', facility.id);
     await db.put('facilities', facility);
     await logAudit('FACILITY', facility.id, existing ? 'UPDATE' : 'CREATE', {
-        ...(existing ? { before: { name: existing.name, contact: existing.contact, online: existing.isOnline } } : {}),
-        after: { name: facility.name, contact: facility.contact, online: facility.isOnline },
+        ...(existing ? { before: { name: existing.name, contact: existing.contact, online: existing.isOnline, retired: Boolean(existing.retired) } } : {}),
+        after: { name: facility.name, contact: facility.contact, online: facility.isOnline, retired: Boolean(facility.retired) },
     });
 }
 
@@ -1546,14 +1708,12 @@ const DEMONSTRATION_STORES = ['medicineStock', 'facilityResources', 'maintenance
 
 /**
  * What stops this device being started over: records waiting to upload, which
- * exist nowhere else, and — in a production build, which seeds none — lab
- * orders, which this app does not upload. Counted without opening anything,
- * so it works while the records are locked.
+ * exist nowhere else. Counted without opening anything, so it works while the
+ * records are locked.
  */
-export async function startOverBlockers(): Promise<{ waiting: number; labOrders: number }> {
+export async function startOverBlockers(): Promise<{ waiting: number }> {
     const db = await getDB();
-    const [queued, labOrders] = await Promise.all([db.getAll('syncQueue'), PRODUCTION ? db.count('diagnostics') : Promise.resolve(0)]);
-    return { waiting: waitingRows(queued), labOrders };
+    return { waiting: waitingRows(await db.getAll('syncQueue')) };
 }
 
 /**
@@ -1575,8 +1735,8 @@ export interface StartOverUser extends VaultUser {
 
 /** Why this device cannot be started over for a user now. */
 export type StartOverRefusal =
-    /** Records not yet at the district service, or lab orders kept only here. */
-    | { kind: 'waiting'; waiting: number; labOrders: number }
+    /** Records not yet at the district service. */
+    | { kind: 'waiting'; waiting: number }
     /** The device belongs to another facility: a district officer moves it. */
     | { kind: 'other-facility'; facilityId: string }
     /** A colleague posted here can still open the records. */
@@ -1608,8 +1768,8 @@ export async function startOverCheck(user: StartOverUser): Promise<StartOverRefu
             .map(u => u.name);
         if (names.length > 0) return { kind: 'colleague', names };
     }
-    const { waiting, labOrders } = await startOverBlockers();
-    if (waiting > 0 || labOrders > 0) return { kind: 'waiting', waiting, labOrders };
+    const { waiting } = await startOverBlockers();
+    if (waiting > 0) return { kind: 'waiting', waiting };
     return null;
 }
 
@@ -1638,10 +1798,9 @@ export async function startDeviceOver(user: StartOverUser, pin: string): Promise
         const db = await getDB();
         const tx = db.transaction([...SEALED_STORES, ...DEMONSTRATION_STORES, 'users'], 'readwrite');
         const waiting = demonstration ? 0 : waitingRows(await tx.objectStore('syncQueue').getAll());
-        const labOrders = PRODUCTION && !demonstration ? await tx.objectStore('diagnostics').count() : 0;
-        if (waiting > 0 || labOrders > 0) {
+        if (waiting > 0) {
             await tx.done;
-            return { ok: false as const, refusal: { kind: 'waiting' as const, waiting, labOrders } };
+            return { ok: false as const, refusal: { kind: 'waiting' as const, waiting } };
         }
         await Promise.all(SEALED_STORES.map(store => tx.objectStore(store).clear()));
         // The evaluation build's stock, bed reports and maintenance tickets are
@@ -1686,30 +1845,36 @@ export async function clearAllPatients(): Promise<void> {
  * Restore every store to its seeded state in a single transaction.
  *
  * Wired to the mesh `data:reset` broadcast so a demo can be returned to a known
- * starting point across all connected devices at once.
+ * starting point across all connected devices at once. Where this build's
+ * facility list lacks the demo facilities, the seeded state is the facility
+ * list and the demo accounts only (demoRecordsFit).
  */
 export async function resetToDefaultSeed(): Promise<void> {
     // Replaces everything on the device with the demonstration data — never in
     // a production build, where it would destroy real records.
     if (PRODUCTION) throw new Error('Resetting to demonstration data is not available in a production build');
     const db = await getDB();
+    const demo = demoRecordsFit();
     const stores = [
         'patients', 'referrals', 'queue', 'facilities', 'medicineStock', 'diagnostics',
-        'notifications', 'users', 'facilityResources', 'maintenanceLog',
+        'appointments', 'notifications', 'users', 'facilityResources', 'maintenanceLog',
     ] as const;
     const tx = db.transaction([...stores], 'readwrite');
     await Promise.all(stores.map(name => tx.objectStore(name).clear()));
     await Promise.all([
-        ...SEED_PATIENTS.map(p => tx.objectStore('patients').put(p)),
-        ...SEED_REFERRALS.map(r => tx.objectStore('referrals').put(r)),
-        ...SEED_QUEUE.map(q => tx.objectStore('queue').put(q)),
         ...FACILITY_NETWORK.map(f => tx.objectStore('facilities').put(f)),
-        ...SEED_MEDICINES.map(m => tx.objectStore('medicineStock').put(m)),
-        ...SEED_DIAGNOSTICS.map(d => tx.objectStore('diagnostics').put(d)),
-        ...SEED_NOTIFICATIONS.map(n => tx.objectStore('notifications').put(n)),
         ...SEED_USERS.map(u => tx.objectStore('users').put(u)),
-        ...SEED_RESOURCES.map(r => tx.objectStore('facilityResources').put(r)),
-        ...SEED_MAINTENANCE.map(m => tx.objectStore('maintenanceLog').put(m)),
+        ...(demo ? [
+            ...seedPatients().map(p => tx.objectStore('patients').put(p)),
+            ...seedReferrals().map(r => tx.objectStore('referrals').put(r)),
+            ...SEED_QUEUE.map(q => tx.objectStore('queue').put(q)),
+            ...SEED_MEDICINES.map(m => tx.objectStore('medicineStock').put(m)),
+            ...SEED_DIAGNOSTICS.map(d => tx.objectStore('diagnostics').put(d)),
+            ...SEED_APPOINTMENTS.map(x => tx.objectStore('appointments').put(x)),
+            ...seedNotifications().map(n => tx.objectStore('notifications').put(n)),
+            ...SEED_RESOURCES.map(r => tx.objectStore('facilityResources').put(r)),
+            ...SEED_MAINTENANCE.map(m => tx.objectStore('maintenanceLog').put(m)),
+        ] : []),
     ]);
     await tx.done;
     // The seed is written in the clear inside the transaction (fictional data);
@@ -1719,7 +1884,7 @@ export async function resetToDefaultSeed(): Promise<void> {
 
 // ── inspection ───────────────────────────────────────────────────────────────
 
-/** One object store as the Data Inspector screen shows it. */
+/** One object store as the Data verification screen shows it. */
 export interface StoreSnapshot {
     /** The object store's name, exactly as IndexedDB holds it. */
     name: string;
@@ -1736,7 +1901,7 @@ export interface StoreSnapshot {
 /**
  * Read every object store in this device's database.
  *
- * For the Data Inspector screen, whose claim is "this is what is on the device,
+ * For the Data verification screen, whose claim is "this is what is on the device,
  * right now, with no network". Two deliberate choices:
  *
  *   - The store list comes from `db.objectStoreNames`, never from a hardcoded

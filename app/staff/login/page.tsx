@@ -1,5 +1,5 @@
 /**
- * Staff sign-in — role, posting, person, PIN.
+ * Staff login: role, posting, person, PIN.
  *
  * The PIN is verified (lib/auth/signIn.ts): by the mesh relay when it can be
  * reached, which returns the token the network requires, else on this device.
@@ -17,22 +17,26 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuthStore } from '@/stores/authStore';
 import { useDirectoryStore } from '@/stores/directoryStore';
-import { useFacilityStore } from '@/stores/facilityStore';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { useFacilities } from '@/lib/facilities/directory';
 import { DEMO_LOGIN_USER_IDS, DEMO_PIN, type StaffUser } from '@/lib/auth/users';
+import { PIN_PATTERN } from '@/lib/auth/pin';
 import { signInStaff, signInWithStaffId } from '@/lib/auth/signIn';
 import { openVaultForUser } from '@/lib/security/vault';
 import { PRODUCTION } from '@/lib/config/mode';
 import {
     ROLE_FACILITY_TIERS,
     ROLE_HOME,
-    ROLE_LABELS,
     ROLE_POSTING_LABEL,
     STAFF_ROLES,
     canAccessRoute,
     type StaffRole,
 } from '@/lib/auth/permissions';
-import Icon from '@/components/gov/Icon';
+import Field from '@/components/ui/Field';
+import { Notice, Page, PageHead, Section } from '@/components/ui/Page';
+import { officeName, roleName } from '@/lib/auth/roleNames';
+import { fullName, shortName } from '@/lib/data/levels';
+import { useSay } from '@/lib/hooks/useSay';
+import { useLanguageStore } from '@/stores/languageStore';
 import { useSessionRestored } from '@/components/auth/RouteGuard';
 import toast from 'react-hot-toast';
 
@@ -43,6 +47,8 @@ function safeNext(raw: string | null): string | null {
 }
 
 function LoginForm() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
     const router = useRouter();
     const params = useSearchParams();
     const next = safeNext(params?.get('next') ?? null);
@@ -51,8 +57,7 @@ function LoginForm() {
     const current = useAuthStore(s => s.session);
     const restored = useSessionRestored();
     const users = useDirectoryStore(s => s.users);
-    const storedFacilities = useFacilityStore(s => s.facilities);
-    const facilities = storedFacilities.length ? storedFacilities : FACILITY_NETWORK;
+    const facilities = useFacilities();
 
     const [role, setRole] = useState<StaffRole>('ANM');
     const [facilityId, setFacilityId] = useState<string>('');
@@ -76,10 +81,10 @@ function LoginForm() {
         if (params?.get('signout') !== '1' || !restored) return;
         if (current) {
             logout();
-            toast.success('Signed out');
+            toast.success(say('Signed out', 'साइन आउट हो गया', 'साइन आउट झाले'));
         }
         router.replace('/staff/login');
-    }, [params, current, restored, logout, router]);
+    }, [params, current, restored, logout, router, say]);
 
     // Keep the posting and the person valid for the chosen role.
     useEffect(() => {
@@ -115,7 +120,8 @@ function LoginForm() {
             return;
         }
         // Keep the account on this device; the relay sends its PIN hash on the
-        // next sync, so the next sign-in here can be offline.
+        // next sync, so the next sign-in here can be offline. This answer carries
+        // no hash, so one the device already holds is kept (stores/directoryStore.ts).
         if (result.mode === 'NETWORK') await useDirectoryStore.getState().ingest(result.user);
         const entered = staffIdPin;
         setStaffIdPin('');
@@ -153,9 +159,13 @@ function LoginForm() {
         });
         setPin('');
         if (result.mode === 'NETWORK') {
-            toast.success(`Signed in as ${user.name} — ${ROLE_LABELS[user.role]}`, { icon: <Icon name="clinician" className="w-4 h-4" /> });
+            toast.success(say(`Signed in as ${user.name}`, `${user.name} के रूप में साइन इन`, `${user.name} म्हणून साइन इन`));
         } else {
-            toast(`Signed in on this device only — the network could not be reached. Your work is kept here and syncs once you re-enter your PIN while connected.`, { duration: 8000 });
+            toast(say(
+                'Signed in on this device only, because the network could not be reached. Your work is kept here and is sent once you enter your PIN again with a signal.',
+                'नेटवर्क न मिलने से केवल इस डिवाइस पर साइन इन हुआ। आपका काम यहीं रहेगा और सिग्नल मिलने पर दोबारा पिन भरने के बाद भेजा जाएगा।',
+                'नेटवर्क नसल्याने फक्त या उपकरणावर साइन इन झाले. तुमचे काम येथे राहील आणि सिग्नल असताना पुन्हा पिन भरल्यावर पाठवले जाईल.'
+            ), { duration: 8000 });
         }
         router.replace(next && canAccessRoute(user.role, next) ? next : ROLE_HOME[user.role]);
     };
@@ -164,177 +174,137 @@ function LoginForm() {
         e.preventDefault();
         const user = staff.find(u => u.id === userId);
         if (!user) {
-            toast.error('Choose a staff member posted here');
+            toast.error(say('Choose your name', 'अपना नाम चुनें', 'तुमचे नाव निवडा'));
             return;
         }
-        if (!/^\d{4,6}$/.test(pin)) {
-            setError('Enter your 4–6 digit PIN');
+        if (!PIN_PATTERN.test(pin)) {
+            setError(say('Enter your PIN: 4 to 8 digits.', 'अपना पिन भरें: 4 से 8 अंक।', 'तुमचा पिन भरा: 4 ते 8 अंक.'));
             return;
         }
         void signIn(user, pin);
     };
 
     const quick = DEMO_LOGIN_USER_IDS.map(id => users.find(u => u.id === id)).filter((u): u is StaffUser => Boolean(u && u.active));
-    const field = 'w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded focus:ring-2 focus:ring-[#1F3A6E] focus:outline-none font-medium';
-    const label = 'block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1';
+    const pinHint = say('4 to 8 digits', '4 से 8 अंक', '4 ते 8 अंक');
 
     return (
-        <div className="max-w-4xl mx-auto px-4 py-8 grid grid-cols-1 lg:grid-cols-[1fr_1.1fr] gap-4 items-start">
-            <section className="border border-[#B9C5D6] bg-white">
-                <div className="bg-[#1F3A6E] text-white px-3 py-2">
-                    <h1 className="text-[13px] font-bold">Healthcare Staff Portal — Sign in</h1>
-                </div>
-                <form onSubmit={submit} className="p-4 space-y-4">
-                    <div>
-                        <label className={label} htmlFor="role">Role</label>
-                        <select id="role" value={role} onChange={e => setRole(e.target.value as StaffRole)} className={field}>
-                            {STAFF_ROLES.map(r => (
-                                <option key={r} value={r}>{ROLE_LABELS[r]}</option>
-                            ))}
-                        </select>
-                    </div>
+        <Page>
+            <PageHead
+                title={say('Staff login', 'कर्मचारी लॉगिन', 'कर्मचारी लॉगिन')}
+                note={say('For authorised health staff of the district', 'जिले के अधिकृत स्वास्थ्य कर्मियों के लिए', 'जिल्ह्यातील अधिकृत आरोग्य कर्मचाऱ्यांसाठी')}
+            />
 
-                    <div>
-                        <label className={label} htmlFor="posting">Posting</label>
+            <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 lg:gap-6">
+                <Section main id="sign-in" title={say('Sign in', 'साइन इन', 'साइन इन')}>
+                    <form onSubmit={submit} className="space-y-4">
+                        <Field label={say('Role', 'भूमिका', 'भूमिका')} htmlFor="role">
+                            <select id="role" value={role} onChange={e => setRole(e.target.value as StaffRole)} className="input">
+                                {STAFF_ROLES.map(r => <option key={r} value={r}>{roleName(r, language)}</option>)}
+                            </select>
+                        </Field>
+
                         {tiers.length === 0 ? (
-                            <p className="px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded text-slate-700">
-                                {ROLE_POSTING_LABEL[role]} — sees every facility
-                            </p>
+                            <div>
+                                <p className="label">{say('Place of posting', 'तैनाती स्थान', 'नेमणुकीचे ठिकाण')}</p>
+                                <p>{officeName(role, language)}</p>
+                            </div>
                         ) : (
-                            <select id="posting" value={facilityId} onChange={e => setFacilityId(e.target.value)} className={field}>
-                                {postings.map(f => (
-                                    <option key={f.id} value={f.id}>{f.name} ({f.type})</option>
-                                ))}
-                            </select>
+                            <Field label={say('Place of posting', 'तैनाती स्थान', 'नेमणुकीचे ठिकाण')} htmlFor="posting">
+                                <select id="posting" value={facilityId} onChange={e => setFacilityId(e.target.value)} className="input">
+                                    {postings.map(f => <option key={f.id} value={f.id}>{fullName(f, language)}</option>)}
+                                </select>
+                            </Field>
                         )}
-                    </div>
 
-                    <div>
-                        <label className={label} htmlFor="user">Staff member</label>
                         {staff.length === 0 ? (
-                            <p className="px-3 py-2 text-xs bg-amber-50 border border-amber-300 rounded text-amber-900">
-                                Nobody is posted here in this role. The Super Admin can add them in User Management.
-                            </p>
+                            <Notice tone="attention">
+                                {say(
+                                    'No user is posted here in this role. Contact the Super Admin.',
+                                    'इस भूमिका में यहाँ कोई उपयोगकर्ता तैनात नहीं है। सुपर एडमिन से संपर्क करें।',
+                                    'या भूमिकेत येथे वापरकर्ता नेमलेला नाही. सुपर ॲडमिनशी संपर्क करा.'
+                                )}
+                            </Notice>
                         ) : (
-                            <select id="user" value={userId} onChange={e => setUserId(e.target.value)} className={field}>
-                                {staff.map(u => (
-                                    <option key={u.id} value={u.id}>{u.name} — {u.staffId}</option>
-                                ))}
-                            </select>
+                            <Field label={say('Name', 'नाम', 'नाव')} htmlFor="user">
+                                <select id="user" value={userId} onChange={e => setUserId(e.target.value)} className="input">
+                                    {staff.map(u => <option key={u.id} value={u.id}>{u.name} ({u.staffId})</option>)}
+                                </select>
+                            </Field>
                         )}
-                    </div>
 
-                    <div>
-                        <label className={label} htmlFor="pin">PIN</label>
-                        <input
-                            id="pin"
-                            type="password"
-                            inputMode="numeric"
-                            autoComplete="off"
-                            value={pin}
-                            onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
-                            maxLength={6}
-                            placeholder="4–6 digits"
-                            className={field}
-                        />
-                    </div>
+                        <Field label={say('PIN', 'पिन', 'पिन')} htmlFor="pin" hint={pinHint} error={error}>
+                            <input
+                                id="pin"
+                                type="password"
+                                inputMode="numeric"
+                                autoComplete="off"
+                                value={pin}
+                                onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
+                                maxLength={8}
+                                aria-invalid={error ? true : undefined}
+                                className="input max-w-[12rem]"
+                            />
+                        </Field>
 
-                    {error && (
-                        <p role="alert" className="px-3 py-2 text-xs bg-red-50 border border-red-300 rounded text-red-800">{error}</p>
-                    )}
+                        <button type="submit" disabled={staff.length === 0 || busy !== null} className="btn btn-primary btn-lg w-full sm:w-auto">
+                            {busy ? say('Checking', 'जाँच रहे हैं', 'तपासत आहे') : say('Sign in', 'साइन इन करें', 'साइन इन करा')}
+                        </button>
+                    </form>
 
-                    <button type="submit" disabled={staff.length === 0 || busy !== null} className="gov-btn gov-btn-primary w-full text-sm font-bold py-2.5 disabled:opacity-50">
-                        {busy ? 'Checking PIN…' : 'Sign in →'}
-                    </button>
+                </Section>
 
-                    <p className="text-[11px] text-slate-600 leading-relaxed">
-                        Your PIN is checked by the referral network, which then admits only your role at your posting;
-                        with no network it is checked on this device and your work syncs after you sign in online.
-                        Five wrong PINs lock the account for five minutes.
-                    </p>
-                </form>
-            </section>
-
-            {PRODUCTION ? (
-            <section className="border border-[#B9C5D6] bg-white">
-                <div className="bg-[#EDF1F7] text-[#1F3A6E] border-b border-[#B9C5D6] px-3 py-2">
-                    <h2 className="text-[13px] font-bold">New to this device? Sign in with your Staff ID</h2>
-                </div>
-                <form onSubmit={signInByStaffId} className="p-4 space-y-4">
-                    <div>
-                        <label className={label} htmlFor="staff-id">Staff ID</label>
-                        <input id="staff-id" value={staffIdText} onChange={e => setStaffIdText(e.target.value)} autoComplete="username"
-                            autoCapitalize="characters" placeholder="e.g. ANM-PEM-1021" className={`${field} font-mono`} />
-                    </div>
-                    <div>
-                        <label className={label} htmlFor="staff-id-pin">PIN</label>
-                        <input id="staff-id-pin" type="password" inputMode="numeric" autoComplete="off" value={staffIdPin}
-                            onChange={e => setStaffIdPin(e.target.value.replace(/\D/g, ''))} maxLength={6} placeholder="4–6 digits" className={field} />
-                    </div>
-                    <button type="submit" disabled={busy !== null} className="gov-btn gov-btn-primary w-full text-sm font-bold py-2.5 disabled:opacity-50">
-                        {busy === 'staff-id' ? 'Checking…' : 'Sign in with Staff ID →'}
-                    </button>
-                    <p className="text-[11px] text-slate-600 leading-relaxed">
-                        Your Staff ID and PIN come from the Super Admin. The first sign-in on a device needs the network;
-                        after that this device knows you and you can sign in from the list, offline too.
-                    </p>
-                    <Link href="/login" className="text-[11px] font-bold text-[#1F3A6E] underline">
-                        ← Citizen / patient login
-                    </Link>
-                </form>
-            </section>
-            ) : (
-            <section className="border border-[#B9C5D6] bg-white">
-                <div className="bg-[#EDF1F7] text-[#1F3A6E] border-b border-[#B9C5D6] px-3 py-2">
-                    <h2 className="text-[13px] font-bold">Demo accounts — one per role · PIN {DEMO_PIN}</h2>
-                </div>
-                <ul className="divide-y divide-slate-200">
-                    {quick.map(u => {
-                        const facility = facilities.find(f => f.id === u.facilityId);
-                        return (
-                            <li key={u.id}>
-                                <button
-                                    type="button"
-                                    onClick={() => void signIn(u, DEMO_PIN)}
-                                    disabled={busy !== null}
-                                    className="w-full text-left px-3 py-2.5 hover:bg-slate-50 flex items-center justify-between gap-3"
-                                >
-                                    <span className="min-w-0">
-                                        <strong className="block text-[12px] text-[#1F3A6E]">{ROLE_LABELS[u.role]}</strong>
-                                        <span className="block text-[11px] text-slate-600 truncate">
-                                            {u.name} · {facility?.name ?? ROLE_POSTING_LABEL[u.role]}
-                                        </span>
-                                    </span>
-                                    <span className="shrink-0 text-[11px] font-bold text-[#1F3A6E] border border-[#1F3A6E] px-2 py-1 rounded">
-                                        {busy === u.id ? 'Checking…' : 'Sign in'}
-                                    </span>
-                                </button>
-                            </li>
-                        );
-                    })}
-                </ul>
-                <div className="px-3 py-3 border-t border-slate-200 text-[11px] text-slate-600 space-y-1">
-                    <p>
-                        These accounts exist for evaluation and share the public PIN {DEMO_PIN}; the buttons enter it for
-                        you through the same check as the form. Accounts the Super Admin creates have their own PINs.
-                    </p>
-                    <p>
-                        Tip: sessions are per browser tab. Sign in as the ANM in one tab and the PHC Medical Officer in
-                        another to watch a referral travel between them — or use the Two-User Simulation (DHO / Super Admin).
-                    </p>
-                    <Link href="/login" className="font-bold text-[#1F3A6E] underline">
-                        ← Citizen / patient login
-                    </Link>
-                </div>
-            </section>
-            )}
-        </div>
+                {PRODUCTION ? (
+                    <Section side id="by-staff-id" title={say('First sign-in on this device', 'इस डिवाइस पर पहला साइन इन', 'या उपकरणावर पहिले साइन इन')}>
+                        <p className="mb-4 text-sm">
+                            {say(
+                                'Use your Staff ID. A network connection is required the first time.',
+                                'अपनी कर्मचारी ID का उपयोग करें। पहली बार नेटवर्क कनेक्शन आवश्यक है।',
+                                'तुमचा कर्मचारी ID वापरा. पहिल्यांदा नेटवर्क जोडणी आवश्यक आहे.'
+                            )}
+                        </p>
+                        <form onSubmit={signInByStaffId} className="space-y-4">
+                            <Field label={say('Staff ID', 'कर्मचारी ID', 'कर्मचारी ID')} hint={say('For example ANM-PEM-1021', 'जैसे ANM-PEM-1021', 'उदा. ANM-PEM-1021')} htmlFor="staff-id">
+                                <input id="staff-id" value={staffIdText} onChange={e => setStaffIdText(e.target.value)} autoComplete="username" autoCapitalize="characters" className="input" />
+                            </Field>
+                            <Field label={say('PIN', 'पिन', 'पिन')} hint={pinHint} htmlFor="staff-id-pin">
+                                <input id="staff-id-pin" type="password" inputMode="numeric" autoComplete="off" value={staffIdPin} onChange={e => setStaffIdPin(e.target.value.replace(/\D/g, ''))} maxLength={8} className="input max-w-[12rem]" />
+                            </Field>
+                            <button type="submit" disabled={busy !== null} className="btn">
+                                {busy === 'staff-id' ? say('Checking', 'जाँच रहे हैं', 'तपासत आहे') : say('Sign in with Staff ID', 'कर्मचारी ID से साइन इन', 'कर्मचारी ID ने साइन इन')}
+                            </button>
+                        </form>
+                        <p className="mt-4 text-sm text-ink-2">
+                            {say('Staff ID and PIN are issued by the Super Admin.', 'कर्मचारी ID और पिन सुपर एडमिन जारी करते हैं।', 'कर्मचारी ID व पिन सुपर ॲडमिन देतात.')}
+                        </p>
+                    </Section>
+                ) : (
+                    <Section side id="demo-accounts" title={say('Demo accounts', 'डेमो खाते', 'डेमो खाती')} aside={say(`PIN ${DEMO_PIN}`, `पिन ${DEMO_PIN}`, `पिन ${DEMO_PIN}`)}>
+                        <ul className="flush divide-y divide-line">
+                            {quick.map(u => {
+                                const facility = facilities.find(f => f.id === u.facilityId);
+                                return (
+                                    <li key={u.id}>
+                                        <button type="button" onClick={() => void signIn(u, DEMO_PIN)} disabled={busy !== null} className="flex w-full items-center justify-between gap-4 py-2 text-left hover:bg-brand-tint">
+                                            <span className="min-w-0">
+                                                <span className="block font-semibold leading-snug">{roleName(u.role, language)}</span>
+                                                <span className="block text-sm text-ink-2">{[u.name, facility ? shortName(facility, language) : u.role === 'DHO' ? officeName(u.role, language) : ''].filter(Boolean).join(', ')}</span>
+                                            </span>
+                                            <span className="btn-text shrink-0">{busy === u.id ? say('Checking', 'जाँच रहे हैं', 'तपासत आहे') : say('Sign in', 'साइन इन', 'साइन इन')}</span>
+                                        </button>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </Section>
+                )}
+            </div>
+        </Page>
     );
 }
 
 export default function StaffLoginPage() {
     return (
-        <Suspense fallback={<div className="py-24 text-center text-xs text-slate-600">Loading sign-in…</div>}>
+        <Suspense fallback={<Page><p className="text-ink-2">Loading</p></Page>}>
             <LoginForm />
         </Suspense>
     );

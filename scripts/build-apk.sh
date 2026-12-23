@@ -68,6 +68,7 @@ fi
 echo "▸ Static export ($MODE) for relay $NEXT_PUBLIC_MESH_URL"
 rsync -a --exclude node_modules --exclude .next --exclude out --exclude android --exclude ios --exclude .git --exclude dist "$REPO/" "$STAGE/"
 ln -s "$REPO/node_modules" "$STAGE/node_modules"
+(cd "$REPO" && npx tsx scripts/verify-district-config.mts >/dev/null) || { echo "config/district.json has problems: run npm run verify:district-config"; exit 1; }
 (cd "$STAGE" && npx next build >"$STAGE/build.log" 2>&1) || { tail -40 "$STAGE/build.log"; exit 1; }
 if grep -q __nalamProbe "$STAGE/out/index.html"; then
     if [ "$KIND" = release ]; then

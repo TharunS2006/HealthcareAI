@@ -69,9 +69,8 @@ with TestClient(app) as client:
         ("get", "/api/v1/district/summary"),
         ("get", "/api/v1/district/overview"),
         ("get", "/api/v1/facilities"),
-        ("get", "/api/v1/records/queue?facility_id=phc-bhamragad"),
-        ("get", "/api/v1/records/stock?facility_id=phc-bhamragad"),
-        ("get", "/api/v1/records/appointments?facility_id=phc-bhamragad"),
+        ("get", "/api/v1/records/facility?facility_id=phc-bhamragad&kind=queue"),
+        ("get", "/api/v1/records/facility?facility_id=phc-bhamragad&kind=resource"),
         ("get", "/api/v1/devices"),
     ]:
         r = getattr(client, method)(path)

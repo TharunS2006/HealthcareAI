@@ -1,691 +1,338 @@
 /**
- * One referral, in full — where it is, who did what and when, what the
- * receiving facility can offer, and the actions this user may take next.
+ * One referral in full: where it has got to, what this person can do next,
+ * the patient, what the receiving centre has for them, the messages between
+ * the two centres, and who did what when.
  *
- * The buttons shown are exactly lib/referrals/workflow availableActions() for
- * the acting session, so the screen can never offer a step the rules refuse.
- * Opening the referral as its receiver records DELIVERED automatically — that
- * is what tells the sender "Seen by PHC at 10:42".
+ * Opening the referral as its receiver records that it was seen; that is what
+ * tells the sender "Seen, 10:42 am".
  */
 
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import toast from 'react-hot-toast';
-import { useReferralStore, type StoreResult } from '@/stores/referralStore';
-import { useFacilityStore } from '@/stores/facilityStore';
-import type { StaffSession } from '@/stores/authStore';
-import { actorOf } from '@/lib/auth/session';
-import { can } from '@/lib/auth/permissions';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
-import * as wf from '@/lib/referrals/workflow';
-import { REFERRAL_TIMING } from '@/lib/referrals/config';
-import { requirementsFor } from '@/lib/capacity/requirements';
-import { capacityCheck, resolveWard, suggestAlternatives } from '@/lib/capacity/availability';
-import { useAvailability, useNow } from '@/lib/capacity/useAvailability';
-import { REJECT_REASON_LABELS, type RejectReasonCode } from '@/types/referral';
-import { WARD_LABELS } from '@/types/resources';
-import type { TriagePriority } from '@/types/patient';
-import { clockTime, dateTime, duration, timeAgo } from '@/lib/utils/time';
-import { PriorityBadge, StatusBadge } from './Badges';
 import CapacityCheckPanel from '@/components/capacity/CapacityCheckPanel';
-import FacilityAvailabilityList from '@/components/capacity/FacilityAvailabilityList';
-import { ROLE_LABELS } from '@/lib/auth/permissions';
 import TranslatableText from '@/components/shared/TranslatableText';
+import Icon from '@/components/ui/Icon';
+import { Notice, Section } from '@/components/ui/Page';
+import { PriorityTag } from '@/components/ui/Tag';
+import { can } from '@/lib/auth/permissions';
+import { roleName } from '@/lib/auth/roleNames';
+import { capacityCheck, suggestAlternatives } from '@/lib/capacity/availability';
+import { requirementsFor } from '@/lib/capacity/requirements';
+import { useAvailability, useNow } from '@/lib/capacity/useAvailability';
+import { wardWord } from '@/lib/capacity/words';
+import { facilityById, useFacilities } from '@/lib/facilities/directory';
+import { useSay } from '@/lib/hooks/useSay';
+import { actionWord, noteText, reasonWord, referralNumber, transportWord } from '@/lib/referrals/words';
+import * as wf from '@/lib/referrals/workflow';
+import { centreFullName, centreLabel } from '@/lib/utils/facilityName';
+import { clockTime, dateTime, duration, durationAgo } from '@/lib/utils/time';
+import type { StaffSession } from '@/stores/authStore';
+import { useLanguageStore } from '@/stores/languageStore';
+import { useReferralStore } from '@/stores/referralStore';
+import ReferralActions from './ReferralActions';
+import { RouteLine } from './ReferralState';
 
-interface Props {
+function Fact({ label, children }: { label: ReactNode; children: ReactNode }) {
+    return (
+        <div>
+            <dt>{label}</dt>
+            <dd>{children}</dd>
+        </div>
+    );
+}
+
+export default function ReferralDetail({ referralId, session, onClose, onOpenReferral, heading: Heading = 'h2' }: {
     referralId: string;
     session: StaffSession;
     onClose?: () => void;
     onOpenReferral?: (referralId: string) => void;
-}
-
-const input = 'w-full px-2.5 py-1.5 text-[12px] bg-white border border-slate-300 rounded focus:ring-2 focus:ring-[#1F3A6E] focus:outline-none';
-const btn = 'px-3 py-1.5 text-[12px] font-bold rounded border disabled:opacity-50 disabled:cursor-not-allowed';
-const primary = `${btn} bg-[#1F3A6E] text-white border-[#1F3A6E] hover:bg-[#16294E]`;
-const secondary = `${btn} bg-white text-[#1F3A6E] border-[#1F3A6E] hover:bg-slate-50`;
-const danger = `${btn} bg-white text-red-700 border-red-400 hover:bg-red-50`;
-
-type Panel = null | 'ACCEPT' | 'REJECT' | 'REROUTE' | 'DISPATCH' | 'DISCHARGE' | 'ESCALATE_ONWARD' | 'TREATMENT_NOTE';
-
-export default function ReferralDetail({ referralId, session, onClose, onOpenReferral }: Props) {
+    /** 'h1' where the referral is the whole page, as on a phone; 'h3' inside a pane of the two-user demo. */
+    heading?: 'h1' | 'h2' | 'h3';
+}) {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
     const ref = useReferralStore(s => s.referrals.find(r => r.id === referralId));
     const delivery = useReferralStore(s => s.delivery[referralId]);
-    const { act, open, comment, escalateOnward, pushPending } = useReferralStore.getState();
-    const stored = useFacilityStore(s => s.facilities);
-    const facilities = stored.length ? stored : FACILITY_NETWORK;
+    const { open, comment, pushPending } = useReferralStore.getState();
+    const facilities = useFacilities();
     const availabilityOf = useAvailability();
     const now = useNow(15_000);
-
-    const [panel, setPanel] = useState<Panel>(null);
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [handover, setHandover] = useState('');
-    const [overrideReason, setOverrideReason] = useState('');
-    const [rejectCode, setRejectCode] = useState<RejectReasonCode>('NO_BED');
-    const [rejectDetail, setRejectDetail] = useState('');
-    const [vehicle, setVehicle] = useState('');
-    const [eta, setEta] = useState('');
-    const [noteText, setNoteText] = useState('');
-    const [commentText, setCommentText] = useState('');
-    const [onwardTarget, setOnwardTarget] = useState('');
-    const [onwardReason, setOnwardReason] = useState('');
-    const [onwardPriority, setOnwardPriority] = useState<TriagePriority>('URGENT');
+    const [message, setMessage] = useState('');
 
     // Opening a referral as its receiver is what delivers it.
     useEffect(() => {
         if (ref?.status === 'SENT') void open(ref.id, session);
     }, [ref?.id, ref?.status, session, open]);
 
-    useEffect(() => {
-        setPanel(null);
-        setError(null);
-    }, [referralId]);
-
     const derived = useMemo(() => {
         if (!ref) return null;
         const requirements = requirementsFor(wf.requirementInputOf(ref));
         const target = availabilityOf(ref.toFacilityId);
         const check = capacityCheck(requirements, target);
-        const origin = facilities.find(f => f.id === ref.fromFacilityId) ?? FACILITY_NETWORK.find(f => f.id === ref.fromFacilityId);
+        const origin = facilityById(ref.fromFacilityId, facilities);
         const declined = [ref.toFacilityId, ...(ref.routeHistory ?? []).map(h => h.facilityId)];
         const alternatives = origin ? suggestAlternatives(requirements, origin, facilities, availabilityOf, declined) : [];
-        return { requirements, target, check, alternatives, origin };
+        return { requirements, target, check, alternatives };
     }, [ref, facilities, availabilityOf]);
+
+    const closeButton = onClose && (
+        <button type="button" onClick={onClose} aria-label={say('Close', 'बंद करें', 'बंद करा')} className="touch-target -my-1 -mr-2 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded hover:bg-bar-dark hover:text-on-bar">
+            <Icon name="close" className="h-5 w-5" />
+        </button>
+    );
 
     if (!ref || !derived) {
         return (
-            <div className="border border-[#B9C5D6] bg-white p-4 text-[12px] text-slate-600">
-                This referral is not on this device.
-                {onClose && <button type="button" onClick={onClose} className="ml-2 underline">Close</button>}
+            <div className="box flex items-start justify-between gap-4 p-4">
+                <p>{say('Referral not found on this device.', 'यह रेफरल इस डिवाइस पर नहीं मिला।', 'हा संदर्भ या उपकरणावर आढळला नाही.')}</p>
+                {closeButton}
             </div>
         );
     }
-
     if (!wf.canViewReferral({ role: session.role, facilityId: session.facilityId }, ref)) {
         return (
-            <div className="border border-[#B9C5D6] bg-white p-4 text-[12px] text-slate-700">
-                <strong className="block text-[#1F3A6E] mb-1">Not permitted</strong>
-                This referral does not involve {session.facilityName}, so it is not shown to {ROLE_LABELS[session.role]} users there.
-                {onClose && <button type="button" onClick={onClose} className="ml-2 underline">Close</button>}
+            <div className="box flex items-start justify-between gap-4 p-4">
+                <p>{say('Access not permitted. This referral is between two other facilities.', 'पहुँच की अनुमति नहीं। यह रेफरल दो अन्य केंद्रों के बीच है।', 'प्रवेशास परवानगी नाही. हा संदर्भ इतर दोन संस्थांमधील आहे.')}</p>
+                {closeButton}
             </div>
         );
     }
 
-    const { check, alternatives, target } = derived;
-    const actor = actorOf(session);
-    const actions = wf.availableActions(actor, ref, now);
-    const may = (a: (typeof actions)[number]) => actions.includes(a);
-    const receiverSide = session.facilityId === ref.toFacilityId;
+    const { check, alternatives, target, requirements } = derived;
+    // The parts under the referral's own heading.
+    const level = Heading === 'h1' ? 2 : 3;
+    const from = centreLabel(ref.fromFacilityId, ref.fromFacilityName, language);
+    const to = centreLabel(ref.toFacilityId, ref.toFacilityName, language);
     const toFacility = facilities.find(f => f.id === ref.toFacilityId);
-    const canReserve = check.bedRequired && check.bedAvailable && Boolean(check.bedWard);
-    const needsOverride = check.overall !== 'OK';
+    const receiverSide = session.facilityId === ref.toFacilityId;
+    const senderSide = session.facilityId === ref.fromFacilityId;
+    const canReroute = can(session.role, 'referral:create');
     const held = ref.reservation?.state === 'HELD' && (ref.status === 'PATIENT_ARRIVED' || Date.parse(ref.reservation.expiresAt) > now);
-    // The ward admission will fill: the held bed's, else the required ward as
-    // this facility actually has it (a PHC admits an emergency to General).
-    const admitWard = (ref.reservation?.state === 'HELD' ? ref.reservation.ward : undefined)
-        ?? (derived.requirements.bed ? resolveWard(derived.requirements.bed.ward, target).ward : 'GENERAL');
+    const sex = say(ref.patientGender === 'F' ? 'female' : ref.patientGender === 'M' ? 'male' : 'other', ref.patientGender === 'F' ? 'महिला' : ref.patientGender === 'M' ? 'पुरुष' : 'अन्य', ref.patientGender === 'F' ? 'स्त्री' : ref.patientGender === 'M' ? 'पुरुष' : 'इतर');
+    const departed = ref.inTransitAt ? durationAgo(now - Date.parse(String(ref.inTransitAt)), language) : '';
+    const tel = (phone: string) => <a href={`tel:${phone.replace(/[^\d+]/g, '')}`} className="link tnum">{phone}</a>;
 
-    const run = async (fn: () => Promise<StoreResult>, success: string) => {
-        setBusy(true);
-        setError(null);
-        const result = await fn();
-        setBusy(false);
-        if (!result.ok) {
-            setError(result.message);
-            toast.error(result.message);
-            return false;
-        }
-        if (result.warning) toast.error(result.warning, { duration: 8000 });
-        else toast.success(success);
-        setPanel(null);
-        return true;
-    };
+    const v = ref.vitalsAtReferral;
+    const vitals = v && [
+        v.spo2 ? `SpO2 ${v.spo2}%` : '',
+        v.heartRate ? say(`pulse ${v.heartRate}`, `नाड़ी ${v.heartRate}`, `नाडी ${v.heartRate}`) : '',
+        v.bloodPressure ? say(`BP ${v.bloodPressure.systolic}/${v.bloodPressure.diastolic}`, `बीपी ${v.bloodPressure.systolic}/${v.bloodPressure.diastolic}`, `बीपी ${v.bloodPressure.systolic}/${v.bloodPressure.diastolic}`) : '',
+        v.respiratoryRate ? say(`RR ${v.respiratoryRate}/min`, `श्वसन दर ${v.respiratoryRate}/मि.`, `श्वसन दर ${v.respiratoryRate}/मि.`) : '',
+        v.temperature ? say(`temp. ${v.temperature}°F`, `तापमान ${v.temperature}°F`, `तापमान ${v.temperature}°F`) : '',
+        v.isPregnant ? (v.gestationalWeeks ? say(`${v.gestationalWeeks} weeks pregnant`, `${v.gestationalWeeks} सप्ताह गर्भवती`, `${v.gestationalWeeks} आठवडे गरोदर`) : say('pregnant', 'गर्भवती', 'गरोदर')) : '',
+    ].filter(Boolean).join(', ');
 
-    const defaultHandover = () => {
-        const ward = check.bedWard ? `${WARD_LABELS[check.bedWard]} ward` : 'reception';
-        return `Report to the ${ward} at ${ref.toFacilityName}. Bring the referral slip, ID and any reports.${toFacility?.contact ? ` Call ${toFacility.contact} on departure.` : ''}`;
-    };
-
-    const reservation = canReserve && check.bedWard
-        ? {
-            ward: check.bedWard,
-            label: `${WARD_LABELS[check.bedWard]} ward bed`,
-            handoverInstructions: handover.trim() || defaultHandover(),
-        }
-        : undefined;
-
-    const onwardOptions = alternatives.filter(a => a.facility.id !== ref.toFacilityId && ['CHC', 'SDH', 'DH'].includes(a.facility.type));
+    const bed = ref.reservation;
+    const bedName = bed && say(`${wardWord(bed.ward, 'en')} bed`, `${wardWord(bed.ward, 'hi')} बिस्तर`, `${wardWord(bed.ward, 'mr')} खाट`);
+    const bedLine = bed && (
+        bed.state === 'HELD' && held && ref.status === 'ACCEPTED'
+            ? say(`${bedName} reserved until ${clockTime(bed.expiresAt, language)} (${duration(Date.parse(bed.expiresAt) - now, language)} remaining)`, `${bedName} ${clockTime(bed.expiresAt, language)} तक आरक्षित (${duration(Date.parse(bed.expiresAt) - now, language)} शेष)`, `${bedName} ${clockTime(bed.expiresAt, language)} पर्यंत राखीव (${duration(Date.parse(bed.expiresAt) - now, language)} शिल्लक)`)
+            : bed.state === 'HELD' && held
+              ? say(`${bedName} reserved`, `${bedName} आरक्षित`, `${bedName} राखीव`)
+              : bed.state === 'HELD'
+                ? say('Reservation expired', 'आरक्षण समाप्त', 'राखीव मुदत संपली')
+                : bed.state === 'OCCUPIED'
+                  ? say(`${bedName}, occupied`, `${bedName}, भरा`, `${bedName}, भरलेली`)
+                  : bed.releaseReason === 'EXPIRED'
+                    ? say(`Released at ${clockTime(bed.releasedAt, language)}, patient not arrived`, `${clockTime(bed.releasedAt, language)} बजे छोड़ा गया, मरीज़ नहीं पहुँचा`, `${clockTime(bed.releasedAt, language)} वाजता सोडली, रुग्ण पोहोचला नाही`)
+                    : say(`Released at ${clockTime(bed.releasedAt, language)}`, `${clockTime(bed.releasedAt, language)} बजे छोड़ा गया`, `${clockTime(bed.releasedAt, language)} वाजता सोडली`)
+    );
 
     return (
-        <article className="border border-[#B9C5D6] bg-white" aria-label={`Referral ${ref.id}`}>
-            {/* Header */}
-            <header className="bg-[#1F3A6E] text-white px-3 py-2 flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                        <PriorityBadge priority={ref.priority} />
-                        <StatusBadge status={ref.status} />
-                        <span className="font-mono text-[10px] text-white/80">{ref.id}</span>
-                    </div>
-                    <h2 className="text-[15px] font-bold mt-1 leading-tight">
-                        {ref.patientName} <span className="font-normal text-white/80 text-[12px]">· {ref.patientAge} y / {ref.patientGender}</span>
-                    </h2>
+        <article aria-label={say(`Referral for ${ref.patientName}`, `${ref.patientName} का रेफरल`, `${ref.patientName} यांचा संदर्भ`)} className="space-y-5 [.stacked_&]:space-y-3">
+            <section className="box">
+                <div className="box-head !flex-nowrap">
+                    <Heading className="!text-lg !leading-snug">
+                        {ref.patientName}<span className="font-normal">, {ref.patientAge}, {sex}</span>
+                    </Heading>
+                    {closeButton}
                 </div>
-                {onClose && (
-                    <button type="button" onClick={onClose} className="text-white/90 hover:text-white text-lg leading-none px-1" aria-label="Close referral">
-                        ×
-                    </button>
-                )}
-            </header>
+                <div className="box-body space-y-4">
+                    <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <PriorityTag priority={ref.priority} />
+                        {say(`${from} to ${to}`, `${from} से ${to}`, `${from} ते ${to}`)}
+                    </p>
 
-            <div className="p-3 space-y-3">
-                {/* Route */}
-                <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[12px]">
-                    <span className="text-slate-600">From</span>
-                    <strong className="text-slate-800">{ref.fromFacilityName}</strong>
-                    <span className="text-slate-600">To</span>
-                    <strong className="text-[#1F3A6E]">{ref.toFacilityName}</strong>
-                    <span className="text-slate-600">Raised</span>
-                    <span>{dateTime(ref.referredAt)} by {ref.referredBy}</span>
-                </div>
-                {(ref.routeHistory?.length ?? 0) > 0 && (
-                    <p className="text-[11px] text-slate-700 bg-slate-50 border border-slate-200 px-2 py-1.5">
-                        Previously declined by {ref.routeHistory!.map(h => `${h.facilityName} (${REJECT_REASON_LABELS[h.code]}${h.detail ? ` — ${h.detail}` : ''})`).join('; ')}.
-                    </p>
-                )}
+                    <RouteLine referral={ref} />
 
-                {/* Delivery — the sender's first question */}
-                {ref.status === 'CREATED' ? (
-                    <div className="border border-amber-400 bg-amber-50 px-3 py-2 text-[12px] text-amber-950 space-y-1.5" role="status">
-                        <strong className="block">Not yet sent — saved on this device only.</strong>
-                        <p>
-                            {delivery?.status === 'REFUSED'
-                                ? `The mesh relay refused it: ${delivery.reason}.`
-                                : 'No connection to the referral network has confirmed it. It will send automatically when one does.'}
-                            {ref.priority === 'EMERGENCY' && ' For an Emergency, phone the receiving facility now — do not wait.'}
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                            <button type="button" className={secondary} onClick={() => void pushPending()}>Retry now</button>
-                            {toFacility?.contact && (
-                                <a href={`tel:${toFacility.contact.replace(/[^\d+]/g, '')}`} className={primary}>
-                                    Call {ref.toFacilityName.split('—')[0].trim()} · {toFacility.contact}
-                                </a>
-                            )}
-                        </div>
-                    </div>
-                ) : ref.deliveredAt ? (
-                    <p className="text-[12px] bg-indigo-50 border border-indigo-200 text-indigo-900 px-2 py-1.5 font-semibold">
-                        Seen by {ref.toFacilityName} at {clockTime(ref.deliveredAt)} ({timeAgo(ref.deliveredAt, now)})
-                        {ref.acknowledgedAt && ` · acknowledged ${clockTime(ref.acknowledgedAt)}`}
-                    </p>
-                ) : ref.status === 'SENT' ? (
-                    <p className="text-[12px] bg-blue-50 border border-blue-200 text-blue-900 px-2 py-1.5">
-                        Sent {clockTime(wf.lastEvent(ref, 'SEND')?.at)} — waiting for {ref.toFacilityName} to open it.
-                    </p>
-                ) : null}
-
-                {ref.escalation && ['SENT', 'DELIVERED'].includes(ref.status) && (
-                    <p className="text-[12px] bg-red-50 border border-red-300 text-red-900 px-2 py-1.5 font-semibold" role="alert">
-                        Unacknowledged Emergency — escalated to the District Health Officer at {clockTime(ref.escalation.firstAt)}
-                        {ref.escalation.level > 1 ? ` (alert ${ref.escalation.level})` : ''}.
-                    </p>
-                )}
-
-                {ref.rejection && ref.status === 'REJECTED' && (
-                    <p className="text-[12px] bg-red-50 border border-red-300 text-red-900 px-2 py-1.5">
-                        <strong>Rejected by {ref.rejection.facilityName}</strong> at {clockTime(ref.rejection.at)} — {REJECT_REASON_LABELS[ref.rejection.code]}
-                        {ref.rejection.detail ? `: ${ref.rejection.detail}` : ''} ({ref.rejection.byName})
-                    </p>
-                )}
-
-                {ref.reservation && (
-                    <div className={`text-[12px] px-2 py-1.5 border ${held ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-slate-50 border-slate-300 text-slate-700'}`}>
-                        {ref.reservation.state === 'HELD' && held && (
-                            <>
-                                <strong>Bed reserved — awaiting arrival:</strong> {ref.reservation.label} at {ref.toFacilityName}
-                                {ref.status === 'ACCEPTED' && `, held until ${clockTime(ref.reservation.expiresAt)} (${duration(Date.parse(ref.reservation.expiresAt) - now)} left)`}
-                                {ref.status === 'PATIENT_ARRIVED' && ' — patient has arrived'}
-                            </>
-                        )}
-                        {ref.reservation.state === 'HELD' && !held && <strong>Reservation lapsed — releasing on the next check.</strong>}
-                        {ref.reservation.state === 'OCCUPIED' && <strong>Bed occupied — {ref.reservation.label}</strong>}
-                        {ref.reservation.state === 'RELEASED' && (
-                            <strong>
-                                Bed released {clockTime(ref.reservation.releasedAt)} —{' '}
-                                {ref.reservation.releaseReason === 'EXPIRED'
-                                    ? `patient had not arrived within ${REFERRAL_TIMING.RESERVATION_HOLD_HOURS} h`
-                                    : ref.reservation.releaseReason === 'DISCHARGED'
-                                    ? 'patient discharged'
-                                    : 'reservation ended'}
-                            </strong>
-                        )}
-                        <span className="block mt-0.5">Handover: {ref.reservation.handoverInstructions}</span>
-                    </div>
-                )}
-                {ref.capacityOverride && (
-                    <p className="text-[11px] bg-amber-50 border border-amber-300 text-amber-900 px-2 py-1">
-                        Accepted on override by {ref.capacityOverride.byName}: {ref.capacityOverride.reason}
-                    </p>
-                )}
-                {ref.inTransitAt && ['ACCEPTED'].includes(ref.status) && (
-                    <p className="text-[12px] bg-amber-50 border border-amber-300 text-amber-900 px-2 py-1.5">
-                        In transit {duration(now - Date.parse(String(ref.inTransitAt)))}
-                        {ref.ambulanceVehicleNo ? ` · ${ref.ambulanceVehicleNo}` : ''}
-                        {typeof ref.etaMinutes === 'number' ? ` · ETA ${ref.etaMinutes} min` : ''}
-                    </p>
-                )}
-
-                {/* Clinical */}
-                <section className="text-[12px] space-y-1">
-                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Reason for referral</h3>
-                    <TranslatableText text={ref.reason} className="text-slate-800" />
-                    {ref.clinicalSummary && <TranslatableText text={ref.clinicalSummary} className="text-slate-600" />}
-                    {ref.vitalsAtReferral && (
-                        <p className="text-[11px] text-slate-600 font-mono">
-                            SpO2 {ref.vitalsAtReferral.spo2 || '—'}% · HR {ref.vitalsAtReferral.heartRate || '—'}
-                            {ref.vitalsAtReferral.bloodPressure ? ` · BP ${ref.vitalsAtReferral.bloodPressure.systolic}/${ref.vitalsAtReferral.bloodPressure.diastolic}` : ''}
-                            {ref.vitalsAtReferral.temperature ? ` · T ${ref.vitalsAtReferral.temperature}°F` : ''}
-                            {ref.vitalsAtReferral.respiratoryRate ? ` · RR ${ref.vitalsAtReferral.respiratoryRate}` : ''}
-                            {ref.vitalsAtReferral.isPregnant ? ` · pregnant${ref.vitalsAtReferral.gestationalWeeks ? ` ${ref.vitalsAtReferral.gestationalWeeks} wk` : ''}` : ''}
-                        </p>
+                    {ref.status === 'CREATED' && (
+                        <Notice tone="attention" role="status">
+                            <p className="font-semibold">{say('Not sent. Saved on this device only.', 'भेजा नहीं गया। केवल इस डिवाइस पर सहेजा है।', 'पाठवले नाही. फक्त या उपकरणावर जतन केले आहे.')}</p>
+                            <p>
+                                {delivery?.status === 'REFUSED'
+                                    ? say(`Refused by the network: ${delivery.reason}.`, `नेटवर्क ने अस्वीकार किया: ${delivery.reason}।`, `नेटवर्कने नाकारले: ${delivery.reason}.`)
+                                    : say('Will be sent automatically when online.', 'ऑनलाइन होने पर अपने आप भेजा जाएगा।', 'ऑनलाइन झाल्यावर आपोआप पाठवले जाईल.')}
+                                {ref.priority === 'EMERGENCY' && ` ${say('Emergency: inform by phone now.', 'आपातकाल: अभी फ़ोन से सूचित करें।', 'आणीबाणी: आत्ताच फोनवर कळवा.')}`}
+                            </p>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                                {toFacility?.contact && (
+                                    <a href={`tel:${toFacility.contact.replace(/[^\d+]/g, '')}`} className="btn btn-primary btn-sm">
+                                        <Icon name="phone" className="h-4 w-4" />
+                                        {say(`Call ${to}`, `${to} को कॉल करें`, `${to}ला कॉल करा`)}
+                                    </a>
+                                )}
+                                <button type="button" className="btn btn-sm" onClick={() => void pushPending()}>{say('Send again', 'फिर भेजें', 'पुन्हा पाठवा')}</button>
+                            </div>
+                        </Notice>
                     )}
-                    <p className="text-[11px] text-slate-600">Transport: {ref.transportMode.replace(/_/g, ' ')}</p>
-                </section>
+                    {ref.escalation && (ref.status === 'SENT' || ref.status === 'DELIVERED') && (
+                        <Notice tone="danger" role="alert">
+                            <p className="font-semibold">
+                                {say(`Emergency not acknowledged. Escalated to the District Health Officer at ${clockTime(ref.escalation.firstAt, language)}.`, `आपातकालीन रेफरल की पावती नहीं मिली। ${clockTime(ref.escalation.firstAt, language)} बजे जिला स्वास्थ्य अधिकारी को भेजा गया।`, `आपत्कालीन संदर्भाची पोच नाही. ${clockTime(ref.escalation.firstAt, language)} वाजता जिल्हा आरोग्य अधिकाऱ्यांकडे वर्ग.`)}
+                            </p>
+                        </Notice>
+                    )}
+                    {ref.rejection && ref.status === 'REJECTED' && (
+                        <Notice tone="danger">
+                            <p className="font-semibold">{centreLabel(ref.rejection.facilityId, ref.rejection.facilityName, language)}: {reasonWord(ref.rejection.code, language)}</p>
+                            {ref.rejection.detail && <p>{ref.rejection.detail}</p>}
+                            <p>{ref.rejection.byName}, {clockTime(ref.rejection.at, language)}</p>
+                            {!canReroute && senderSide && <p className="mt-1">{say('Another facility is to be selected by staff authorised to refer.', 'रेफर करने के लिए अधिकृत कर्मचारी दूसरा केंद्र चुनें।', 'संदर्भित करण्यास अधिकृत कर्मचाऱ्यांनी दुसरी संस्था निवडावी.')}</p>}
+                            {receiverSide && <p className="mt-1">{say(`${from} will select another facility.`, `${from} दूसरा केंद्र चुनेगा।`, `${from} दुसरी संस्था निवडेल.`)}</p>}
+                        </Notice>
+                    )}
 
-                {(ref.parentReferralId || ref.onwardReferralId) && (
-                    <p className="text-[11px] text-slate-700">
+                    <ReferralActions
+                        referral={ref}
+                        session={session}
+                        now={now}
+                        requirements={requirements}
+                        target={target}
+                        check={check}
+                        alternatives={alternatives}
+                        availabilityOf={availabilityOf}
+                        facilities={facilities}
+                        onOpenReferral={onOpenReferral}
+                    />
+
+                    <dl className="facts [.stacked_&]:[--facts:6.5rem]">
+                        <Fact label={say('Reason', 'कारण', 'कारण')}>
+                            <TranslatableText text={ref.reason} />
+                            {ref.clinicalSummary && <TranslatableText text={ref.clinicalSummary} className="mt-1 text-ink-2" />}
+                        </Fact>
+                        {vitals && <Fact label={say('Vital signs', 'जाँच के आँकड़े', 'तपासणीचे आकडे')}><span className="tnum">{vitals}</span></Fact>}
+                        <Fact label={say('From', 'कहाँ से', 'कोठून')}>{centreFullName(ref.fromFacilityId, ref.fromFacilityName, language)}<span className="block text-sm text-ink-2">{ref.referredBy}, {dateTime(ref.referredAt, language)}</span></Fact>
+                        <Fact label={say('To', 'कहाँ', 'कोठे')}>
+                            {centreFullName(ref.toFacilityId, ref.toFacilityName, language)}{toFacility?.contact && <>, {tel(toFacility.contact)}</>}
+                            {(ref.routeHistory?.length ?? 0) > 0 && (
+                                <span className="block text-sm text-ink-2">
+                                    {say('Declined by', 'अस्वीकार', 'नाकारले')}: {ref.routeHistory!.map(h => `${centreLabel(h.facilityId, h.facilityName, language)} (${reasonWord(h.code, language)}${h.detail ? `, ${h.detail}` : ''})`).join('; ')}
+                                </span>
+                            )}
+                        </Fact>
+                        <Fact label={say('Transport', 'वाहन', 'वाहतूक')}>
+                            {transportWord(ref.transportMode, language)}{ref.ambulanceVehicleNo && <span className="tnum">, {ref.ambulanceVehicleNo}</span>}
+                            {ref.inTransitAt && ref.status === 'ACCEPTED' && (
+                                <span className="block text-sm text-ink-2">
+                                    {say(`Departed ${departed}`, `${departed} रवाना`, `${departed} निघाले`)}
+                                    {typeof ref.etaMinutes === 'number' && say(`, estimated ${ref.etaMinutes} min`, `, अनुमानित ${ref.etaMinutes} मिनट`, `, अंदाजे ${ref.etaMinutes} मिनिटे`)}
+                                </span>
+                            )}
+                        </Fact>
+                        {bed && (
+                            <Fact label={say('Bed', 'बिस्तर', 'खाट')}>
+                                {bedLine}
+                                {(bed.state === 'HELD' || bed.state === 'OCCUPIED') && bed.handoverInstructions && <span className="block text-sm text-ink-2">{bed.handoverInstructions}</span>}
+                            </Fact>
+                        )}
+                        {ref.capacityOverride && (
+                            <Fact label={say('Override', 'विशेष स्वीकृति', 'विशेष स्वीकृती')}>{ref.capacityOverride.reason}<span className="block text-sm text-ink-2">{ref.capacityOverride.byName}</span></Fact>
+                        )}
                         {ref.parentReferralId && (
-                            <button type="button" className="underline text-[#1F3A6E] mr-3" onClick={() => onOpenReferral?.(ref.parentReferralId!)}>
-                                ← Came from referral {ref.parentReferralId}
-                            </button>
+                            <Fact label={say('Earlier referral', 'पिछला रेफरल', 'आधीचा संदर्भ')}><button type="button" className="btn-text" onClick={() => onOpenReferral?.(ref.parentReferralId!)}>{say('View', 'देखें', 'पहा')}</button></Fact>
                         )}
                         {ref.onwardReferralId && (
-                            <button type="button" className="underline text-[#1F3A6E]" onClick={() => onOpenReferral?.(ref.onwardReferralId!)}>
-                                Escalated onward: {ref.onwardReferralId} →
-                            </button>
+                            <Fact label={say('Onward referral', 'आगे का रेफरल', 'पुढील संदर्भ')}><button type="button" className="btn-text" onClick={() => onOpenReferral?.(ref.onwardReferralId!)}>{say('View', 'देखें', 'पहा')}</button></Fact>
                         )}
-                    </p>
-                )}
+                        <Fact label={say('Referral No.', 'रेफरल क्र.', 'संदर्भ क्र.')}><span className="tnum">{referralNumber(ref.id)}</span></Fact>
+                    </dl>
+                </div>
+            </section>
 
-                {/* Capacity — shown while a decision or a bed is pending */}
-                {(wf.phaseOf(ref.status) === 'AWAITING' || (ref.status === 'ACCEPTED' && !held)) && ref.status !== 'CREATED' && (
-                    <CapacityCheckPanel check={check} facilityName={ref.toFacilityName} updatedAt={target.updatedAt} />
-                )}
+            {(wf.phaseOf(ref.status) === 'AWAITING' || (ref.status === 'ACCEPTED' && !held)) && ref.status !== 'CREATED' && (
+                <CapacityCheckPanel check={check} at={target} facilityName={to} level={level} />
+            )}
 
-                {/* Actions */}
-                {actions.length > 0 && (
-                    <section className="border border-[#1F3A6E] bg-[#F8FAFC] p-2.5 space-y-2" aria-label="Actions">
-                        <div className="flex flex-wrap gap-2">
-                            {may('ACKNOWLEDGE') && (
-                                <button type="button" disabled={busy} className={secondary} onClick={() => void run(() => act(ref.id, { action: 'ACKNOWLEDGE' }, session), 'Acknowledged — the sender will be notified')}>
-                                    Acknowledge
-                                </button>
-                            )}
-                            {may('ACCEPT') && (
-                                <button type="button" disabled={busy} className={primary} onClick={() => { setPanel('ACCEPT'); setHandover(defaultHandover()); }}>
-                                    Accept…
-                                </button>
-                            )}
-                            {may('REJECT') && (
-                                <button type="button" disabled={busy} className={danger} onClick={() => setPanel('REJECT')}>
-                                    Reject…
-                                </button>
-                            )}
-                            {may('REROUTE') && (
-                                <button type="button" disabled={busy} className={primary} onClick={() => setPanel('REROUTE')}>
-                                    Re-route to another facility…
-                                </button>
-                            )}
-                            {may('DISPATCH') && (
-                                <button type="button" disabled={busy} className={primary} onClick={() => setPanel('DISPATCH')}>
-                                    Dispatch patient…
-                                </button>
-                            )}
-                            {may('RESERVE_BED') && (
-                                <button
-                                    type="button"
-                                    disabled={busy || !canReserve}
-                                    title={canReserve ? undefined : 'No suitable bed is free right now'}
-                                    className={secondary}
-                                    onClick={() => void run(() => act(ref.id, { action: 'RESERVE_BED', reservation: reservation ?? undefined }, session), 'Bed reserved — the sender will be notified')}
-                                >
-                                    {canReserve ? `Reserve ${WARD_LABELS[check.bedWard!]} bed` : 'No bed free to reserve'}
-                                </button>
-                            )}
-                            {may('MARK_ARRIVED') && (
-                                <button type="button" disabled={busy} className={primary} onClick={() => void run(() => act(ref.id, { action: 'MARK_ARRIVED' }, session), 'Arrival recorded')}>
-                                    Patient arrived
-                                </button>
-                            )}
-                            {may('ADMIT') && (
-                                <button type="button" disabled={busy} className={primary} onClick={() => void run(() => act(ref.id, { action: 'ADMIT', admitWard }, session), `Admitted — ${WARD_LABELS[admitWard]} ward bed count updated`)}>
-                                    Admit to {WARD_LABELS[admitWard]} ward
-                                </button>
-                            )}
-                            {may('DISCHARGE') && (
-                                <button type="button" disabled={busy} className={secondary} onClick={() => setPanel('DISCHARGE')}>
-                                    Discharge…
-                                </button>
-                            )}
-                            {may('TREATMENT_NOTE') && (
-                                <button type="button" disabled={busy} className={secondary} onClick={() => setPanel('TREATMENT_NOTE')}>
-                                    Add treatment note…
-                                </button>
-                            )}
-                            {may('ESCALATE_ONWARD') && (
-                                <button
-                                    type="button"
-                                    disabled={busy}
-                                    className={secondary}
-                                    onClick={() => {
-                                        setPanel('ESCALATE_ONWARD');
-                                        setOnwardReason(ref.reason);
-                                        setOnwardPriority(ref.priority === 'ROUTINE' ? 'URGENT' : ref.priority);
-                                        setOnwardTarget(onwardOptions[0]?.facility.id ?? '');
-                                    }}
-                                >
-                                    Escalate to CHC / DH…
-                                </button>
-                            )}
-                        </div>
-
-                        {panel === 'ACCEPT' && (
-                            <div className="border-t border-slate-200 pt-2 space-y-2 text-[12px]">
-                                {canReserve ? (
-                                    <p className="text-emerald-900 bg-emerald-50 border border-emerald-300 px-2 py-1">
-                                        Accepting reserves one {WARD_LABELS[check.bedWard!]} ward bed ({target.wards[check.bedWard!]?.available} free now) for {REFERRAL_TIMING.RESERVATION_HOLD_HOURS} hours.
-                                    </p>
-                                ) : check.bedRequired ? (
-                                    <p className="text-red-900 bg-red-50 border border-red-300 px-2 py-1">
-                                        No suitable bed is free — accepting will not hold a bed for this patient.
-                                    </p>
-                                ) : (
-                                    <p className="text-slate-700">Outpatient referral — no bed will be held.</p>
-                                )}
-                                {canReserve && (
-                                    <label className="block">
-                                        <span className="block text-[11px] font-bold text-slate-600 mb-0.5">Handover instructions for the sender</span>
-                                        <textarea rows={2} value={handover} onChange={e => setHandover(e.target.value)} className={input} />
-                                    </label>
-                                )}
-                                {needsOverride && (
-                                    <label className="block">
-                                        <span className="block text-[11px] font-bold text-red-800 mb-0.5">
-                                            Reason for accepting despite the shortfall (recorded on the referral and in the audit log)
-                                        </span>
-                                        <textarea rows={2} value={overrideReason} onChange={e => setOverrideReason(e.target.value)} className={input} placeholder="e.g. Portable X-ray arranged from SDH; surgeon on call" />
-                                    </label>
-                                )}
-                                <div className="flex gap-2">
-                                    <button
-                                        type="button"
-                                        disabled={busy || (needsOverride && overrideReason.trim().length < 5)}
-                                        className={primary}
-                                        onClick={() =>
-                                            void run(
-                                                () => act(ref.id, {
-                                                    action: 'ACCEPT',
-                                                    reservation: canReserve || !check.bedRequired ? (reservation ?? undefined) : undefined,
-                                                    override: needsOverride ? { reason: overrideReason } : undefined,
-                                                }, session),
-                                                canReserve ? 'Accepted — bed reserved; the sender will be notified' : 'Accepted — the sender will be notified'
-                                            )
-                                        }
-                                    >
-                                        Confirm acceptance
-                                    </button>
-                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>Cancel</button>
-                                </div>
-                            </div>
-                        )}
-
-                        {panel === 'REJECT' && (
-                            <div className="border-t border-slate-200 pt-2 space-y-2 text-[12px]">
-                                <fieldset>
-                                    <legend className="text-[11px] font-bold text-slate-600 mb-1">Reason (required)</legend>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
-                                        {(Object.keys(REJECT_REASON_LABELS) as RejectReasonCode[]).map(code => (
-                                            <label key={code} className="flex items-center gap-1.5">
-                                                <input type="radio" name={`reject-${ref.id}`} checked={rejectCode === code} onChange={() => setRejectCode(code)} />
-                                                {REJECT_REASON_LABELS[code]}
-                                            </label>
-                                        ))}
-                                    </div>
-                                </fieldset>
-                                <textarea
-                                    rows={2}
-                                    value={rejectDetail}
-                                    onChange={e => setRejectDetail(e.target.value)}
-                                    className={input}
-                                    placeholder={rejectCode === 'OTHER' ? 'Describe the reason (required)' : 'Details (optional)'}
-                                />
-                                <div>
-                                    <p className="text-[11px] font-bold text-slate-600 mb-1">Nearest facilities with capacity for this patient — the sender will see these too</p>
-                                    <FacilityAvailabilityList options={alternatives.slice(0, 4)} availabilityOf={availabilityOf} />
-                                </div>
-                                <div className="flex gap-2">
-                                    <button
-                                        type="button"
-                                        disabled={busy || (rejectCode === 'OTHER' && !rejectDetail.trim())}
-                                        className={danger}
-                                        onClick={() => void run(() => act(ref.id, { action: 'REJECT', reject: { code: rejectCode, detail: rejectDetail } }, session), 'Rejected — the sender will be notified')}
-                                    >
-                                        Confirm rejection
-                                    </button>
-                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>Cancel</button>
-                                </div>
-                            </div>
-                        )}
-
-                        {panel === 'REROUTE' && (
-                            <div className="border-t border-slate-200 pt-2 space-y-2 text-[12px]">
-                                <p className="text-[11px] text-slate-700">Live availability, nearest first. Facilities that meet every need are listed first.</p>
-                                <FacilityAvailabilityList
-                                    options={alternatives}
-                                    availabilityOf={availabilityOf}
-                                    actionLabel="Re-route here"
-                                    onAction={facilityId => {
-                                        const f = facilities.find(x => x.id === facilityId);
-                                        if (!f) return;
-                                        void run(() => act(ref.id, { action: 'REROUTE', reroute: { id: f.id, name: f.name, type: f.type } }, session), `Re-routed to ${f.name}`);
-                                    }}
-                                />
-                                <button type="button" className={secondary} onClick={() => setPanel(null)}>Cancel</button>
-                            </div>
-                        )}
-
-                        {panel === 'DISPATCH' && (
-                            <div className="border-t border-slate-200 pt-2 grid grid-cols-1 sm:grid-cols-[1fr_8rem_auto] gap-2 items-end text-[12px]">
-                                <label className="block">
-                                    <span className="block text-[11px] font-bold text-slate-600 mb-0.5">
-                                        Vehicle number {ref.transportMode.startsWith('AMBULANCE') ? '(required)' : '(optional)'}
-                                    </span>
-                                    <input value={vehicle} onChange={e => setVehicle(e.target.value)} className={`${input} font-mono`} placeholder="e.g. MH-16-AMB-1081" />
-                                </label>
-                                <label className="block">
-                                    <span className="block text-[11px] font-bold text-slate-600 mb-0.5">ETA (min)</span>
-                                    <input type="number" min={0} value={eta} onChange={e => setEta(e.target.value)} className={input} />
-                                </label>
-                                <div className="flex gap-2">
-                                    <button
-                                        type="button"
-                                        disabled={busy}
-                                        className={primary}
-                                        onClick={() =>
-                                            void run(
-                                                () => act(ref.id, { action: 'DISPATCH', dispatch: { vehicleNo: vehicle, etaMinutes: eta.trim() ? Number(eta) : undefined } }, session),
-                                                'Dispatched — the receiving facility will be notified'
-                                            )
-                                        }
-                                    >
-                                        Confirm
-                                    </button>
-                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>Cancel</button>
-                                </div>
-                            </div>
-                        )}
-
-                        {(panel === 'DISCHARGE' || panel === 'TREATMENT_NOTE') && (
-                            <div className="border-t border-slate-200 pt-2 space-y-2 text-[12px]">
-                                <textarea
-                                    rows={3}
-                                    value={noteText}
-                                    onChange={e => setNoteText(e.target.value)}
-                                    className={input}
-                                    placeholder={panel === 'DISCHARGE' ? 'Discharge summary and follow-up advice (optional)' : 'Treatment given, response, plan'}
-                                />
-                                <div className="flex gap-2">
-                                    <button
-                                        type="button"
-                                        disabled={busy || (panel === 'TREATMENT_NOTE' && !noteText.trim())}
-                                        className={primary}
-                                        onClick={async () => {
-                                            const ok = await run(
-                                                () => act(ref.id, { action: panel, note: noteText }, session),
-                                                panel === 'DISCHARGE' ? 'Discharged — bed released' : 'Treatment note added'
-                                            );
-                                            if (ok) setNoteText('');
-                                        }}
-                                    >
-                                        {panel === 'DISCHARGE' ? 'Confirm discharge' : 'Add note'}
-                                    </button>
-                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>Cancel</button>
-                                </div>
-                            </div>
-                        )}
-
-                        {panel === 'ESCALATE_ONWARD' && (
-                            <div className="border-t border-slate-200 pt-2 space-y-2 text-[12px]">
-                                <p className="text-[11px] text-slate-700">Raises a new referral from {ref.toFacilityName}, linked to this one.</p>
-                                <FacilityAvailabilityList
-                                    options={onwardOptions}
-                                    availabilityOf={availabilityOf}
-                                    selectedId={onwardTarget}
-                                    onSelect={setOnwardTarget}
-                                    emptyText="No CHC or District Hospital is available to escalate to."
-                                />
-                                <div className="grid grid-cols-1 sm:grid-cols-[1fr_10rem] gap-2">
-                                    <textarea rows={2} value={onwardReason} onChange={e => setOnwardReason(e.target.value)} className={input} placeholder="Reason for escalation" />
-                                    <select value={onwardPriority} onChange={e => setOnwardPriority(e.target.value as TriagePriority)} className={input}>
-                                        <option value="EMERGENCY">Emergency</option>
-                                        <option value="URGENT">Urgent</option>
-                                        <option value="ROUTINE">Routine</option>
-                                    </select>
-                                </div>
-                                <div className="flex gap-2">
-                                    <button
-                                        type="button"
-                                        disabled={busy || !onwardTarget || onwardReason.trim().length < 3}
-                                        className={primary}
-                                        onClick={async () => {
-                                            const f = facilities.find(x => x.id === onwardTarget);
-                                            if (!f) return;
-                                            setBusy(true);
-                                            const result = await escalateOnward(ref.id, { id: f.id, name: f.name, type: f.type }, onwardReason, onwardPriority, session);
-                                            setBusy(false);
-                                            if (!result.ok) {
-                                                setError(result.message);
-                                                toast.error(result.message);
-                                                return;
-                                            }
-                                            if (result.warning) toast.error(result.warning);
-                                            else toast.success(`Escalated to ${f.name}`);
-                                            setPanel(null);
-                                            onOpenReferral?.(result.value.id);
-                                        }}
-                                    >
-                                        Raise onward referral
-                                    </button>
-                                    <button type="button" className={secondary} onClick={() => setPanel(null)}>Cancel</button>
-                                </div>
-                            </div>
-                        )}
-
-                        {error && <p className="text-[12px] text-red-800 bg-red-50 border border-red-300 px-2 py-1" role="alert">{error}</p>}
-                    </section>
-                )}
-
-                {/* The sender sees where else to go once a referral is rejected */}
-                {ref.status === 'REJECTED' && !may('REROUTE') && session.facilityId === ref.fromFacilityId && (
-                    <p className="text-[11px] text-slate-600">Only staff who can raise referrals at {ref.fromFacilityName} can re-route this.</p>
-                )}
-                {ref.status === 'REJECTED' && receiverSide && (
-                    <p className="text-[11px] text-slate-600">Waiting for {ref.fromFacilityName} to re-route this patient.</p>
-                )}
-
-                {/* Treatment notes */}
-                {(ref.treatmentNotes?.length ?? 0) > 0 && (
-                    <section className="space-y-1">
-                        <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Treatment notes</h3>
-                        <ul className="space-y-1.5">
-                            {ref.treatmentNotes!.map(n => (
-                                <li key={n.id} className="text-[12px] border-l-2 border-emerald-500 pl-2">
-                                    <span className="text-[10px] text-slate-600">{dateTime(n.at)} · {n.actor.name}</span>
-                                    <p className="text-slate-800">{n.text}</p>
-                                </li>
-                            ))}
-                        </ul>
-                    </section>
-                )}
-
-                {/* Timeline */}
-                <section className="space-y-1">
-                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Timeline</h3>
-                    <ol className="border-l-2 border-[#B9C5D6] ml-1 space-y-2">
-                        {ref.timeline.map(e => (
-                            <li key={e.id} className="relative pl-3">
-                                <span className={`absolute -left-[5px] top-1 w-2 h-2 rounded-full ${e.action === 'EMERGENCY_ESCALATION' || e.action === 'REJECT' ? 'bg-red-600' : e.actor.role === 'SYSTEM' ? 'bg-slate-400' : 'bg-[#1F3A6E]'}`} />
-                                <div className="text-[11px] text-slate-600">{dateTime(e.at)}</div>
-                                <div className="text-[12px] text-slate-900">
-                                    <strong>{wf.ACTION_LABELS[e.action]}</strong>
-                                    {e.fromStatus && e.fromStatus !== e.toStatus && (
-                                        <span className="text-slate-600"> · {wf.STATUS_LABELS[e.fromStatus]} → {wf.STATUS_LABELS[e.toStatus]}</span>
-                                    )}
-                                </div>
-                                <div className="text-[11px] text-slate-700">
-                                    {e.actor.name}
-                                    {e.actor.role !== 'SYSTEM' ? ` (${ROLE_LABELS[e.actor.role]}${e.actor.facilityName ? `, ${e.actor.facilityName}` : ''})` : ''}
-                                </div>
-                                {e.note && <div className="text-[11px] text-slate-600 italic">{e.note}</div>}
+            {(ref.treatmentNotes?.length ?? 0) > 0 && (
+                <Section side level={level} title={say('Treatment notes', 'उपचार नोट', 'उपचाराच्या नोंदी')}>
+                    <ul className="rows">
+                        {ref.treatmentNotes!.map(n => (
+                            <li key={n.id}>
+                                <p>{n.text}</p>
+                                <p className="text-sm text-ink-2">{n.actor.name}, {dateTime(n.at, language)}</p>
                             </li>
                         ))}
-                    </ol>
-                </section>
+                    </ul>
+                </Section>
+            )}
 
-                {/* Comments between the two facilities */}
-                <section className="space-y-1.5">
-                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Messages between facilities</h3>
-                    {ref.comments.length === 0 && <p className="text-[11px] text-slate-600">No messages yet.</p>}
-                    <ul className="space-y-1.5">
-                        {ref.comments.map(c => {
-                            const mine = c.actor.userId === session.userId;
+            <Section side level={level} title={say('Messages', 'संदेश', 'संदेश')}>
+                {ref.comments.length > 0 && (
+                    <ul className={`rows ${can(session.role, 'referral:comment') ? 'mb-4' : ''}`}>
+                        {ref.comments.map(c => (
+                            <li key={c.id}>
+                                <TranslatableText text={c.text} />
+                                <p className="text-sm text-ink-2">
+                                    {c.actor.userId === session.userId ? say('You', 'आप', 'तुम्ही') : c.actor.name}
+                                    {c.actor.facilityId && c.actor.facilityName && `, ${centreLabel(c.actor.facilityId, c.actor.facilityName, language)}`}, {dateTime(c.at, language)}
+                                </p>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                {can(session.role, 'referral:comment') ? (
+                    <form
+                        className="flex"
+                        onSubmit={async e => {
+                            e.preventDefault();
+                            if (!message.trim()) return;
+                            const result = await comment(ref.id, message, session);
+                            if (!result.ok) toast.error(result.message);
+                            else setMessage('');
+                        }}
+                    >
+                        <input
+                            value={message}
+                            onChange={e => setMessage(e.target.value)}
+                            className="input rounded-r-none"
+                            aria-label={say('Message', 'संदेश', 'संदेश')}
+                            placeholder={receiverSide ? say(`Message to ${from}`, `${from} को संदेश`, `${from}ला संदेश`) : say(`Message to ${to}`, `${to} को संदेश`, `${to}ला संदेश`)}
+                        />
+                        <button type="submit" className="btn -ml-px rounded-l-none" disabled={!message.trim()}>{say('Send', 'भेजें', 'पाठवा')}</button>
+                    </form>
+                ) : ref.comments.length === 0 && <p className="text-ink-2">{say('No messages.', 'कोई संदेश नहीं।', 'संदेश नाहीत.')}</p>}
+            </Section>
+
+            <Section side level={level} title={say('Referral history', 'रेफरल इतिहास', 'संदर्भाचा इतिहास')}>
+                <table className="table">
+                    <thead>
+                        <tr>
+                            <th scope="col" className="w-24 sm:w-40 [.stacked_&]:w-24">{say('Time', 'समय', 'वेळ')}</th>
+                            <th scope="col">{say('Particulars', 'विवरण', 'तपशील')}</th>
+                            <th scope="col" className="w-2/5 max-sm:hidden [.stacked_&]:hidden">{say('Staff', 'कर्मचारी', 'कर्मचारी')}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {ref.timeline.map(e => {
+                            const alarm = e.action === 'EMERGENCY_ESCALATION' || e.action === 'REJECT';
+                            const by = e.actor.role === 'SYSTEM' ? '' : `${e.actor.name}, ${roleName(e.actor.role, language)}${e.actor.facilityName ? `, ${centreLabel(e.actor.facilityId, e.actor.facilityName, language)}` : ''}`;
                             return (
-                                <li key={c.id} className={`text-[12px] px-2 py-1.5 border ${mine ? 'bg-blue-50 border-blue-200 ml-6' : 'bg-slate-50 border-slate-200 mr-6'}`}>
-                                    <span className="block text-[10px] text-slate-600">
-                                        {c.actor.name}{c.actor.facilityName ? ` · ${c.actor.facilityName}` : ''} · {clockTime(c.at)}
-                                    </span>
-                                    <TranslatableText text={c.text} />
-                                </li>
+                                <tr key={e.id}>
+                                    <td className="tnum">{dateTime(e.at, language)}</td>
+                                    <td>
+                                        <span className={`font-semibold ${alarm ? 'text-red' : ''}`}>{actionWord(e.action, language)}</span>
+                                        {noteText(e, language) && <span className="block">{noteText(e, language)}</span>}
+                                        {by && <span className="block text-ink-2 sm:hidden [.stacked_&]:block">{by}</span>}
+                                    </td>
+                                    <td className="max-sm:hidden [.stacked_&]:hidden">{by || say('System', 'सिस्टम', 'प्रणाली')}</td>
+                                </tr>
                             );
                         })}
-                    </ul>
-                    {can(session.role, 'referral:comment') && (
-                        <form
-                            className="flex gap-2"
-                            onSubmit={async e => {
-                                e.preventDefault();
-                                if (!commentText.trim()) return;
-                                const result = await comment(ref.id, commentText, session);
-                                if (!result.ok) toast.error(result.message);
-                                else setCommentText('');
-                            }}
-                        >
-                            <input value={commentText} onChange={e => setCommentText(e.target.value)} className={input} placeholder={`Message ${receiverSide ? ref.fromFacilityName : ref.toFacilityName}…`} />
-                            <button type="submit" className={primary} disabled={!commentText.trim()}>Send</button>
-                        </form>
-                    )}
-                </section>
-            </div>
+                    </tbody>
+                </table>
+            </Section>
         </article>
     );
 }

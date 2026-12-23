@@ -1,44 +1,51 @@
 /**
- * My Dashboard — the ANM's day at a glance.
- *
- * The Command Center is for the district; this is for one Sub Centre worker:
- * who she registered today, where each of her referrals has got to, and which
- * of her patients are due a follow-up. Everything is scoped to her facility.
+ * A nurse's day at one Sub-Centre: what needs doing now, who came today, which
+ * visits are due this week, and where each referral has got to. Everything is
+ * their own centre's; the command centre is the district's.
  */
 
 'use client';
 
 import { useEffect, useMemo } from 'react';
 import Link from 'next/link';
-import Sidebar from '@/components/shared/Sidebar';
+import { ReferralState } from '@/components/referrals/ReferralState';
 import RestoreRecords from '@/components/shared/RestoreRecords';
-import MobileMenu from '@/components/shared/MobileMenu';
-import GovPanel from '@/components/gov/GovPanel';
+import { Empty, Page, PageHead, Section } from '@/components/ui/Page';
+import { PriorityTag, TriageTag } from '@/components/ui/Tag';
+import { can } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
-import { can, ROLE_LABELS } from '@/lib/auth/permissions';
+import { useNow } from '@/lib/capacity/useAvailability';
+import { recallTasksFrom, type RecallTask } from '@/lib/followup/recall';
+import { useSay } from '@/lib/hooks/useSay';
+import { reasonWord } from '@/lib/referrals/words';
+import * as wf from '@/lib/referrals/workflow';
+import { centreLabel } from '@/lib/utils/facilityName';
+import { clockTime, shortDate, timeAgo, weekday } from '@/lib/utils/time';
+import { useLanguageStore } from '@/stores/languageStore';
 import { usePatientStore } from '@/stores/patientStore';
 import { useReferralStore } from '@/stores/referralStore';
-import { useNow } from '@/lib/capacity/useAvailability';
-import * as wf from '@/lib/referrals/workflow';
-import { REJECT_REASON_LABELS } from '@/types/referral';
-import { PriorityBadge, StatusBadge } from '@/components/referrals/Badges';
-import { clockTime, timeAgo } from '@/lib/utils/time';
-import { shortFacilityName } from '@/lib/utils/facilityName';
 
-const DAY = 86_400_000;
+const URGENCY = { EMERGENCY: 0, URGENT: 1, SEMI_URGENT: 2, ROUTINE: 3 } as const;
 
-function sameLocalDay(iso: string | Date, now: number): boolean {
-    const a = new Date(iso);
-    const b = new Date(now);
-    return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+/** A patient due for two conditions on the same day needs one visit, not two. */
+function byVisit(tasks: RecallTask[]) {
+    const visits = new Map<string, RecallTask & { conditions: string[] }>();
+    for (const task of tasks) {
+        const key = `${task.patientId} ${task.dueInDays}`;
+        const visit = visits.get(key);
+        if (visit) visit.conditions.push(task.condition);
+        else visits.set(key, { ...task, conditions: [task.condition] });
+    }
+    return [...visits.values()];
 }
 
-export default function MyDashboardPage() {
+export default function MyWorkPage() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
     const session = useSession();
     const patients = usePatientStore(s => s.patients);
     const loadPatients = usePatientStore(s => s.loadPatients);
     const referrals = useReferralStore(s => s.referrals);
-    const notifications = useReferralStore(s => s.notifications);
     const now = useNow(60_000);
 
     useEffect(() => {
@@ -46,151 +53,180 @@ export default function MyDashboardPage() {
     }, [loadPatients]);
 
     const facilityId = session?.facilityId ?? null;
-
     const mine = useMemo(() => patients.filter(p => p.registeredAtFacilityId === facilityId), [patients, facilityId]);
-    const today = mine.filter(p => sameLocalDay(p.timestamp, now));
+    const today = mine
+        .filter(p => new Date(p.timestamp).toDateString() === new Date(now).toDateString())
+        .sort((a, b) => Date.parse(String(b.timestamp)) - Date.parse(String(a.timestamp)));
     const sent = useMemo(
         () => referrals
             .filter(r => r.fromFacilityId === facilityId)
             .sort((a, b) => Number(wf.isOpenReferral(b.status)) - Number(wf.isOpenReferral(a.status)) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
         [referrals, facilityId]
     );
-    const awaiting = sent.filter(r => wf.phaseOf(r.status) === 'AWAITING');
-    const needsMe = sent.filter(r => r.status === 'REJECTED' || r.status === 'CREATED' || (r.status === 'ACCEPTED' && !r.inTransitAt));
-    const followUps = useMemo(
-        () => mine
-            .flatMap(p => (p.highRiskFlags ?? []).map(f => ({ patient: p, flag: f, due: new Date(f.nextFollowUpDate).getTime() })))
-            .filter(x => Number.isFinite(x.due) && x.due <= now + 7 * DAY)
-            .sort((a, b) => a.due - b.due),
-        [mine, now]
-    );
-    const unread = notifications.filter(n => n.recipient_user_id === session?.userId && !n.is_read).length;
+    const visits = useMemo(() => byVisit(recallTasksFrom(mine, new Date(now)).filter(t => !t.visited && t.dueInDays !== null)), [mine, now]);
 
     if (!session) return null;
 
-    const statusLine = (r: (typeof sent)[number]) => {
-        if (r.status === 'CREATED') return <span className="text-amber-800">Not yet sent — waiting for the network</span>;
-        if (r.status === 'SENT') return <span className="text-blue-800">Sent — not opened yet</span>;
-        if (r.status === 'REJECTED') return <span className="text-red-800">Rejected: {r.rejection ? REJECT_REASON_LABELS[r.rejection.code] : ''} — re-route needed</span>;
-        if (r.status === 'ACCEPTED') {
-            const held = r.reservation?.state === 'HELD' ? `bed held until ${clockTime(r.reservation.expiresAt)}` : 'accepted';
-            return <span className="text-teal-800">{held}{r.inTransitAt ? ' · in transit' : ' · dispatch the patient'}</span>;
-        }
-        if (r.deliveredAt && ['DELIVERED', 'ACKNOWLEDGED'].includes(r.status)) {
-            return <span className="text-indigo-800">Seen by {shortFacilityName(r.toFacilityName)} at {clockTime(r.deliveredAt)}</span>;
-        }
-        return <span className="text-slate-700">{wf.STATUS_LABELS[r.status]} · {timeAgo(r.updatedAt, now)}</span>;
+    const toWhom = (r: (typeof sent)[number]) => {
+        const to = centreLabel(r.toFacilityId, r.toFacilityName, language);
+        return say(`to ${to}`, `${to} को`, `${to}कडे`);
     };
+    const overdue = visits.filter(t => t.dueInDays! < 0);
+    const thisWeek = visits.filter(t => t.dueInDays! >= 0 && t.dueInDays! <= 7);
 
-    const tiles: Array<[string, number, string]> = [
-        ['Registered today', today.length, 'border-l-[#1F3A6E]'],
-        ['Referrals awaiting a reply', awaiting.length, 'border-l-blue-600'],
-        ['Need your action', needsMe.length, needsMe.length ? 'border-l-red-600' : 'border-l-emerald-600'],
-        ['Follow-ups due (7 days)', followUps.length, 'border-l-amber-500'],
+    // What the day is waiting on, most urgent first.
+    const toDo = [
+        ...sent
+            .filter(r => r.status === 'REJECTED' || r.status === 'CREATED' || (r.status === 'ACCEPTED' && !r.inTransitAt))
+            .sort((a, b) => URGENCY[a.priority] - URGENCY[b.priority])
+            .map(r => {
+                const to = centreLabel(r.toFacilityId, r.toFacilityName, language);
+                const href = `/referrals?id=${encodeURIComponent(r.id)}`;
+                if (r.status === 'REJECTED') {
+                    const why = r.rejection ? reasonWord(r.rejection.code, language) : '';
+                    return { key: r.id, name: r.patientName, urgent: true, href, text: say(`Referral rejected by ${to}. ${why}.`, `${to} द्वारा रेफरल अस्वीकृत। ${why}।`, `${to} कडून संदर्भ नाकारला. ${why}.`), action: say('Select another facility', 'दूसरा केंद्र चुनें', 'दुसरी संस्था निवडा') };
+                }
+                if (r.status === 'CREATED') {
+                    return { key: r.id, name: r.patientName, urgent: r.priority === 'EMERGENCY', href, text: say(`Referral to ${to} not yet sent (offline). If urgent, inform by phone.`, `${to} का रेफरल अभी नहीं भेजा गया (ऑफलाइन)। अत्यावश्यक हो तो फ़ोन पर सूचित करें।`, `${to} कडील संदर्भ अद्याप पाठवलेला नाही (ऑफलाइन). तातडीचे असल्यास फोनवर कळवा.`), action: say('View referral', 'रेफरल देखें', 'संदर्भ पाहा') };
+                }
+                const bed = r.reservation?.state === 'HELD' ? clockTime(r.reservation.expiresAt, language) : null;
+                return {
+                    key: r.id, name: r.patientName, urgent: true, href,
+                    text: bed
+                        ? say(`Accepted by ${to}. Bed reserved until ${bed}.`, `${to} द्वारा स्वीकृत। बिस्तर ${bed} तक आरक्षित।`, `${to} कडून स्वीकृत. खाट ${bed} पर्यंत राखीव.`)
+                        : say(`Accepted by ${to}.`, `${to} द्वारा स्वीकृत।`, `${to} कडून स्वीकृत.`),
+                    action: say('Send patient', 'मरीज़ भेजें', 'रुग्ण पाठवा'),
+                };
+            }),
+        ...overdue.map(t => ({
+            key: t.id, name: t.patientName, urgent: false, href: '/followup',
+            text: say(
+                `${t.conditions.join('. ')}. Visit due ${shortDate(t.dueDate, language)}, overdue by ${-t.dueInDays!} ${t.dueInDays === -1 ? 'day' : 'days'}.`,
+                `${t.conditions.join('। ')}। मुलाक़ात देय ${shortDate(t.dueDate, language)}, ${-t.dueInDays!} दिन विलंब।`,
+                `${t.conditions.join('. ')}. भेट देय ${shortDate(t.dueDate, language)}, ${-t.dueInDays!} दिवस विलंब.`
+            ),
+            action: say('Record visit', 'मुलाक़ात दर्ज करें', 'भेट नोंदवा'),
+        })),
     ];
 
     return (
-        <div className="flex bg-bg-page min-h-screen font-sans text-txt-primary">
-            <Sidebar />
-            <main className="flex-1 p-3 md:p-5 overflow-y-auto min-w-0">
-                <MobileMenu />
-                <div className="max-w-5xl mx-auto space-y-4">
-                    <div className="bg-white border border-slate-300 p-3 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                        <div>
-                            <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">{ROLE_LABELS[session.role]} · {session.facilityName}</p>
-                            <h1 className="text-xl sm:text-2xl font-black text-[#1F3A6E] tracking-tight">My Dashboard — {session.name}</h1>
-                            <p className="text-[12px] text-slate-600">{unread} unread notification{unread === 1 ? '' : 's'} · open the bell at the top for details</p>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                            {can(session.role, 'referral:create') && <Link href="/referrals?new=1" className="gov-btn gov-btn-primary text-[12px]">+ New referral</Link>}
-                            {can(session.role, 'patient:register') && <Link href="/opd" className="gov-btn gov-btn-secondary text-[12px]">Register patient</Link>}
-                        </div>
-                    </div>
+        <Page>
+            <PageHead title={say('My work today', 'आज का मेरा काम', 'माझे आजचे काम')} note={weekday(now, language)}>
+                {can(session.role, 'referral:create') && <Link href="/referrals?new=1" className="btn">{say('New referral', 'नया रेफरल', 'नवीन संदर्भ')}</Link>}
+                {can(session.role, 'patient:register') && <Link href="/opd" className="btn btn-primary">{say('Register patient', 'मरीज़ पंजीकरण', 'रुग्ण नोंदणी')}</Link>}
+            </PageHead>
 
-                    <RestoreRecords />
+            <RestoreRecords />
 
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-                        {tiles.map(([label, value, bar]) => (
-                            <div key={label} className={`bg-white border border-[#B9C5D6] border-l-4 ${bar} px-3 py-2`}>
-                                <span className="block text-[10px] font-bold uppercase text-slate-600">{label}</span>
-                                <strong className="block text-2xl text-[#1F3A6E]">{value}</strong>
-                            </div>
-                        ))}
-                    </div>
-
-                    <GovPanel title="Referrals I have sent" meta={`${sent.length}`} flush>
-                        {sent.length === 0 ? (
-                            <p className="px-3 py-4 text-[12px] text-slate-600">No referrals sent from {session.facilityName} yet.</p>
+            <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_18rem]">
+                <div className="min-w-0 space-y-6">
+                    <Section main id="to-do" title={say('Pending actions', 'लंबित कार्य', 'प्रलंबित कामे')} aside={toDo.length > 0 && say(`Total: ${toDo.length}`, `कुल: ${toDo.length}`, `एकूण: ${toDo.length}`)}>
+                        {toDo.length === 0 ? (
+                            <Empty>{say('No pending actions.', 'कोई लंबित कार्य नहीं।', 'प्रलंबित कामे नाहीत.')}</Empty>
                         ) : (
-                            <ul className="divide-y divide-slate-200">
-                                {sent.slice(0, 12).map(r => (
-                                    <li key={r.id}>
-                                        <Link href={`/referrals?id=${encodeURIComponent(r.id)}`} className="block px-3 py-2 hover:bg-slate-50">
-                                            <div className="flex flex-wrap items-center gap-1.5">
-                                                <PriorityBadge priority={r.priority} />
-                                                <StatusBadge status={r.status} />
-                                                <strong className="text-[13px]">{r.patientName}</strong>
-                                                <span className="text-[11px] text-slate-600">→ {shortFacilityName(r.toFacilityName)}</span>
-                                            </div>
-                                            <p className="text-[11px] font-semibold mt-0.5">{statusLine(r)}</p>
-                                        </Link>
+                            <ul className="rows">
+                                {toDo.map(item => (
+                                    <li key={item.key} className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+                                        <span className={`w-full font-semibold sm:w-44 ${item.urgent ? 'text-red' : ''}`}>{item.name}</span>
+                                        <span className="min-w-0 flex-1 basis-60 text-sm">{item.text}</span>
+                                        <Link href={item.href} className="link text-sm font-semibold">{item.action}</Link>
                                     </li>
                                 ))}
                             </ul>
                         )}
-                    </GovPanel>
+                    </Section>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <GovPanel title="Patients registered today" meta={`${today.length}`} flush>
-                            {today.length === 0 ? (
-                                <p className="px-3 py-4 text-[12px] text-slate-600">Nobody registered at {session.facilityName} today.</p>
-                            ) : (
-                                <ul className="divide-y divide-slate-200">
+                    <Section id="registered-today" title={say('Patients registered today', 'आज पंजीकृत मरीज़', 'आज नोंदणी झालेले रुग्ण')} aside={today.length > 0 && say(`Total: ${today.length}`, `कुल: ${today.length}`, `एकूण: ${today.length}`)}>
+                        {today.length === 0 ? (
+                            <Empty>{say('No registrations today.', 'आज कोई पंजीकरण नहीं।', 'आज नोंदणी नाही.')}</Empty>
+                        ) : (
+                            <table className="table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col" className="sm:w-28">{say('Time', 'समय', 'वेळ')}</th>
+                                        <th scope="col">{say('Name', 'नाम', 'नाव')}</th>
+                                        <th scope="col" className="num w-16 max-sm:hidden">{say('Age', 'आयु', 'वय')}</th>
+                                        <th scope="col" className="max-sm:hidden">{say('Village', 'गाँव', 'गाव')}</th>
+                                        <th scope="col" className="sm:w-32">{say('Triage', 'ट्राइएज', 'ट्राइएज')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
                                     {today.map(p => (
-                                        <li key={p.id} className="px-3 py-2 text-[12px] flex justify-between gap-2">
-                                            <span>
-                                                <strong>{p.name}</strong> · {p.age} y / {p.gender} · {p.village}
-                                                <span className={`ml-1.5 text-[10px] font-bold px-1 border rounded ${p.triageStatus === 'RED' ? 'bg-red-50 text-red-800 border-red-300' : p.triageStatus === 'YELLOW' ? 'bg-amber-50 text-amber-900 border-amber-300' : 'bg-green-50 text-green-800 border-green-300'}`}>
-                                                    {p.triageStatus}
-                                                </span>
-                                            </span>
-                                            <span className="text-slate-600 shrink-0">{clockTime(p.timestamp)}</span>
-                                        </li>
+                                        <tr key={p.id}>
+                                            <td className="tnum whitespace-nowrap">{clockTime(p.timestamp, language)}</td>
+                                            <th scope="row">
+                                                <Link href={`/record?id=${encodeURIComponent(p.id)}`} className="link">{p.name}</Link>
+                                                <span className="block font-normal text-ink-2 sm:hidden">{[p.age, p.village].filter(Boolean).join(', ')}</span>
+                                            </th>
+                                            <td className="num max-sm:hidden">{p.age}</td>
+                                            <td className="max-sm:hidden">{p.village}</td>
+                                            <td><TriageTag level={p.triageStatus} /></td>
+                                        </tr>
                                     ))}
-                                </ul>
-                            )}
-                        </GovPanel>
+                                </tbody>
+                            </table>
+                        )}
+                    </Section>
 
-                        <GovPanel title="Pending follow-ups" meta="overdue and next 7 days" flush>
-                            {followUps.length === 0 ? (
-                                <p className="px-3 py-4 text-[12px] text-slate-600">No follow-ups due.</p>
-                            ) : (
-                                <ul className="divide-y divide-slate-200">
-                                    {followUps.slice(0, 10).map(({ patient, flag, due }) => {
-                                        const overdue = due < now;
-                                        return (
-                                            <li key={`${patient.id}-${flag.type}`} className="px-3 py-2 text-[12px] flex justify-between gap-2">
-                                                <span>
-                                                    <strong>{patient.name}</strong> · {flag.type.replace(/_/g, ' ')}
-                                                    {flag.notes && <span className="block text-[11px] text-slate-600">{flag.notes}</span>}
-                                                </span>
-                                                <span className={`shrink-0 font-bold ${overdue ? 'text-red-700' : 'text-amber-800'}`}>
-                                                    {overdue ? `Overdue ${Math.max(1, Math.round((now - due) / DAY))} d` : `Due ${new Date(due).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}`}
-                                                </span>
-                                            </li>
-                                        );
-                                    })}
-                                </ul>
-                            )}
-                            {can(session.role, 'followup:manage') && (
-                                <div className="px-3 py-2 border-t border-slate-200">
-                                    <Link href="/followup" className="text-[12px] font-bold underline text-[#1F3A6E]">Open the follow-up list →</Link>
-                                </div>
-                            )}
-                        </GovPanel>
-                    </div>
+                    <Section id="referrals-sent" title={say('Referrals sent', 'भेजे गए रेफरल', 'पाठवलेले संदर्भ')} aside={sent.length > 0 && say(`Total: ${sent.length}`, `कुल: ${sent.length}`, `एकूण: ${sent.length}`)}>
+                        {sent.length === 0 ? (
+                            <Empty>{say('No referrals sent.', 'कोई रेफरल नहीं भेजा गया।', 'संदर्भ पाठवलेले नाहीत.')}</Empty>
+                        ) : (
+                            <table className="table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">{say('Patient', 'मरीज़', 'रुग्ण')}</th>
+                                        <th scope="col" className="w-44 max-md:hidden">{say('Referred to', 'रेफर किया गया', 'संदर्भित संस्था')}</th>
+                                        <th scope="col" className="sm:w-52">{say('Status', 'स्थिति', 'स्थिती')}</th>
+                                        <th scope="col" className="num w-32 max-md:hidden">{say('Updated', 'अद्यतन', 'अद्यतन')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {sent.slice(0, 12).map(r => (
+                                        <tr key={r.id}>
+                                            <th scope="row">
+                                                <Link href={`/referrals?id=${encodeURIComponent(r.id)}`} className="link">{r.patientName}</Link>
+                                                <span className="block font-normal text-ink-2 md:hidden">{toWhom(r)}</span>
+                                                <span className="mt-0.5 block"><PriorityTag priority={r.priority} /></span>
+                                            </th>
+                                            <td className="max-md:hidden">{centreLabel(r.toFacilityId, r.toFacilityName, language)}</td>
+                                            <td>
+                                                <ReferralState status={r.status} />
+                                                <span className="block text-ink-2 md:hidden">{timeAgo(r.updatedAt, now, language)}</span>
+                                            </td>
+                                            <td className="num max-md:hidden">{timeAgo(r.updatedAt, now, language)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        )}
+                    </Section>
                 </div>
-            </main>
-        </div>
+
+                <Section
+                    side
+                    id="visits-this-week"
+                    title={say('Visits due this week', 'इस सप्ताह देय मुलाक़ातें', 'या आठवड्यातील देय भेटी')}
+                    aside={can(session.role, 'followup:manage') && <Link href="/followup" className="link">{say('All', 'सभी', 'सर्व')}</Link>}
+                >
+                    {thisWeek.length === 0 ? (
+                        <Empty>{say('No visits due.', 'कोई मुलाक़ात देय नहीं।', 'देय भेटी नाहीत.')}</Empty>
+                    ) : (
+                        <ul className="rows text-sm">
+                            {thisWeek.map(t => (
+                                <li key={t.id} className="grid grid-cols-[3.75rem_minmax(0,1fr)] gap-x-3">
+                                    <span className="tnum font-semibold text-brand">{t.dueInDays === 0 ? say('Today', 'आज', 'आज') : shortDate(t.dueDate, language)}</span>
+                                    <span className="min-w-0">
+                                        <span className="font-semibold">{t.patientName}</span>
+                                        {t.village && <span className="text-ink-2">, {t.village}</span>}
+                                        {t.conditions.map(condition => <span key={condition} className="block text-ink-2">{condition}</span>)}
+                                    </span>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </Section>
+            </div>
+        </Page>
     );
 }

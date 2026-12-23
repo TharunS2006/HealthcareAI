@@ -7,7 +7,7 @@ and fractional ages are exactly where two databases disagree, so this suite
 drives the real HTTP layer against a real PostgreSQL:
 
   tables are created at startup · uploads, the stale-replay rule and the
-  pre-arrival board · the Data Inspector dump · the access log
+  pre-arrival board · the Data verification page dump · the access log
 
 It needs TEST_POSTGRES_URL, e.g.
   postgresql+psycopg://postgres@127.0.0.1:5432/nalammesh_test
@@ -44,9 +44,14 @@ from session_tokens import TEST_SECRET, bearer  # noqa: E402
 os.environ["NALAMMESH_AUTH_SECRET"] = TEST_SECRET
 
 from fastapi.testclient import TestClient  # noqa: E402
+from alembic.autogenerate import compare_metadata  # noqa: E402
+from alembic.runtime.migration import MigrationContext  # noqa: E402
+from cryptography.fernet import Fernet  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 from sqlmodel import SQLModel  # noqa: E402
 
 import app.main as district  # noqa: E402
+from app import migrate, vault  # noqa: E402
 
 failures = []
 
@@ -58,7 +63,32 @@ def check(label, condition, detail=""):
 
 
 check("the service is on PostgreSQL", district.engine.dialect.name == "postgresql", district.engine.dialect.name)
-SQLModel.metadata.drop_all(district.engine)
+
+
+def reset():
+    """Empty the test database: the tables, the migration marker, the enum types."""
+    SQLModel.metadata.drop_all(district.engine)
+    with district.engine.begin() as connection:
+        connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
+        for name in ("referralstatus", "triagepriority", "facilitytier"):
+            connection.execute(text(f"DROP TYPE IF EXISTS {name}"))
+
+
+reset()
+
+# A database built by the releases before migrations (create_all) must be
+# adopted as it stands — that is every deployment that exists today.
+SQLModel.metadata.create_all(district.engine)
+check("a database made by the old create_all is adopted, not rebuilt", migrate.upgrade(district.engine) == "stamped")
+with district.engine.connect() as connection:
+    drift = compare_metadata(MigrationContext.configure(connection, opts={"compare_type": True}), SQLModel.metadata)
+check("…and matches the models", drift == [], str(drift)[:400])
+reset()
+check("an empty PostgreSQL database is built by migration", migrate.upgrade(district.engine) == "created")
+with district.engine.connect() as connection:
+    drift = compare_metadata(MigrationContext.configure(connection, opts={"compare_type": True}), SQLModel.metadata)
+check("…into exactly the tables the models describe", drift == [], str(drift)[:400])
+reset()
 
 ANM = bearer("u-anm", "ANM", "sc-kothi")
 MO = bearer("u-mo", "MO", "dh-district")
@@ -79,7 +109,7 @@ def referral(rid, pid, raised):
 
 
 with TestClient(district.app) as client:
-    check("tables are created at startup", client.get("/health").status_code == 200)
+    check("the schema is migrated at startup", client.get("/health").json().get("schema_revision") is not None)
 
     r = client.post("/api/v1/records/patients", json=patient("P-1", "सुनीता कोवे", NOW, age=1.5), headers=ANM)
     check("a patient record with a Devanagari name and a fractional age is stored", r.status_code == 202, r.text[:200])
@@ -101,7 +131,7 @@ with TestClient(district.app) as client:
 
     r = client.get("/api/v1/store?limit=10", headers=DHO)
     dump = r.json() if r.status_code == 200 else {}
-    check("the Data Inspector dump reads back both tables", dump.get("patient_records_total") == 2 and dump.get("care_referrals_total") == 1, r.text[:300])
+    check("the Data verification page dump reads back both tables", dump.get("patient_records_total") == 2 and dump.get("care_referrals_total") == 1, r.text[:300])
     ages = {p["id"]: p["age"] for p in dump.get("patient_records", [])}
     check("the fractional age survives", ages.get("P-1") == 1.5, str(ages))
 
@@ -111,7 +141,24 @@ with TestClient(district.app) as client:
     check("the access log is written and read on PostgreSQL",
           ("/api/v1/records/incoming", "u-mo") in paths and ("/api/v1/records/patients", "u-anm") in paths, str(paths)[:300])
 
-SQLModel.metadata.drop_all(district.engine)
+    # Encryption at rest, on the database production uses.
+    os.environ["NALAMMESH_RECORD_KEY"] = Fernet.generate_key().decode()
+    client.post("/api/v1/records/patients", json=patient("P-3", "रुक्मिणी आत्राम", NOW), headers=ANM)
+    client.post("/api/v1/records/referrals", json=referral("R-3", "P-3", NOW), headers=ANM)
+    with district.engine.connect() as connection:
+        row = connection.execute(text("SELECT name, payload FROM patient_records WHERE id = 'P-3'")).one()
+        ref = connection.execute(text("SELECT reason, payload FROM care_referrals WHERE id = 'R-3'")).one()
+    check("with a record key, names and payloads are sealed in PostgreSQL",
+          all(v.startswith(vault.PREFIX) for v in (*row, *ref)) and "रुक्मिणी" not in row[0] + row[1], str(row)[:120])
+    board = client.get("/api/v1/records/incoming?facility_id=dh-district", headers=MO).json()
+    sealed = next((c for c in board.get("cases", []) if c["referral"].get("id") == "R-3"), {})
+    check("…and read back whole, beside the rows stored before the key",
+          (sealed.get("patient") or {}).get("name") == "रुक्मिणी आत्राम" and board.get("count") == 2, str(board)[:300])
+    r = client.post("/api/v1/records/patients", json=patient("P-1", "WRONG", NOW + timedelta(hours=1)), headers=bearer("u-mo-phc", "MO", "phc-bhamragad"))
+    check("another facility cannot overwrite a record (403)", r.status_code == 403, f"{r.status_code}")
+    os.environ.pop("NALAMMESH_RECORD_KEY")
+
+reset()
 print("")
 if failures:
     print(f"{len(failures)} check(s) FAILED:")

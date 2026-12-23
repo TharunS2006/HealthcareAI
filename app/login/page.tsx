@@ -1,251 +1,224 @@
 /**
- * Citizen Authentication & Consent Portal — Module 0
+ * For patients: check an ABHA number.
  *
- * ABHA login is real: the ABDM sandbox texts an OTP to the mobile number linked
- * to the ABHA number and checks it (lib/abha/client.ts → server/relay/abha.ts).
- * Mobile OTP has no SMS gateway: it exists on evaluation builds only, labelled a
- * demo, and a production build offers ABHA alone.
+ * The check is real. The ABDM sandbox texts a code to the mobile number linked
+ * to the ABHA number and checks it (lib/abha/client.ts, server/relay/abha.ts).
+ * There is no SMS gateway for a plain mobile number, so that way in exists on
+ * evaluation builds only and is labelled a demo; a production build offers ABHA
+ * alone.
  *
- * There used to be three consent checkboxes here, all ticked in advance and
- * stored nowhere. A pre-ticked box is not consent under the DPDP Act, and a
- * choice that is not recorded binds nobody, so they are replaced by a plain
- * notice of what this page does and does not do with the citizen's data. */
+ * What the page does with the number is stated beside the form. It asks for no
+ * consent, because it stores nothing: a ticked box that is kept nowhere binds
+ * nobody under the DPDP Act.
+ */
 
 'use client';
 
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import Icon from '@/components/gov/Icon';
 import toast from 'react-hot-toast';
+import { Tabs } from '@/components/ui/Choice';
+import Field from '@/components/ui/Field';
+import { Notice, Page, PageHead, Section } from '@/components/ui/Page';
 import { requestAbhaOtp, verifyAbhaOtp } from '@/lib/abha/client';
 import { PRODUCTION } from '@/lib/config/mode';
+import { useSay } from '@/lib/hooks/useSay';
+
+/** The demo has no SMS gateway, so it says which code to type. */
+const DEMO_CODE = '4821';
 
 export default function LoginPage() {
     const router = useRouter();
-    const [loginMethod, setLoginMethod] = useState<'PHONE_OTP' | 'ABHA'>('ABHA');
+    const say = useSay();
+    const [method, setMethod] = useState<'ABHA' | 'PHONE'>('ABHA');
+
     const [phone, setPhone] = useState('');
-    const [otpSent, setOtpSent] = useState(false);
-    const [otp, setOtp] = useState('');
+    const [codeSent, setCodeSent] = useState(false);
+    const [code, setCode] = useState('');
+
     const [abhaId, setAbhaId] = useState('');
-    const [abhaTxn, setAbhaTxn] = useState<string | null>(null);
-    const [abhaOtp, setAbhaOtp] = useState('');
-    const [abhaNote, setAbhaNote] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
+    const [txn, setTxn] = useState<string | null>(null);
+    const [abhaCode, setAbhaCode] = useState('');
+    const [note, setNote] = useState<{ error: boolean; text: string } | null>(null);
     const [busy, setBusy] = useState(false);
 
-    const handleSendOTP = (e: React.FormEvent) => {
-        e.preventDefault();
-        if (phone.length < 10) {
-            toast.error('Please enter a valid 10-digit mobile number');
-            return;
-        }
-        setOtpSent(true);
-        toast.success(`OTP 4821 sent to +91-${phone} (Mock Gateway)`, { icon: <Icon name="sms" className="w-4 h-4" /> });
-    };
-
-    const handleVerify = (e: React.FormEvent) => {
-        e.preventDefault();
-        toast.success('Signed in (demo) — mobile OTP is not verified in this build', { icon: <Icon name="check-circle" className="w-4 h-4" /> });
-        router.push('/');
-    };
-
-    const sendAbhaOtp = async (e: React.FormEvent) => {
+    const sendAbhaCode = async (e: React.FormEvent) => {
         e.preventDefault();
         setBusy(true);
-        setAbhaNote(null);
+        setNote(null);
         const answer = await requestAbhaOtp(abhaId);
         setBusy(false);
         if (!answer.ok) {
-            setAbhaNote({ tone: 'error', text: answer.message });
+            setNote({ error: true, text: answer.message });
             return;
         }
-        setAbhaTxn(answer.value.txnId);
-        setAbhaOtp('');
-        setAbhaNote({ tone: 'info', text: answer.value.message });
+        setTxn(answer.value.txnId);
+        setAbhaCode('');
+        setNote({ error: false, text: answer.value.message });
     };
 
-    const confirmAbhaOtp = async (e: React.FormEvent) => {
+    const checkAbhaCode = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!abhaTxn) return;
+        if (!txn) return;
         setBusy(true);
-        setAbhaNote(null);
-        const answer = await verifyAbhaOtp(abhaTxn, abhaOtp);
+        setNote(null);
+        const answer = await verifyAbhaOtp(txn, abhaCode);
         setBusy(false);
         if (!answer.ok) {
-            setAbhaNote({ tone: 'error', text: answer.message });
+            setNote({ error: true, text: answer.message });
             return;
         }
-        toast.success(`ABHA verified — welcome, ${answer.value.name} (${answer.value.abhaNumber})`, { icon: <Icon name="check-circle" className="w-4 h-4" />, duration: 6000 });
+        toast.success(say(
+            `This ABHA number belongs to ${answer.value.name} (${answer.value.abhaNumber})`,
+            `यह ABHA नंबर ${answer.value.name} (${answer.value.abhaNumber}) का है`,
+            `हा ABHA क्रमांक ${answer.value.name} (${answer.value.abhaNumber}) यांचा आहे`
+        ), { duration: 6000 });
+        router.push('/');
+    };
+
+    const demoSubmit = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!codeSent) {
+            setCodeSent(true);
+            return;
+        }
+        toast.success(say('Checked, as a demonstration only', 'जाँच हुई, केवल प्रदर्शन के लिए', 'तपासणी झाली, फक्त प्रात्यक्षिकासाठी'));
         router.push('/');
     };
 
     return (
-        <div className="max-w-md mx-auto px-4 py-12">
-            <div className="surface-card p-6 sm:p-8 space-y-6">
-                <div className="text-center">
-                    <div className="w-12 h-12 bg-gov-navy text-white rounded flex items-center justify-center mx-auto mb-3">
-                        <Icon name="government" className="w-6 h-6" />
+        <Page>
+            <PageHead
+                title={say('ABHA number verification', 'ABHA नंबर सत्यापन', 'ABHA क्रमांक पडताळणी')}
+                note={say('Ayushman Bharat Health Account, Ayushman Bharat Digital Mission (ABDM)', 'आयुष्मान भारत स्वास्थ्य खाता, आयुष्मान भारत डिजिटल मिशन (ABDM)', 'आयुष्मान भारत आरोग्य खाते, आयुष्मान भारत डिजिटल मिशन (ABDM)')}
+            />
+
+            <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_24rem] lg:gap-6">
+                <Section main id="check" title={say('Verify by OTP', 'OTP से सत्यापन', 'OTP द्वारे पडताळणी')}>
+                    {!PRODUCTION && (
+                        <Tabs
+                            className="mb-5"
+                            label={say('Verify using', 'सत्यापन का माध्यम', 'पडताळणीचे माध्यम')}
+                            value={method}
+                            onChange={value => { setMethod(value); setCodeSent(false); }}
+                            options={[
+                                { value: 'ABHA', label: say('ABHA number', 'ABHA नंबर', 'ABHA क्रमांक') },
+                                { value: 'PHONE', label: say('Mobile number (demo)', 'मोबाइल नंबर (डेमो)', 'मोबाइल क्रमांक (डेमो)') },
+                            ]}
+                        />
+                    )}
+
+                    <div className="flex flex-wrap items-start justify-between gap-x-10 gap-y-6">
+                        {method === 'ABHA' || PRODUCTION ? (
+                            <form onSubmit={txn ? checkAbhaCode : sendAbhaCode} className="min-w-0 max-w-[26rem] flex-1 basis-72 space-y-4">
+                                <Field
+                                    label={say('ABHA number', 'ABHA नंबर', 'ABHA क्रमांक')}
+                                    hint={say('14 digits, e.g. 91-1234-5678-9012', '14 अंक, जैसे 91-1234-5678-9012', '14 अंक, उदा. 91-1234-5678-9012')}
+                                    htmlFor="abha"
+                                >
+                                    <input
+                                        id="abha"
+                                        type="text"
+                                        inputMode="numeric"
+                                        value={abhaId}
+                                        onChange={e => { setAbhaId(e.target.value.replace(/[^\d-]/g, '')); setTxn(null); }}
+                                        maxLength={17}
+                                        className="input tnum"
+                                        required
+                                    />
+                                </Field>
+                                {txn && (
+                                    <Field label={say('OTP (6 digits)', 'OTP (6 अंक)', 'OTP (6 अंक)')} htmlFor="abha-otp">
+                                        <input
+                                            id="abha-otp"
+                                            type="text"
+                                            inputMode="numeric"
+                                            autoComplete="one-time-code"
+                                            maxLength={6}
+                                            value={abhaCode}
+                                            onChange={e => setAbhaCode(e.target.value.replace(/\D/g, ''))}
+                                            className="input tnum max-w-[12rem]"
+                                            required
+                                        />
+                                    </Field>
+                                )}
+                                {note && <Notice tone={note.error ? 'danger' : 'plain'} role={note.error ? 'alert' : 'status'}>{note.text}</Notice>}
+                                <button type="submit" disabled={busy} className="btn btn-primary btn-lg">
+                                    {busy
+                                        ? say('Contacting ABDM', 'ABDM से संपर्क', 'ABDM शी संपर्क')
+                                        : txn
+                                            ? say('Verify', 'सत्यापित करें', 'पडताळणी करा')
+                                            : say('Send OTP', 'OTP भेजें', 'OTP पाठवा')}
+                                </button>
+                                <p className="text-sm text-ink-2">
+                                    {say('The OTP is sent to the mobile number linked to this ABHA.', 'OTP इस ABHA से जुड़े मोबाइल नंबर पर भेजा जाता है।', 'OTP या ABHA शी जोडलेल्या मोबाइल क्रमांकावर पाठवला जातो.')}
+                                </p>
+                            </form>
+                        ) : (
+                            <form onSubmit={demoSubmit} className="min-w-0 max-w-[26rem] flex-1 basis-72 space-y-4">
+                                <Field label={say('Mobile number', 'मोबाइल नंबर', 'मोबाइल क्रमांक')} hint={say('10 digits, without +91', '10 अंक, +91 के बिना', '10 अंक, +91 शिवाय')} htmlFor="phone">
+                                    <input id="phone" type="tel" pattern="\d{10}" maxLength={10} value={phone} onChange={e => setPhone(e.target.value.replace(/\D/g, ''))} className="input tnum" required />
+                                </Field>
+                                {codeSent && (
+                                    <Field
+                                        label={say('OTP (4 digits)', 'OTP (4 अंक)', 'OTP (4 अंक)')}
+                                        hint={say(`Demonstration: enter ${DEMO_CODE}`, `प्रदर्शन: ${DEMO_CODE} लिखें`, `प्रात्यक्षिक: ${DEMO_CODE} लिहा`)}
+                                        htmlFor="otp"
+                                    >
+                                        <input id="otp" type="text" inputMode="numeric" pattern={DEMO_CODE} maxLength={4} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} className="input tnum max-w-[12rem]" required />
+                                    </Field>
+                                )}
+                                <button type="submit" className="btn btn-primary btn-lg">
+                                    {codeSent ? say('Verify', 'सत्यापित करें', 'पडताळणी करा') : say('Send OTP', 'OTP भेजें', 'OTP पाठवा')}
+                                </button>
+                            </form>
+                        )}
+                        {(method === 'ABHA' || PRODUCTION) && <WhereOnTheCard />}
                     </div>
-                    <h1 className="text-xl font-bold text-gov-navy">Citizen Health Login</h1>
-                    <p className="text-xs text-txt-secondary mt-1">
-                        Ayushman Bharat Digital Mission (ABDM) • Ministry of Health & Family Welfare
-                    </p>
-                </div>
+                </Section>
 
-                {/* Login Method Tabs — the mobile OTP demo only on evaluation builds */}
-                {!PRODUCTION && (
-                <div className="flex border-b border-border-subtle text-xs font-bold">
-                    <button
-                        type="button"
-                        onClick={() => { setLoginMethod('PHONE_OTP'); setOtpSent(false); }}
-                        className={`flex-1 py-2 text-center border-b-2 transition-colors ${
-                            loginMethod === 'PHONE_OTP'
-                                ? 'border-gov-navy text-gov-navy'
-                                : 'border-transparent text-txt-secondary hover:text-gov-navy'
-                        }`}
-                    >
-                        Mobile OTP (demo)
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => { setLoginMethod('ABHA'); setOtpSent(false); }}
-                        className={`flex-1 py-2 text-center border-b-2 transition-colors ${
-                            loginMethod === 'ABHA'
-                                ? 'border-gov-navy text-gov-navy'
-                                : 'border-transparent text-txt-secondary hover:text-gov-navy'
-                        }`}
-                    >
-                        ABHA ID / Number
-                    </button>
-                </div>
-                )}
-
-                {loginMethod === 'PHONE_OTP' && !PRODUCTION ? (
-                    <form onSubmit={otpSent ? handleVerify : handleSendOTP} className="space-y-4">
-                        <div>
-                            <label className="block text-xs font-bold text-txt-secondary uppercase tracking-wider mb-1">
-                                Mobile Number (linked to Aadhaar/ABHA)
-                            </label>
-                            <div className="flex">
-                                <span className="inline-flex items-center px-3 text-xs font-bold bg-gray-100 border border-r-0 border-border-subtle rounded-l-xl text-txt-secondary">
-                                    +91
-                                </span>
-                                <input
-                                    type="tel"
-                                    maxLength={10}
-                                    value={phone}
-                                    onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))}
-                                    placeholder="9876543210"
-                                    className="flex-1 px-3 py-2 text-sm bg-white border border-border-subtle rounded-r-xl focus:ring-2 focus:ring-gov-navy focus:outline-none"
-                                    required
-                                />
-                            </div>
-                        </div>
-
-                        {otpSent && (
-                            <div className="space-y-2 animate-fade-in">
-                                <label className="block text-xs font-bold text-txt-secondary uppercase tracking-wider">
-                                    Enter 4-Digit OTP (Mock: 4821)
-                                </label>
-                                <input
-                                    type="text"
-                                    maxLength={6}
-                                    value={otp}
-                                    onChange={(e) => setOtp(e.target.value)}
-                                    placeholder="4821"
-                                    className="w-full px-3 py-2 text-center tracking-widest text-lg font-mono bg-white border border-border-subtle rounded-xl focus:ring-2 focus:ring-gov-navy focus:outline-none"
-                                    required
-                                />
-                                <span className="text-[11px] text-txt-muted block text-right">
-                                    Resend OTP in 28s
-                                </span>
-                            </div>
-                        )}
-
-                        <button
-                            type="submit"
-                            className="gov-btn gov-btn-primary w-full text-sm font-bold py-2.5"
-                        >
-                            {otpSent ? 'Verify OTP & Continue' : 'Send OTP via SMS'}
-                        </button>
-                    </form>
-                ) : (
-                    <form onSubmit={abhaTxn ? confirmAbhaOtp : sendAbhaOtp} className="space-y-4">
-                        <div>
-                            <label htmlFor="abha" className="block text-xs font-bold text-txt-secondary uppercase tracking-wider mb-1">
-                                14-Digit ABHA Number
-                            </label>
-                            <input
-                                id="abha"
-                                type="text"
-                                inputMode="numeric"
-                                value={abhaId}
-                                onChange={(e) => { setAbhaId(e.target.value.replace(/[^\d-]/g, '')); setAbhaTxn(null); }}
-                                placeholder="91-XXXX-XXXX-XXXX"
-                                maxLength={17}
-                                className="w-full px-3 py-2 text-sm bg-white border border-border-subtle rounded-xl focus:ring-2 focus:ring-gov-navy focus:outline-none font-mono"
-                                required
-                            />
-                            <span className="text-[11px] text-txt-muted block mt-1">
-                                Verified with the ABDM sandbox: an OTP is sent to the mobile number linked to this ABHA.
-                            </span>
-                        </div>
-
-                        {abhaTxn && (
-                            <div className="space-y-2 animate-fade-in">
-                                <label htmlFor="abha-otp" className="block text-xs font-bold text-txt-secondary uppercase tracking-wider">
-                                    6-Digit OTP
-                                </label>
-                                <input
-                                    id="abha-otp"
-                                    type="text"
-                                    inputMode="numeric"
-                                    autoComplete="one-time-code"
-                                    maxLength={6}
-                                    value={abhaOtp}
-                                    onChange={(e) => setAbhaOtp(e.target.value.replace(/\D/g, ''))}
-                                    className="w-full px-3 py-2 text-center tracking-widest text-lg font-mono bg-white border border-border-subtle rounded-xl focus:ring-2 focus:ring-gov-navy focus:outline-none"
-                                    required
-                                />
-                            </div>
-                        )}
-
-                        {abhaNote && (
-                            <p role={abhaNote.tone === 'error' ? 'alert' : 'status'}
-                                className={`px-3 py-2 text-xs rounded border ${abhaNote.tone === 'error' ? 'bg-red-50 border-red-300 text-red-800' : 'bg-emerald-50 border-emerald-300 text-emerald-900'}`}>
-                                {abhaNote.text}
-                            </p>
-                        )}
-
-                        <button
-                            type="submit"
-                            disabled={busy}
-                            className="gov-btn gov-btn-primary w-full text-sm font-bold py-2.5 disabled:opacity-50"
-                        >
-                            {busy ? 'Contacting ABDM…' : abhaTxn ? 'Verify OTP & Continue' : 'Send OTP to ABHA-linked mobile'}
-                        </button>
-                    </form>
-                )}
-
-                {/* What this page does with a citizen's data — a notice, not pre-ticked consent. */}
-                <div className="pt-3 border-t border-border-subtle space-y-2 text-xs text-txt-secondary">
-                    <span className="font-bold text-gov-navy block uppercase text-[10px] tracking-wider">
-                        How your information is used (DPDP Act, 2023)
-                    </span>
-                    <ul className="list-disc pl-4 space-y-1">
-                        <li>Your ABHA number and OTP are checked by the Ayushman Bharat Digital Mission. This portal does not keep a citizen account or store them.</li>
-                        <li>Records made about you at a government health centre are seen by its staff, by the facility you are referred to (so it can prepare before you arrive), and by the district health officers who oversee care.</li>
-                        <li>This portal sends no SMS reminders.</li>
+                <Section side id="use" title={say('Use of your information', 'आपकी जानकारी का उपयोग', 'तुमच्या माहितीचा वापर')}>
+                    <ul className="rows text-sm">
+                        {[
+                            say(
+                                'The number and OTP are verified by ABDM. They are not stored on this portal, and no account is created.',
+                                'नंबर और OTP का सत्यापन ABDM करता है। ये इस पोर्टल पर नहीं रखे जाते, और कोई खाता नहीं बनता।',
+                                'क्रमांक व OTP ची पडताळणी ABDM करते. ते या पोर्टलवर ठेवले जात नाहीत, आणि खाते तयार होत नाही.'
+                            ),
+                            say(
+                                'Your health record is seen by the staff treating you, the hospital you are referred to, and the district health officers.',
+                                'आपका स्वास्थ्य रिकॉर्ड आपका इलाज करने वाले कर्मचारी, रेफर किया गया अस्पताल और जिला स्वास्थ्य अधिकारी देखते हैं।',
+                                'तुमची आरोग्य नोंद उपचार करणारे कर्मचारी, संदर्भित रुग्णालय आणि जिल्हा आरोग्य अधिकारी पाहतात.'
+                            ),
+                            say('This portal does not send SMS.', 'यह पोर्टल SMS नहीं भेजता।', 'हे पोर्टल SMS पाठवत नाही.'),
+                        ].map(line => <li key={line}>{line}</li>)}
                     </ul>
-                    <Link href="/privacy" className="font-bold text-gov-navy hover:underline">Privacy policy →</Link>
-                </div>
-
-                <div className="pt-2 text-center">
-                    <Link href="/staff/login" className="text-xs font-bold text-gov-navy hover:underline">
-                        Are you a Healthcare Staff / MO? Staff Login →
-                    </Link>
-                </div>
+                    <p className="mt-3 text-sm">
+                        <Link href="/privacy" className="link">{say('Privacy policy', 'गोपनीयता नीति', 'गोपनीयता धोरण')}</Link>
+                    </p>
+                </Section>
             </div>
-        </div>
+        </Page>
+    );
+}
+
+/** Which of the things printed on an ABHA card is the number. */
+function WhereOnTheCard() {
+    const say = useSay();
+    return (
+        <figure className="w-[15rem] shrink-0 max-sm:hidden">
+            <svg viewBox="0 0 240 150" className="block w-full text-brand" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+                <rect x="1" y="1" width="238" height="148" rx="6" fill="rgb(var(--c-page))" />
+                <path d="M1 27h238" />
+                <rect x="14" y="40" width="42" height="50" />
+                <circle cx="35" cy="58" r="8" />
+                <path d="M21 90c0-11 6-17 14-17s14 6 14 17M70 46h84M70 58h58M70 70h70" />
+                <path d="M184 40h16v16h-16zM210 40h16v16h-16zM184 66h16v16h-16zM210 66h5v5h-5zM221 71h5v11h-5zM210 77h5v5h-5z" />
+                <rect x="12" y="104" width="216" height="32" fill="rgb(var(--c-yellow-tint))" stroke="rgb(var(--c-saffron))" strokeWidth="2.5" />
+                <text x="120" y="126" textAnchor="middle" fill="currentColor" stroke="none" fontSize="17" fontWeight="700" letterSpacing="0.5">91-1234-5678-9012</text>
+            </svg>
+            <figcaption className="mt-2 text-sm text-ink-2">{say('14-digit number on the ABHA card', 'ABHA कार्ड पर 14 अंकों का नंबर', 'ABHA कार्डवरील 14 अंकी क्रमांक')}</figcaption>
+        </figure>
     );
 }

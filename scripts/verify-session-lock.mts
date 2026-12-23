@@ -13,6 +13,9 @@
  *                the device does not hold cannot unlock offline
  *   5. QUEUE     the OPD figures come from the tokens' timestamps — nothing
  *                invented — and the waiting-room TV shows initials, not names
+ *   6. PIN FIELDS every PIN input in app/ and components/ takes 8 digits: a
+ *                new PIN may be 6 to 8, and the session lock and the network
+ *                re-sign-in once stopped at 6, locking those users out there
  */
 
 import 'fake-indexeddb/auto';
@@ -53,8 +56,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 const idle = await import('../lib/auth/idleLock');
 const { useAuthStore } = await import('../stores/authStore');
-const { unlockWithPin } = await import('../lib/auth/signIn');
-const { hashPin } = await import('../lib/auth/pin');
+const { unlockWithPin, signInWithStaffId } = await import('../lib/auth/signIn');
+const { hashPin, verifyPin, pinProblem, PIN_ITERATIONS } = await import('../lib/auth/pin');
 const { queueStats, minutesWaiting, maskedName } = await import('../lib/queue/stats');
 
 // A window that records the resume announcement — all lib/auth/idleLock.ts
@@ -162,7 +165,58 @@ const before = calls.length;
 r = await unlockWithPin('u-anm-kothi', '2468', { ...deviceCopy!, active: false });
 check('a deactivated account is refused before any network call', !r.ok && calls.length === before, JSON.stringify(r));
 r = await unlockWithPin('u-anm-kothi', '12', deviceCopy);
-check('a malformed PIN is refused at once', !r.ok && /4–6 digit/.test(r.message));
+check('a malformed PIN is refused at once', !r.ok && /4 to 8 digits/.test(r.message));
+
+// Offline guessing: five wrong PINs lock the account on this device, each
+// further wrong PIN doubles the wait, and waiting does not reset the count.
+print('\n4b. OFFLINE LOCKOUT AND NEW-PIN RULES');
+local.clear();
+const realNow = Date.now;
+let clock = realNow();
+Date.now = () => clock;
+relay = () => { throw new TypeError('fetch failed'); };
+const messages: string[] = [];
+for (let i = 0; i < 5; i++) messages.push(((await unlockWithPin('u-anm-kothi', '1357', deviceCopy)) as { message: string }).message);
+check('four wrong PINs count down, the fifth locks for 5 minutes', /1 try left/.test(messages[3]) && /Try again in 5 minutes/.test(messages[4]), messages.join(' | '));
+r = await unlockWithPin('u-anm-kothi', '2468', deviceCopy);
+check('while locked even the right PIN is refused', !r.ok && /Too many wrong PINs/.test(r.message), JSON.stringify(r));
+clock += 5 * 60_000 + 1000;
+r = await unlockWithPin('u-anm-kothi', '1357', deviceCopy);
+check('after the wait, ONE more wrong PIN locks again — for twice as long', !r.ok && /Try again in 10 minutes/.test(r.message), JSON.stringify(r));
+clock += 10 * 60_000 + 1000;
+r = await unlockWithPin('u-anm-kothi', '1357', deviceCopy);
+check('…and twice as long again', !r.ok && /Try again in 20 minutes/.test(r.message), JSON.stringify(r));
+clock += 20 * 60_000 + 1000;
+r = await unlockWithPin('u-anm-kothi', '2468', deviceCopy);
+check('the right PIN after the wait signs in and clears the count', r.ok && local.getItem('nalammesh-pin-failures:u-anm-kothi') === null, JSON.stringify(r));
+Date.now = realNow;
+
+check('a new PIN must be 6 to 8 digits', pinProblem('2468') !== null && pinProblem('123456789') !== null && pinProblem('40718253') === null);
+check('one digit repeated is refused', pinProblem('000000') !== null && pinProblem('7777777') !== null);
+check('runs up or down are refused', pinProblem('123456') !== null && pinProblem('987654') !== null && pinProblem('890123') !== null);
+check('a repeated block is refused', pinProblem('121212') !== null && pinProblem('123123') !== null && pinProblem('45674567') !== null);
+check('an ordinary 6-digit PIN is accepted', pinProblem('482913') === null && pinProblem('135790') === null);
+const fresh = await hashPin('482913');
+check(`new hashes use ${PIN_ITERATIONS.toLocaleString('en-IN')} PBKDF2 rounds`, fresh.split('$')[1] === String(PIN_ITERATIONS) && PIN_ITERATIONS >= 600_000);
+check('…and verify', await verifyPin('482913', fresh) && !(await verifyPin('482914', fresh)));
+check('a PIN set under the old rule (4 digits, 120,000 rounds) still signs in',
+    await verifyPin('2468', await hashPin('2468', 120_000)));
+
+// Staff ID and PIN, on a device that may not know the user yet.
+print('\n4c. STAFF-ID SIGN-IN');
+local.clear();
+relay = () => { throw new TypeError('fetch failed'); };
+await signInWithStaffId('ANM-01', '1357', [deviceCopy!]);
+await signInWithStaffId('ANM-01', '1357', [deviceCopy!]);
+const countedOffline = JSON.parse(local.getItem('nalammesh-pin-failures:u-anm-kothi') ?? 'null')?.count;
+check('two wrong PINs by Staff ID offline are counted on this device', countedOffline === 2, String(countedOffline));
+// What the relay sends back: the public record, with no PIN hash.
+const { pinHash: _hidden, ...publicCopy } = deviceCopy as unknown as Record<string, unknown>;
+relay = () => new Response(JSON.stringify({ token: 'by-id', expiresAt: Date.now() + 3_600_000, user: publicCopy }), { status: 200 });
+const byId = await signInWithStaffId(' anm-01 ', '2468', [deviceCopy!]);
+check('a network sign-in by Staff ID signs in with the relay\'s token', byId.ok && byId.mode === 'NETWORK' && byId.token === 'by-id', JSON.stringify(byId));
+check('…and clears this device\'s wrong-PIN count, as a sign-in by name does',
+    local.getItem('nalammesh-pin-failures:u-anm-kothi') === null, String(local.getItem('nalammesh-pin-failures:u-anm-kothi')));
 
 // ── 5. queue ────────────────────────────────────────────────────────────────
 print('\n5. QUEUE');
@@ -193,6 +247,43 @@ check('TV: extra spaces are ignored', maskedName('  Ravi   Thorat ') === 'Ravi T
 const devanagari = maskedName('सुनीता क्षीरसागर');
 check('TV: a Devanagari initial is a whole letter, never a dangling half-letter (virama)',
     devanagari.startsWith('सुनीता ') && devanagari.endsWith('.') && !devanagari.includes('\u094D.'), devanagari);
+
+// ── 6. PIN fields ───────────────────────────────────────────────────────────
+// Read from the source, not a browser: every <input> that is type="password"
+// with inputMode="numeric" is a PIN field (the citizen OTP and ABHA fields are
+// type="text" and are not).
+print('\n6. PIN FIELDS');
+{
+    const { readdirSync, readFileSync, statSync } = await import('node:fs');
+    const { join, relative } = await import('node:path');
+    const ROOT = new URL('..', import.meta.url).pathname;
+    const tsx = (dir: string): string[] => readdirSync(dir).flatMap(name => {
+        const path = join(dir, name);
+        return statSync(path).isDirectory() ? tsx(path) : path.endsWith('.tsx') ? [path] : [];
+    });
+    const fields: Array<{ where: string; tag: string }> = [];
+    for (const file of [...tsx(join(ROOT, 'app')), ...tsx(join(ROOT, 'components'))]) {
+        const text = readFileSync(file, 'utf8');
+        for (const m of text.matchAll(/<input\b[\s\S]*?\/>/g)) {
+            if (!/type="password"/.test(m[0]) || !/inputMode="numeric"/.test(m[0])) continue;
+            fields.push({ where: `${relative(ROOT, file)}:${text.slice(0, m.index).split('\n').length}`, tag: m[0] });
+        }
+    }
+    const where = fields.map(f => f.where).join(', ');
+    const expected = ['components/auth/SessionLock.tsx', 'components/auth/NetworkSignIn.tsx', 'app/staff/login/page.tsx', 'app/admin/page.tsx'];
+    check('the scan finds the PIN fields (sign-in by name and by Staff ID, session lock, network re-sign-in, Super Admin)',
+        fields.length >= 5 && expected.every(file => fields.some(f => f.where.startsWith(`${file}:`))), where);
+    const capped = fields.filter(({ tag }) => {
+        const max = /maxLength=\{\s*(\d+)\s*\}/.exec(tag);
+        if (/maxLength=/.test(tag) && !max) return true; // a computed cap cannot be checked here
+        if (max && Number(max[1]) < 8) return true;
+        const pattern = /pattern="([^"]*)"/.exec(tag);
+        if (pattern && !new RegExp(`^(?:${pattern[1]})$`).test('12345678')) return true;
+        // Trimming the typed text caps it as surely as maxLength does.
+        return [...tag.matchAll(/(?:slice|substring)\(\s*0\s*,\s*(\d+)\s*\)/g)].some(t => Number(t[1]) < 8);
+    });
+    check('every PIN field takes 8 digits — none stops at 6', capped.length === 0, capped.map(f => f.where).join(', '));
+}
 
 print('');
 if (failures) {

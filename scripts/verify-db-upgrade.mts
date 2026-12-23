@@ -50,8 +50,9 @@ for (const level of ['info', 'warn', 'error'] as const) {
 }
 
 const DB = await import('../lib/db');
-const { FACILITY_NETWORK, SEED_PATIENTS } = await import('../lib/data/facilities');
-const { SEED_REFERRALS } = await import('../lib/data/referralSeed');
+const { FACILITY_NETWORK, seedPatients } = await import('../lib/data/facilities');
+const SEED_PATIENTS = seedPatients();
+const SEED_REFERRALS = (await import('../lib/data/referralSeed')).seedReferrals();
 const { SEED_USERS } = await import('../lib/auth/users');
 const { SEED_RESOURCES } = await import('../lib/data/resources');
 const { normalizeReferral } = await import('../lib/referrals/workflow');
@@ -243,7 +244,7 @@ await scenario('4. ABANDONED v5', async () => {
     check('referral keeps its status', delivered?.status === 'DELIVERED', delivered?.status);
     check('its timeline is readable by every screen', delivered?.timeline?.every(isCurrentEvent));
     check('… ends on the step that reached DELIVERED', delivered?.timeline?.at(-1)?.action === 'OPEN', delivered?.timeline?.at(-1)?.action);
-    check('… and says what could not be read', /development build/.test(delivered?.timeline?.at(-1)?.note ?? ''));
+    check('… and says what could not be read', /could not be read/.test(delivered?.timeline?.at(-1)?.note ?? ''));
     check('no unreadable comment reaches a screen', Array.isArray(delivered?.comments) && delivered.comments.every((c: any) => typeof c.actor === 'object'));
     const created = byId(s.all.referrals, 'REF-STASH-02');
     check('a referral never sent is not shown as sent', created?.status === 'CREATED' && created?.timeline?.length === 1 && created.timeline[0].action === 'CREATE');
@@ -379,7 +380,10 @@ await scenario('13. SEEDED BY THE GENERIC BUILD', async () => {
     check('every seeded facility has its Ahilyanagar name', FACILITY_NETWORK.filter(f => f.id !== 'phc-perimili').every(f => byId(s.all.facilities, f.id)?.name === f.name),
         s.all.facilities.map(f => f.name).join('; '));
     check('the facility the Super Admin renamed keeps its name', byId(s.all.facilities, 'phc-perimili')?.name === 'PHC Jawale Baleshwar (24x7)');
-    check('seeded patients live in Ahilyanagar villages', SEED_PATIENTS.every(p => { const r = byId(s.all.patients, p.id); return r?.village === p.village && r?.tehsil === p.tehsil && r?.district === p.district; }));
+    // Those this device was seeded with: today's seed has a few more.
+    const seededThen = SEED_PATIENTS.filter(p => generic.patients.some((old: any) => old.id === p.id));
+    check('seeded patients live in Ahilyanagar villages', seededThen.length === generic.patients.length
+        && seededThen.every(p => { const r = byId(s.all.patients, p.id); return r?.village === p.village && r?.tehsil === p.tehsil && r?.district === p.district; }));
     const seededRef = byId(s.all.referrals, SEED_REFERRALS[0].id);
     check('seeded referrals name the real facilities and vehicles', seededRef?.fromFacilityName === SEED_REFERRALS[0].fromFacilityName && seededRef?.ambulanceVehicleNo === SEED_REFERRALS[0].ambulanceVehicleNo,
         `${seededRef?.fromFacilityName} / ${seededRef?.ambulanceVehicleNo}`);

@@ -44,7 +44,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 const { addToSyncQueue, getSyncQueue, removeFromSyncQueue } = await import('../lib/db');
 const { flushOutbox } = await import('../lib/sync/outbox');
 const { setIdentityProvider } = await import('../lib/sync/cloudRecords');
-const { SEED_PATIENTS } = await import('../lib/data/facilities');
+const SEED_PATIENTS = (await import('../lib/data/facilities')).seedPatients();
 
 const patient = SEED_PATIENTS[0];
 async function queue(id: string): Promise<void> {

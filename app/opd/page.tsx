@@ -1,127 +1,154 @@
 /**
- * OPD Registration & Edge AI Digital Triage — NalamMesh
- * Government of Maharashtra • Department of Public Health
- * Facility OPD workstation, laid out to GIGW 3.0
- * Full Trilingual Localization: English, Marathi (मराठी), and Hindi (हिन्दी) */
+ * Register a patient: who they are, their vital signs, triage on this device,
+ * and a token for the OPD queue. A RED result raises an emergency referral at
+ * once.
+ *
+ * The form starts empty for every patient. A name, ABHA number or vital sign
+ * left over from the last one is a careless press away from being saved
+ * against the wrong person. What the worker typed becomes vital signs in
+ * lib/triage/intake.ts, which refuses to invent a reading that was not taken.
+ *
+ * A new record that looks like one already on this device is not saved until
+ * the worker has said whether it is the same person (lib/patients/duplicates.ts).
+ */
 
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
-import Sidebar from '@/components/shared/Sidebar';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import toast from 'react-hot-toast';
+import TriageSlip from '@/components/opd/TriageSlip';
+import VitalInput, { NotMeasured, SeverityNote } from '@/components/opd/VitalInput';
+import WaitingNow, { WaitingCount } from '@/components/opd/WaitingNow';
+import DataConsentFields, { ConsentOnRecord } from '@/components/shared/DataConsentFields';
+import DraftTranslationNotice from '@/components/shared/DraftTranslationNotice';
 import RestoreRecords from '@/components/shared/RestoreRecords';
-import MobileMenu from '@/components/shared/MobileMenu';
-import QRWristband from '@/components/shared/QRWristband';
-import Icon from '@/components/gov/Icon';
-import { Patient } from '@/types/patient';
-import { EMPTY_INTAKE, readIntake, type Avpu, type IntakeDraft } from '@/lib/triage/intake';
-import { dangerSignsFor } from '@/lib/triage/dangerSigns';
+import { Segmented } from '@/components/ui/Choice';
+import Field, { FieldGroup } from '@/components/ui/Field';
+import Icon from '@/components/ui/Icon';
+import { Notice, Page, PageHead, Section } from '@/components/ui/Page';
+import { TriageTag } from '@/components/ui/Tag';
+import { can } from '@/lib/auth/permissions';
+import { useSession } from '@/lib/auth/session';
+import { requirementsFor } from '@/lib/capacity/requirements';
+import { useAvailability } from '@/lib/capacity/useAvailability';
 import { DEPLOYMENT } from '@/lib/config/deployment';
 import { PRODUCTION } from '@/lib/config/mode';
-import { QueueEntry } from '@/types/facility';
-import { classifyTriage, TriageResult } from '@/lib/triage/model';
+import { buildConsent, consentProblems, consentStatus, EMPTY_CONSENT, type ConsentDraft } from '@/lib/consent/dataConsent';
+import { shortName } from '@/lib/data/levels';
+import { referralChoices, useFacilities } from '@/lib/facilities/directory';
+import { useSay, type Say } from '@/lib/hooks/useSay';
+import { useVoiceInput } from '@/lib/hooks/useVoiceInput';
+import { newPatientId, newQueueEntryId } from '@/lib/ids';
+import { likelyDuplicates, normalisePhone, searchPatients, type DuplicateMatch, type DuplicateReason } from '@/lib/patients/duplicates';
+import { applyReview, type TriageReview } from '@/lib/pilot/triageReview';
+import { nextTokenNumber } from '@/lib/queue/token';
+import { dangerSignsFor } from '@/lib/triage/dangerSigns';
+import { EMPTY_INTAKE, readIntake, type Avpu, type IntakeDraft, type Unmeasurable } from '@/lib/triage/intake';
+import { classifyTriage, type TriageResult } from '@/lib/triage/model';
+import { consciousnessSeverity, pressureSeverity, severityOf } from '@/lib/triage/readings';
+import { recordNumber } from '@/lib/utils/recordNumber';
+import { useLanguageStore } from '@/stores/languageStore';
 import { usePatientStore } from '@/stores/patientStore';
 import { useQueueStore } from '@/stores/queueStore';
 import { useReferralStore } from '@/stores/referralStore';
-import { useSession } from '@/lib/auth/session';
-import { can } from '@/lib/auth/permissions';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
-import { requirementsFor } from '@/lib/capacity/requirements';
-import { defaultReferralTarget, referralTargets } from '@/lib/capacity/availability';
-import { useAvailability } from '@/lib/capacity/useAvailability';
-import { nextTokenNumber } from '@/lib/queue/token';
-import { useLanguageStore } from '@/stores/languageStore';
-import { useVoiceInput } from '@/lib/hooks/useVoiceInput';
-import { downloadFHIRRecord } from '@/lib/fhir';
-import { v4 as uuidv4 } from 'uuid';
-import toast from 'react-hot-toast';
-import { minutesWaiting } from '@/lib/queue/stats';
-import DataConsentFields, { ConsentOnRecord } from '@/components/shared/DataConsentFields';
-import { buildConsent, consentProblems, consentStatus, EMPTY_CONSENT, type ConsentDraft, type NoticeLanguage } from '@/lib/consent/dataConsent';
-import { applyReview, type TriageReview } from '@/lib/pilot/triageReview';
-import type { TriageStatus } from '@/types/patient';
+import type { QueueEntry } from '@/types/facility';
+import type { Patient, ReferralRecord, TriageStatus } from '@/types/patient';
 
-/** Minutes from registration to being called, or to now for a token still waiting; null without a time. */
-function waitedMinutes(entry: Pick<QueueEntry, 'registeredAt' | 'calledAt'>): number | null {
-    return minutesWaiting(entry, entry.calledAt ? new Date(entry.calledAt) : new Date());
+const num = (text: string) => (text.trim() === '' ? undefined : Number(text));
+
+/** As many records as the search lists. */
+const FOUND = 8;
+
+const matched = (why: DuplicateReason, say: Say): string => ({
+    ABHA: say('Same ABHA number', 'ABHA नंबर समान', 'ABHA क्रमांक सारखा'),
+    PHONE_AND_NAME: say('Same phone number, similar name', 'फ़ोन नंबर समान, नाम मिलता-जुलता', 'फोन क्रमांक सारखा, नाव मिळतेजुळते'),
+    PHONE_AND_AGE: say('Same phone number, sex and age', 'फ़ोन नंबर, लिंग और आयु समान', 'फोन क्रमांक, लिंग व वय सारखे'),
+    NAME_AND_VILLAGE: say('Similar name; same sex, age and village', 'नाम मिलता-जुलता; लिंग, आयु और गाँव समान', 'नाव मिळतेजुळते; लिंग, वय व गाव सारखे'),
+})[why];
+
+/** Evaluation builds only: "Fill the form" in the demo tools opens this page with ?demo=1. */
+function FilledForDemo({ fill }: { fill: () => void }) {
+    const router = useRouter();
+    const asked = useSearchParams().get('demo') === '1';
+    const latest = useRef(fill);
+    latest.current = fill;
+    useEffect(() => {
+        if (!asked) return;
+        latest.current();
+        router.replace('/opd');
+    }, [asked, router]);
+    return null;
 }
 
 export default function OPDPage() {
-    const { language } = useLanguageStore();
-    const { patients, addPatient, updatePatient } = usePatientStore();
-    const { queue, addQueueEntry, raiseEntryPriority } = useQueueStore();
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const { patients, addPatient, updatePatient, loadPatients } = usePatientStore();
+    const { addQueueEntry, raiseEntryPriority, loadQueue } = useQueueStore();
     const createReferral = useReferralStore(s => s.create);
-    // The patient is registered at — and any referral raised from — the
-    // signed-in worker's own facility, never a hardcoded one.
+    // The patient is registered at the signed-in worker's own centre, and any
+    // referral is raised from it.
     const session = useSession();
-    const facility = FACILITY_NETWORK.find(f => f.id === session?.facilityId);
+    const facilities = useFacilities();
+    const facility = facilities.find(f => f.id === session?.facilityId);
+    const facilityId = facility?.id;
     const availabilityOf = useAvailability();
 
-    const isEn = language === 'en';
-    const isHi = language === 'hi';
-    const noticeLang: NoticeLanguage = isEn ? 'en' : isHi ? 'hi' : 'mr';
-    const [consentDraft, setConsentDraft] = useState<ConsentDraft>({ ...EMPTY_CONSENT, language: noticeLang });
+    // The waiting list beside the form, and the last token given: the next
+    // token's number follows from it.
+    useEffect(() => {
+        void loadPatients();
+        if (facilityId) void loadQueue(facilityId);
+    }, [loadPatients, loadQueue, facilityId]);
 
-    // Patient Demographics State
-    const [searchQuery, setSearchQuery] = useState('');
+    const [search, setSearch] = useState('');
+    const [found, setFound] = useState<Patient[] | null>(null);
     const [patientId, setPatientId] = useState('');
-    // The form starts empty for every patient: a pre-filled name, ABHA number or
-    // vital sign is one careless click from being saved against the wrong person.
     const [name, setName] = useState('');
     const [ageText, setAgeText] = useState('');
-    const [gender, setGender] = useState<'M' | 'F' | 'O' | ''>('');
+    const [gender, setGender] = useState<'M' | 'F' | 'O' | null>(null);
     const [phone, setPhone] = useState('');
     const [village, setVillage] = useState('');
     const [abhaId, setAbhaId] = useState('');
     const [aadhaarLast4, setAadhaarLast4] = useState('');
+    const [consentDraft, setConsentDraft] = useState<ConsentDraft>({ ...EMPTY_CONSENT, language });
 
-    // Clinical intake as typed; lib/triage/intake.ts turns it into vitals and
-    // refuses to invent a reading that was not taken.
     const [draft, setDraft] = useState<IntakeDraft>(EMPTY_INTAKE);
     const setField = <K extends keyof IntakeDraft>(field: K, value: IntakeDraft[K]) => setDraft(d => ({ ...d, [field]: value }));
-    const num = (text: string) => (text.trim() === '' ? undefined : Number(text));
+    const unmeasured = draft.unmeasured ?? [];
+    const setUnmeasured = (reading: Unmeasurable) => (on: boolean) => setField('unmeasured', on ? [...unmeasured, reading] : unmeasured.filter(r => r !== reading));
 
-    // Voice Input Integration
     const { isListening, isSupported, isTranscribing, engine, error: voiceError, transcript, startListening, stopListening } = useVoiceInput();
-
     useEffect(() => {
-        if (transcript) {
-            setDraft((prev) => ({
-                ...prev,
-                complaint: prev.complaint ? `${prev.complaint}; ${transcript}` : transcript,
-            }));
-        }
+        if (transcript) setDraft(d => ({ ...d, complaint: d.complaint ? `${d.complaint}; ${transcript}` : transcript }));
     }, [transcript]);
 
-    // Triage & Output State
-    const [isAnalyzing, setIsAnalyzing] = useState(false);
-    const [triageResult, setTriageResult] = useState<TriageResult | null>(null);
-    const [generatedToken, setGeneratedToken] = useState<string | null>(null);
-    const [createdPatient, setCreatedPatient] = useState<Patient | null>(null);
-    const [showQR, setShowQR] = useState(false);
-    const [formProblems, setFormProblems] = useState<string[]>([]);
-    // The clinician's own acuity for this triage (lib/pilot/triageReview.ts).
+    const [busy, setBusy] = useState(false);
+    const [problems, setProblems] = useState<string[]>([]);
+    /** Records on this device that may be the person on the form. */
+    const [alike, setAlike] = useState<DuplicateMatch[]>([]);
+    const [done, setDone] = useState<{ result: TriageResult; token: string; patient: Patient; referral: ReferralRecord | null } | null>(null);
+    // The clinician's own triage for this patient (lib/pilot/triageReview.ts).
     const [review, setReview] = useState<TriageReview | null>(null);
-    const [savingReview, setSavingReview] = useState(false);
-    // Where focus goes once the review buttons are replaced by the result.
-    const reviewStatusRef = useRef<HTMLParagraphElement>(null);
-    // A returning patient keeps the consent already recorded; only an emergency
+
+    // A returning patient keeps the consent already recorded. Only an emergency
     // registration's pending consent, or none, is asked for again.
     const existingPatient = patientId ? patients.find(p => p.id === patientId) : undefined;
     const consentOnFile = existingPatient && consentStatus(existingPatient) === 'RECORDED' ? existingPatient.dataConsent : undefined;
 
-    /** Clear everything for the next patient, so the last one cannot be saved twice. */
-    const resetForNextPatient = () => {
-        setPatientId(''); setName(''); setAgeText(''); setGender(''); setPhone(''); setVillage('');
-        setAbhaId(''); setAadhaarLast4(''); setSearchQuery(''); setDraft(EMPTY_INTAKE); setConsentDraft({ ...EMPTY_CONSENT, language: noticeLang });
-        setTriageResult(null); setGeneratedToken(null); setCreatedPatient(null); setShowQR(false); setFormProblems([]); setReview(null);
+    const clear = () => {
+        setPatientId(''); setName(''); setAgeText(''); setGender(null); setPhone(''); setVillage('');
+        setAbhaId(''); setAadhaarLast4(''); setSearch(''); setFound(null); setDraft(EMPTY_INTAKE);
+        setConsentDraft({ ...EMPTY_CONSENT, language }); setProblems([]); setAlike([]); setDone(null); setReview(null);
+        window.scrollTo({ top: 0 });
     };
 
-    // Evaluation build only: one click fills a fictional pregnant woman with
-    // pre-eclampsia danger signs so the RED path can be shown live. The worker
-    // still presses Run AI Triage; a production build never shows the button.
-    const showDemoFill = !PRODUCTION && session?.role === 'ANM';
-    const fillDemoPregnancy = () => {
-        resetForNextPatient();
+    // Evaluation builds only: a fictional woman with the danger signs of
+    // pre-eclampsia, so that a RED result can be shown. The worker still runs
+    // the triage.
+    const fillDemo = () => {
+        clear();
         setName('Priya Rahane'); setAgeText('24'); setGender('F'); setVillage('Pemgiri');
         setDraft({
             ...EMPTY_INTAKE,
@@ -129,206 +156,98 @@ export default function OPDPage() {
             temperature: '98.8', avpu: 'VOICE', pregnant: true, gestationalWeeks: '34',
             complaint: '34 weeks pregnant. Severe headache and blurred vision since morning, swelling of face and feet, one fit (convulsion) at home an hour ago; drowsy since.',
         });
-        setConsentDraft({ ...EMPTY_CONSENT, basis: 'CONSENT', language: noticeLang });
-        toast.success(isEn ? 'Demo patient filled — press Run AI Triage' : isHi ? 'डेमो मरीज भरा गया — एआई ट्राइएज दबाएं' : 'डेमो रुग्ण भरला — एआई ट्राइएज दाबा');
+        setConsentDraft({ ...EMPTY_CONSENT, basis: 'CONSENT', language });
     };
 
-    // Dynamic Translations Dictionary
-    const L = {
-        deptTag: `${isEn ? 'Department of Public Health' : isHi ? 'सार्वजनिक स्वास्थ्य विभाग' : 'सार्वजनिक आरोग्य विभाग'} • ${facility?.name ?? (isEn ? 'no facility posting' : isHi ? 'कोई केंद्र नहीं' : 'केंद्र नाही')}`,
-        standardsTag: isEn ? 'IPHS 2022 Standards' : isHi ? 'IPHS 2022 मानक' : 'IPHS 2022 मानके',
-        pageTitle: isEn
-            ? 'OPD Patient Registration & Digital Triage'
-            : isHi
-            ? 'ओपीडी मरीज पंजीकरण एवं डिजिटल ट्राइएज कक्ष'
-            : 'ओपीडी रुग्ण नोंदणी व डिजिटल ट्राइएज कक्ष',
-        pageSub: isEn
-            ? 'OPD Registration & Clinical Intake • Government of Maharashtra • ABDM-Ready (FHIR R4)'
-            : isHi
-            ? 'ओपीडी पंजीयन व नैदानिक जांच • महाराष्ट्र शासन • ABDM-सज्ज (FHIR R4)'
-            : 'ओपीडी रुग्ण नोंदणी व नैदानिक तपासणी • महाराष्ट्र शासन • ABDM-सज्ज (FHIR R4)',
-        // What the search actually matches (name, ABHA, record id); a scanned
-        // wristband types the record id here. Aadhaar is never stored in full.
-        searchPlaceholder: isEn ? 'Name, ABHA number or record ID (scan a wristband)…' : isHi ? 'नाम, ABHA नंबर या रिकॉर्ड ID (रिस्टबैंड स्कैन करें)…' : 'नाव, ABHA क्रमांक किंवा नोंद ID (रिस्टबँड स्कॅन करा)…',
-        searchBtn: isEn ? 'Search' : isHi ? 'खोजें' : 'शोधा',
-        sec1Title: isEn ? '1. Patient Demographics & ABHA' : isHi ? '१. मरीज की प्राथमिक जानकारी (ABHA)' : '१. रुग्णाची प्राथमिक माहिती (Demographics & ABHA)',
-        fullName: isEn ? 'Patient Full Name' : isHi ? 'मरीज का पूरा नाम' : 'रुग्णाचे पूर्ण नाव',
-        ageLabel: isEn ? 'Age (Years)' : isHi ? 'आयु (वर्ष)' : 'वय (वर्षे)',
-        genderLabel: isEn ? 'Gender' : isHi ? 'लिंग' : 'लिंग',
-        male: isEn ? 'M' : isHi ? 'पु' : 'पु',
-        female: isEn ? 'F' : isHi ? 'स्त्री' : 'स्त्री',
-        other: isEn ? 'O' : isHi ? 'अन्य' : 'इतर',
-        abhaLabel: isEn ? 'Ayushman Bharat (ABHA ID)' : isHi ? 'आयुष्मान भारत (ABHA ID)' : 'आयुष्मान भारत (ABHA ID)',
-        villageLabel: isEn ? 'Village / Hamlet' : isHi ? 'गांव / टोला' : 'गाव / पाडा',
-        ancCohort: isEn
-            ? 'Pregnant / ANC'
-            : isHi
-            ? 'गर्भवती माता / ANC'
-            : 'गरोदर माता / ANC',
-        childCohort: isEn ? 'Child (< 5 Years Malnutrition Screening)' : isHi ? 'बालक (< ५ वर्ष कुपोषण जांच)' : 'बालक (< ५ वर्षे कुपोषण तपासणी)',
-        sec2Title: isEn ? '2. Physiological Vitals & Clinical Examination' : isHi ? '२. शारीरिक जांच एवं महत्वपूर्ण संकेत (Vitals)' : '२. वैद्यकीय तपासणी व महत्त्वपूर्ण नोंदी (Physiological Vitals)',
-        // Typed or spoken by the worker from their own instruments — there is no
-        // device integration, so this does not say "Live Sensor".
-        manualSensor: isEn ? 'Measured by you — enter each reading' : isHi ? 'आपके द्वारा मापा गया — हर रीडिंग दर्ज करें' : 'तुम्ही मोजलेले — प्रत्येक नोंद भरा',
-        spo2Label: isEn ? 'SpO2 (Oxygen Saturation)' : isHi ? 'SpO2 (ऑक्सीजन स्तर)' : 'SpO2 (ऑक्सिजन प्रमाण)',
-        pulseLabel: isEn ? 'Pulse Rate (BPM)' : isHi ? 'नाड़ी दर (Pulse / BPM)' : 'नाडीचे ठोके (Pulse / BPM)',
-        bpLabel: isEn ? 'Blood Pressure (mmHg)' : isHi ? 'रक्तचाप / Blood Pressure (mmHg)' : 'रक्तदाब / Blood Pressure (mmHg)',
-        glucoseLabel: isEn ? 'Blood Glucose' : isHi ? 'रक्त शर्करा (Glucose)' : 'रक्तातील साखर (Glucose)',
-        notMeasured: isEn ? 'not measured' : isHi ? 'नहीं मापा' : 'मोजले नाही',
-        rrLabel: isEn ? 'Respiratory Rate (/min)' : isHi ? 'श्वसन दर (Respiratory Rate)' : 'श्वसनाचा दर (Respiratory Rate)',
-        tempLabel: isEn ? 'Temperature' : isHi ? 'तापमान (Temperature)' : 'तापमान (Temperature)',
-        avpuLabel: isEn ? 'Consciousness (AVPU)' : isHi ? 'चेतना स्तर (AVPU)' : 'शुद्धीची पातळी (AVPU)',
-        avpuAlert: isEn ? 'Alert' : isHi ? 'सजग' : 'सजग',
-        avpuVoice: isEn ? 'Voice' : isHi ? 'आवाज' : 'आवाज',
-        avpuPain: isEn ? 'Pain' : isHi ? 'वेदना' : 'वेदना',
-        avpuUnresponsive: isEn ? 'Unresponsive' : isHi ? 'बेहोश' : 'बेशुद्ध',
-        complaintLabel: isEn ? 'Chief Complaint & Clinical Symptoms' : isHi ? 'मुख्य शिकायत व लक्षण (Chief Complaint)' : 'मुख्य तक्रार व आजाराची लक्षणे (Chief Complaint)',
-        analyzingBtn: isEn ? 'Evaluating Triage Risk...' : isHi ? 'विश्लेषण जारी है...' : 'विश्लेषण चालू आहे...',
-        runTriageBtn: isEn ? '✓ Run AI Triage & Generate OPD Token' : isHi ? '✓ एआई ट्राइएज विश्लेषण करें व टोकन दें' : '✓ एआई ट्राइएज विश्लेषण करा व ओपीडी टोकन द्या',
-        receiptGovt: isEn
-            ? 'Government of Maharashtra • Department of Public Health'
-            : isHi
-            ? 'महाराष्ट्र सरकार • सार्वजनिक स्वास्थ्य विभाग'
-            : 'महाराष्ट्र शासन • सार्वजनिक आरोग्य विभाग',
-        receiptTitle: isEn ? 'Official OPD Registration & Triage Slip' : isHi ? 'अधिकृत ओपीडी पंजीयन व ट्राइएज पर्ची' : 'अधिकृत ओपीडी नोंदणी व ट्राइएज पावती',
-        tokenLabel: isEn ? 'Token Number' : isHi ? 'टोकन नंबर' : 'टोकन क्रमांक',
-        priorityLabel: isEn ? 'Triage Priority' : isHi ? 'ट्राइएज प्राथमिकता' : 'ट्राइएज प्राधान्य',
-        patNameLabel: isEn ? 'Patient Name:' : isHi ? 'मरीज का नाम:' : 'रुग्णाचे नाव:',
-        patVillageLabel: isEn ? 'Village:' : isHi ? 'गांव:' : 'गाव:',
-        patAbhaLabel: isEn ? 'ABHA ID:' : isHi ? 'ABHA नंबर:' : 'ABHA क्रमांक:',
-        patRoomLabel: isEn ? 'Consultation Room:' : isHi ? 'जांच कक्ष:' : 'तपासणी कक्ष:',
-        roomEmergency: isEn ? 'Emergency stabilisation' : isHi ? 'आपातकालीन स्थिरीकरण' : 'आपत्कालीन स्थिरीकरण',
-        roomMO: isEn ? 'Medical Officer OPD' : isHi ? 'चिकित्सा अधिकारी ओपीडी' : 'वैद्यकीय अधिकारी ओपीडी',
-        roomSC: isEn ? 'Sub-Centre consultation (ANM / CHO)' : isHi ? 'उप-केंद्र परामर्श (ANM / CHO)' : 'उपकेंद्र सल्ला (ANM / CHO)',
-        actionLabel: isEn ? 'Recommended Clinical Action:' : isHi ? 'अनुशंसित चिकित्सकीय कार्रवाई:' : 'वैद्यकीय कृती शिफारस:',
-        basisLabel: isEn ? 'Clinical Basis' : isHi ? 'चिकित्सकीय आधार' : 'वैद्यकीय आधार',
-        srcRules: isEn ? 'Decided by the IPHS danger-sign rules' : isHi ? 'IPHS खतरे के लक्षण नियमों द्वारा तय' : 'IPHS धोकादायक लक्षण नियमांनुसार ठरवले',
-        modelAgrees: isEn ? 'On-device model: agrees' : isHi ? 'ऑन-डिवाइस मॉडल: सहमत' : 'ऑन-डिव्हाइस मॉडेल: सहमत',
-        modelHigher: isEn ? 'On-device model rates this patient more urgent — Medical Officer to take a second look. The colour above is unchanged.' : isHi ? 'ऑन-डिवाइस मॉडल इस मरीज़ को अधिक गंभीर मानता है — चिकित्सा अधिकारी दोबारा देखें। ऊपर का रंग नहीं बदला।' : 'ऑन-डिव्हाइस मॉडेल हा रुग्ण अधिक गंभीर मानते — वैद्यकीय अधिकाऱ्यांनी पुन्हा पाहावे. वरचा रंग बदललेला नाही.',
-        modelLower: isEn ? 'On-device model rates this patient less urgent; the rules decide.' : isHi ? 'ऑन-डिवाइस मॉडल कम गंभीर मानता है; निर्णय नियमों का है।' : 'ऑन-डिव्हाइस मॉडेल कमी गंभीर मानते; निर्णय नियमांचा आहे.',
-        modelChildren: isEn ? 'On-device model is not used for children under five; rules only.' : isHi ? 'पांच साल से कम बच्चों के लिए मॉडल उपयोग नहीं होता; केवल नियम।' : 'पाच वर्षांखालील मुलांसाठी मॉडेल वापरले जात नाही; फक्त नियम.',
-        modelOff: isEn ? 'On-device model not available on this device; rules only.' : isHi ? 'इस डिवाइस पर मॉडल उपलब्ध नहीं; केवल नियम।' : 'या डिव्हाइसवर मॉडेल उपलब्ध नाही; फक्त नियम.',
-        // Shown where the decision is made, not only in the Terms: triage ranks urgency,
-        // it does not diagnose, and the person treating the patient decides.
-        advisory: isEn
-            ? 'Decision support only — it ranks urgency and does not diagnose. The attending health worker or Medical Officer decides.'
-            : isHi
-            ? 'केवल निर्णय-सहायता — यह तात्कालिकता क्रम देता है, निदान नहीं करता। निर्णय उपचार करने वाले स्वास्थ्य कर्मी या चिकित्सा अधिकारी का है।'
-            : 'केवळ निर्णय-सहाय्य — हे तातडीचा क्रम ठरवते, निदान करत नाही. निर्णय उपचार करणाऱ्या आरोग्य कर्मचाऱ्याचा किंवा वैद्यकीय अधिकाऱ्याचा आहे.',
-        wristbandBtn: isEn ? 'QR Wristband' : isHi ? 'QR रिस्टबैंड' : 'QR रिस्टबँड',
-        downloadFHIR: isEn ? 'FHIR R4 JSON' : isHi ? 'FHIR R4 JSON' : 'FHIR R4 JSON',
-        waitingAnalysisTitle: isEn ? 'Awaiting Triage Analysis' : isHi ? 'ट्राइएज विश्लेषण की प्रतीक्षा' : 'ट्राइएज विश्लेषण प्रतिक्षा',
-        waitingAnalysisDesc: isEn
-            ? 'Fill in the patient symptoms and vital signs on the left, then click "Run AI Triage". The system will instantly prioritize emergency risk and issue a government OPD token.'
-            : isHi
-            ? 'बाईं ओर मरीज के लक्षण व संकेत दर्ज करें और "एआई ट्राइएज विश्लेषण" बटन पर क्लिक करें। प्रणाली तत्काल जोखिम वर्गीकरण और सरकारी ओपीडी टोकन जारी करेगी।'
-            : 'डाव्या बाजूला रुग्णाची लक्षणे व नोंदी भरून "एआई ट्राइएज विश्लेषण" बटणावर क्लिक करा. सिस्टीम तात्काळ धोक्याचे वर्गीकरण व अधिकृत ओपीडी टोकन जारी करेल.',
-        analyzingTitle: isEn ? 'Running On-Device Triage Model…' : isHi ? 'ऑन-डिवाइस ट्राइएज मॉडेल चल रहा है…' : 'ऑन-डिव्हाइस ट्राइएज मॉडेल सुरू आहे…',
-        analyzingDesc: isEn
-            ? 'Scoring vitals and symptoms against the IPHS danger-sign protocol and neural network. This runs entirely on this device — no internet required.'
-            : isHi
-            ? 'IPHS खतरे के लक्षण प्रोटोकॉल व न्यूरल नेटवर्क के आधार पर विश्लेषण जारी है। यह पूरी तरह इस डिवाइस पर चलता है — इंटरनेट की आवश्यकता नहीं।'
-            : 'IPHS धोकादायक लक्षण प्रोटोकॉल व न्यूरल नेटवर्कच्या आधारे विश्लेषण सुरू आहे. हे पूर्णपणे याच डिव्हाइसवर चालते — इंटरनेटची गरज नाही.',
-        queueHeader: isEn ? 'Live OPD Queue Board' : isHi ? 'दैनिक ओपीडी कतार बोर्ड' : 'दैनिक ओपीडी रांग फलक (Live OPD Queue Board)',
-        queueLive: isEn ? 'On this device' : isHi ? 'इस डिवाइस पर' : 'या उपकरणावर',
-        colToken: isEn ? 'Token' : isHi ? 'टोकन' : 'टोकन',
-        colPatient: isEn ? 'Patient' : isHi ? 'मरीज' : 'रुग्ण',
-        colPriority: isEn ? 'Priority' : isHi ? 'प्राथमिकता' : 'प्राधान्य',
-        colWait: isEn ? 'Waited' : isHi ? 'प्रतीक्षा' : 'प्रतीक्षा',
-        minUnit: isEn ? 'min' : isHi ? 'मि.' : 'मि.',
-        voiceListening: isEn ? 'Listening... Speak symptoms' : isHi ? 'सुन रहा है... लक्षण बोलें' : 'ऐकत आहे... लक्षणे बोला',
-        voicePrompt: isEn ? 'Voice Intake (EN/HI/MR)' : isHi ? 'आवाज इनपुट (हिन्दी/मराठी/Eng)' : 'आवाज इनपुट (मराठी/हिन्दी/Eng)',
+    const identify = (p: Patient) => {
+        setPatientId(p.id); setName(p.name); setAgeText(String(p.age)); setGender(p.gender); setPhone(p.phone || '');
+        setVillage(p.village || ''); setAbhaId(p.abhaId || ''); setAadhaarLast4(p.aadhaarLast4 || '');
+        setFound(null); setSearch(''); setProblems([]); setAlike([]);
     };
 
-    // Handle Quick Search
-    const handleSearch = () => {
-        const found = patients.find(
-            (p) =>
-                p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                (p.abhaId && p.abhaId.toLowerCase().includes(searchQuery.toLowerCase())) ||
-                p.id.toLowerCase().includes(searchQuery.toLowerCase())
-        );
-
-        if (found) {
-            // Who they are, not how they were last time: today's vitals are
-            // measured today.
-            setPatientId(found.id);
-            setName(found.name);
-            setAgeText(String(found.age));
-            setGender(found.gender);
-            setPhone(found.phone || '');
-            setVillage(found.village || '');
-            setAbhaId(found.abhaId || '');
-            setAadhaarLast4(found.aadhaarLast4 || '');
-            setDraft({ ...EMPTY_INTAKE, pregnant: Boolean(found.vitals?.isPregnant) });
-            setConsentDraft({ ...EMPTY_CONSENT, language: noticeLang });
-            toast.success(isEn ? `Found record: ${found.name}` : `रेकॉर्ड सापडला: ${found.name}`);
-        } else {
-            toast.error(isEn ? 'Patient record not found locally' : 'स्थानिक डेटाबेसमध्ये रुग्ण सापडला नाही');
-        }
+    /** Who they are, not how they were last time: today's vital signs are measured today. */
+    const pick = (p: Patient) => {
+        identify(p);
+        setDraft({ ...EMPTY_INTAKE, pregnant: Boolean(p.vitals?.isPregnant) });
+        setConsentDraft({ ...EMPTY_CONSENT, language });
     };
 
-    // Run On-Device Triage Classification
-    const handleRunTriage = (e: React.FormEvent) => {
+    /** The person on the form turns out to be registered already. What was measured today stays. */
+    const samePerson = (p: Patient) => {
+        identify(p);
+        toast.success(say(`Record opened: ${p.name}. Run triage again.`, `रिकॉर्ड खोला गया: ${p.name}। ट्राइएज फिर करें।`, `नोंद उघडली: ${p.name}. ट्राइएज पुन्हा करा.`));
+    };
+
+    // A scanned wristband types the record's id and presses Enter. Two people
+    // can share a name, so more than one match is shown to choose from.
+    const find = (e: React.FormEvent) => {
         e.preventDefault();
+        const matches = searchPatients(search, patients, FOUND + 1);
+        if (matches.length === 1) pick(matches[0]);
+        else setFound(matches);
+    };
 
+    /** `others`: records the worker has said belong to someone else. */
+    const register = (others: readonly string[] = []) => {
         // Nothing is registered or triaged until the record is complete and
-        // plausible — see lib/triage/intake.ts.
+        // plausible (lib/triage/intake.ts).
         const age = Number(ageText);
         const missing: string[] = [];
-        if (!facility) missing.push(isEn ? 'You have no facility posting — OPD registration is done at a facility' : 'कोई केंद्र नियुक्ति नहीं — ओपीडी पंजीकरण केंद्र पर होता है');
-        if (!name.trim()) missing.push(isEn ? 'Patient name — not entered' : 'रुग्णाचे नाव — भरलेले नाही');
-        if (ageText.trim() === '' || !Number.isInteger(age) || age < 0 || age > 120) missing.push(isEn ? 'Age — a whole number of years, 0–120' : 'वय — ० ते १२० वर्षे');
-        if (!gender) missing.push(isEn ? 'Gender — not chosen' : 'लिंग — निवडलेले नाही');
-        if (!village.trim()) missing.push(isEn ? 'Village — not entered' : 'गाव — भरलेले नाही');
-        const intake = readIntake(draft);
+        if (!facility) missing.push(say('No facility is assigned to this account', 'इस खाते को कोई केंद्र नहीं दिया गया है', 'या खात्यास कोणतीही संस्था नेमून दिलेली नाही'));
+        if (!name.trim()) missing.push(say('Full name', 'पूरा नाम', 'पूर्ण नाव'));
+        if (ageText.trim() === '' || !Number.isInteger(age) || age < 0 || age > 120) missing.push(say('Age, a whole number from 0 to 120', 'आयु, 0 से 120 तक पूरी संख्या', 'वय, 0 ते 120 मधील पूर्ण संख्या'));
+        if (!gender) missing.push(say('Sex', 'लिंग', 'लिंग'));
+        if (!village.trim()) missing.push(say('Village', 'गाँव', 'गाव'));
+        if (phone.trim() && !normalisePhone(phone)) missing.push(say('Phone number, 10 digits', 'फ़ोन नंबर, 10 अंक', 'फोन क्रमांक, 10 अंक'));
+        const intake = readIntake(draft, Number.isInteger(age) ? age : undefined, language);
         missing.push(...intake.problems.map(p => p.message));
         // The data notice: once per patient, recorded with the registration.
-        if (!consentOnFile) missing.push(...consentProblems(consentDraft, Number.isInteger(age) ? age : undefined, true, noticeLang));
-        if (missing.length > 0 || !intake.vitals || !facility || !gender) {
-            setFormProblems(missing);
-            toast.error(isEn ? `Complete the record first (${missing.length} item${missing.length === 1 ? '' : 's'})` : `आधी नोंद पूर्ण करा (${missing.length})`);
-            return;
+        if (!consentOnFile) missing.push(...consentProblems(consentDraft, Number.isInteger(age) ? age : undefined, true, language));
+        setProblems(missing);
+        setAlike([]);
+        if (missing.length > 0 || !intake.vitals || !facility || !gender) return;
+
+        // A second record for one person splits their history.
+        if (!patientId) {
+            const similar = likelyDuplicates({ name, age, gender, phone, village, abhaId }, patients).filter(match => !others.includes(match.patient.id));
+            setAlike(similar);
+            if (similar.length > 0) return;
         }
-        setFormProblems([]);
-        // A fresh triage gets a fresh review: the last one belonged to the last result.
-        setReview(null);
+
         const vitals = intake.vitals;
         const patientGender = gender;
         const dataConsent = consentOnFile ?? (session ? buildConsent(consentDraft, { staffId: session.staffId, name: session.name }, new Date(), existingPatient?.dataConsent) : undefined);
-        setIsAnalyzing(true);
+        setReview(null);
+        setBusy(true);
 
+        // A moment for the button to say so: classifying can hold the page.
         setTimeout(async () => {
             const result = await classifyTriage(vitals);
-            setTriageResult(result);
+            const prefix = result.status === 'RED' ? 'EMG' : result.status === 'YELLOW' ? 'URG' : 'GEN';
+            const queue = useQueueStore.getState().queue;
+            const token = nextTokenNumber(queue, facility.id, prefix);
 
-            // Generate OPD Token
-            const tokenPrefix = result.status === 'RED' ? 'EMG' : result.status === 'YELLOW' ? 'URG' : 'GEN';
-            const tokenNum = nextTokenNumber(useQueueStore.getState().queue, facility.id, tokenPrefix);
-            setGeneratedToken(tokenNum);
-
-            // Save Patient Record into Zustand & IndexedDB
-            const newPatId = patientId || `PAT-${uuidv4().substring(0, 8).toUpperCase()}`;
+            const id = patientId || newPatientId();
             // A returning patient keeps their history (visits, high-risk flags,
             // earlier triage reviews, consent) with today's details on top. Only
             // an earlier episode's transport state is dropped.
             const history: Partial<Patient> = existingPatient ? { ...existingPatient } : {};
             delete history.transportStatus;
             const earlierFlags = existingPatient?.highRiskFlags ?? [];
-            const newPatient: Patient = {
+            const patient: Patient = {
                 ...history,
-                id: newPatId,
+                id,
                 name: name.trim(),
                 age,
                 gender: patientGender,
-                phone,
+                phone: phone.trim(),
                 village: village.trim(),
-                // Where the registering facility is; the patient's own address
+                // Where the registering centre is; the patient's own address
                 // is the village above.
                 tehsil: facility.tehsil,
                 district: facility.district,
                 state: DEPLOYMENT.statisticsState || undefined,
-                languagePreference: language === 'hi' ? 'hi' : language === 'en' ? 'en' : 'mr',
+                languagePreference: language,
                 abhaId,
                 aadhaarLast4,
                 vitals,
@@ -355,762 +274,359 @@ export default function OPDPage() {
             };
 
             try {
-                await addPatient(newPatient);
+                await addPatient(patient);
             } catch {
-                toast.error(isEn ? 'Could not save the patient on this device — nothing was registered' : 'रुग्णाची नोंद जतन झाली नाही');
-                setIsAnalyzing(false);
+                toast.error(say('The patient could not be saved on this device. Nothing was registered.', 'मरीज़ इस डिवाइस पर सहेजा नहीं जा सका। कुछ भी दर्ज नहीं हुआ।', 'रुग्णाची नोंद या उपकरणावर जतन झाली नाही. काहीही नोंदवले गेले नाही.'));
+                setBusy(false);
                 return;
             }
-            setCreatedPatient(newPatient);
 
-            // Add into Facility Queue
-            const queueItem: QueueEntry = {
-                id: `Q-${uuidv4().substring(0, 6)}`,
-                tokenNumber: tokenNum,
+            const entry: QueueEntry = {
+                id: newQueueEntryId(),
+                tokenNumber: token,
                 sequence: queue.length + 1,
-                patientId: newPatId,
-                patientName: name,
+                patientId: id,
+                patientName: patient.name,
                 patientAge: age,
-                patientGender: gender,
+                patientGender,
                 facilityId: facility.id,
                 facilityName: facility.name,
                 registeredAt: new Date().toISOString(),
                 priority: result.priority,
-                chiefComplaint: vitals.injuryType || (isEn ? 'Not recorded' : 'नोंद नाही'),
+                chiefComplaint: vitals.injuryType || 'Not recorded',
                 status: 'WAITING',
                 roomNo: result.status === 'RED' ? 'Emergency stabilisation' : facility.type === 'SC' ? 'Sub-Centre consultation (ANM / CHO)' : 'Medical Officer OPD',
                 consultingDoctor: facility.medicalOfficerInCharge ?? 'Medical Officer',
             };
-            addQueueEntry(queueItem);
+            void addQueueEntry(entry);
 
-            // RED: raise the emergency referral at once. It goes to the facility
-            // above this one unless that facility's reported beds, equipment or
-            // specialists show it cannot take this patient — then to the nearest
+            // RED: raise the emergency referral at once. It goes to the centre
+            // above this one, unless that centre's reported beds, equipment or
+            // specialists show it cannot take this patient; then to the nearest
             // that can (the same rule as the referral form). Saved here first; it
             // shows as Sent only when the network confirms.
-            const reason = `${result.recommendedAction} — severe vitals (SpO2 ${vitals.spo2}%, BP ${vitals.bloodPressure?.systolic ?? '—'}/${vitals.bloodPressure?.diastolic ?? '—'}). ${vitals.injuryType || ''}`.trim();
-            const parent = facility
-                ? defaultReferralTarget(referralTargets(requirementsFor({ reason, priority: 'EMERGENCY', vitals, patientAge: age }), facility, FACILITY_NETWORK, availabilityOf), facility)?.facility
-                : undefined;
-            if (result.status === 'RED' && session && facility && parent && can(session.role, 'referral:create')) {
-                const referral = await createReferral(
-                    {
-                        patient: { id: newPatId, name: name.trim(), age, gender: patientGender },
-                        from: { id: facility.id, name: facility.name, type: facility.type },
-                        to: { id: parent.id, name: parent.name, type: parent.type },
-                        reason,
-                        priority: 'EMERGENCY',
-                        // Mothers and newborns travel on the 102 Janani Shishu service.
-                        transportMode: vitals.isPregnant ? 'AMBULANCE_102' : 'AMBULANCE_108',
-                        vitals,
-                    },
-                    session
-                );
-                if (referral.ok) {
-                    toast.error(isEn ? `RED: emergency referral ${referral.value.id} raised to ${parent.name}` : `अति तातडीचे: ${parent.name} येथे संदर्भ पाठवला`, { duration: 7000 });
+            let referral: ReferralRecord | null = null;
+            if (result.status === 'RED') {
+                const bp = vitals.bloodPressure;
+                // What the receiving doctor reads: the complaint, what was found, and the two
+                // readings everyone asks for. In English, as the rest of the shared record.
+                const reason = [vitals.injuryType?.trim().replace(/[.\s]+$/, ''), result.reasoning.replace(/\.$/, ''), `SpO2 ${vitals.spo2 > 0 ? `${vitals.spo2}%` : 'not measured'}, BP ${bp ? `${bp.systolic}/${bp.diastolic}` : 'not measured'}`].filter(Boolean).join('. ');
+                const parent = referralChoices(requirementsFor({ reason, priority: 'EMERGENCY', vitals, patientAge: age }), facility, availabilityOf, facilities).suggested?.facility;
+                if (session && parent && can(session.role, 'referral:create')) {
+                    const raised = await createReferral(
+                        {
+                            patient: { id, name: patient.name, age, gender: patientGender },
+                            from: { id: facility.id, name: facility.name, type: facility.type },
+                            to: { id: parent.id, name: parent.name, type: parent.type },
+                            reason,
+                            priority: 'EMERGENCY',
+                            // Mothers and newborns travel on the 102 Janani Shishu service.
+                            transportMode: vitals.isPregnant ? 'AMBULANCE_102' : 'AMBULANCE_108',
+                            vitals,
+                        },
+                        session
+                    );
+                    if (raised.ok) {
+                        referral = raised.value;
+                    } else {
+                        toast.error(say(`The referral could not be raised: ${raised.message}. Refer by phone.`, `रेफरल नहीं बन सका: ${raised.message}। फ़ोन से रेफर करें।`, `संदर्भ तयार झाला नाही: ${raised.message}. फोनवरून पाठवा.`), { duration: 9000 });
+                    }
                 } else {
-                    toast.error(isEn ? `RED patient — the referral could not be raised: ${referral.message}. Refer by phone.` : `संदर्भ तयार झाला नाही: ${referral.message}`, { duration: 9000 });
+                    toast.error(say('Red. Raise a referral on the Referrals page now.', 'लाल। अभी रेफरल पृष्ठ से रेफरल बनाएँ।', 'लाल. आत्ताच संदर्भ पानावरून संदर्भ तयार करा.'), { duration: 9000 });
                 }
-            } else if (result.status === 'RED') {
-                toast.error(isEn ? 'RED patient — raise a referral from the Referrals screen now' : 'अति तातडीचे: संदर्भ सेवा स्क्रीनवरून संदर्भ पाठवा', { duration: 7000 });
-            } else {
-                toast.success(isEn ? `Token Generated: ${tokenNum}` : `टोकन तयार केले: ${tokenNum}`);
             }
 
-            setIsAnalyzing(false);
-        }, 350);
+            setDone({ result, token, patient, referral });
+            setBusy(false);
+            window.scrollTo({ top: 0 });
+        }, 50);
     };
 
     const recordReview = async (clinician: TriageStatus) => {
-        if (!session || !facility || !triageResult || !createdPatient) return;
-        const current = usePatientStore.getState().patients.find(p => p.id === createdPatient.id) ?? createdPatient;
+        if (!session || !facility || !done) return;
+        const current = usePatientStore.getState().patients.find(p => p.id === done.patient.id) ?? done.patient;
         const entry: TriageReview = {
             at: new Date().toISOString(),
             facilityId: facility.id,
-            tool: triageResult.status,
-            decisionSource: triageResult.decisionSource,
+            tool: done.result.status,
+            decisionSource: done.result.decisionSource,
             clinician,
             reviewerId: session.staffId,
             reviewerRole: session.role,
             reviewerName: session.name,
         };
         const updated = applyReview(current, entry);
-        setSavingReview(true);
         try {
             await updatePatient(updated);
         } catch {
-            toast.error(isEn ? 'Your triage could not be saved on this device — try again' : isHi ? 'आपका ट्राइएज सहेजा नहीं जा सका — फिर कोशिश करें' : 'तुमचे ट्राइएज जतन झाले नाही — पुन्हा प्रयत्न करा');
-            setSavingReview(false);
+            toast.error(say('Your triage could not be saved on this device. Try again.', 'आपका ट्राइएज सहेजा नहीं जा सका। फिर कोशिश करें।', 'तुमचे ट्राइएज जतन झाले नाही. पुन्हा प्रयत्न करा.'));
             return;
         }
-        setSavingReview(false);
-        setCreatedPatient(updated);
+        setDone({ ...done, patient: updated });
         setReview(entry);
-        requestAnimationFrame(() => reviewStatusRef.current?.focus());
         // Raised: the waiting token moves up with it.
         if (updated.triagePriority && updated.triagePriority !== current.triagePriority) {
             const token = useQueueStore.getState().queue.find(q => q.patientId === updated.id && q.facilityId === facility.id && q.status === 'WAITING');
             if (token) await raiseEntryPriority(token.id, updated.triagePriority);
         }
-        if (clinician === 'RED' && triageResult.status !== 'RED') {
-            toast.error(isEn ? 'You rated this patient RED — raise an emergency referral from the Referrals screen now' : isHi ? 'आपने इस मरीज़ को RED आँका — अभी रेफ़रल स्क्रीन से आपातकालीन रेफ़रल भेजें' : 'तुम्ही या रुग्णाला RED ठरवले — आत्ताच संदर्भ स्क्रीनवरून आपत्कालीन संदर्भ पाठवा', { duration: 9000 });
+        if (clinician === 'RED' && done.result.status !== 'RED') {
+            toast.error(say('You rated this patient red. Raise an emergency referral on the Referrals page now.', 'आपने इस मरीज़ को लाल माना। अभी रेफरल पृष्ठ से आपातकालीन रेफरल बनाएँ।', 'तुम्ही या रुग्णाला लाल ठरवले. आत्ताच संदर्भ पानावरून आपत्कालीन संदर्भ तयार करा.'), { duration: 9000 });
         } else {
-            toast.success(isEn ? 'Your triage is recorded' : isHi ? 'आपका ट्राइएज दर्ज हुआ' : 'तुमचे ट्राइएज नोंदवले');
+            toast.success(say('Your triage is recorded', 'आपका ट्राइएज दर्ज हुआ', 'तुमचे ट्राइएज नोंदवले'));
         }
     };
 
+    const optional = say('optional', 'वैकल्पिक', 'ऐच्छिक');
+    const signs = dangerSignsFor({ pregnant: draft.pregnant, child: draft.child });
+    // The marks beside the readings use the limits triage will use for this age.
+    const who = { ageYears: num(ageText), childAgeMonths: draft.child ? num(draft.childAgeMonths) : undefined };
+    const sexOf = (p: Patient) => (p.gender === 'F' ? say('female', 'महिला', 'स्त्री') : p.gender === 'M' ? say('male', 'पुरुष', 'पुरुष') : say('other', 'अन्य', 'इतर'));
+    const numberOf = (p: Patient) => say(`Registration no. ${recordNumber(p.id)}`, `पंजीकरण सं. ${recordNumber(p.id)}`, `नोंदणी क्र. ${recordNumber(p.id)}`);
+
     return (
-        <div className="flex bg-[#F4F6FA] min-h-screen font-sans text-slate-800">
-            <Sidebar />
+        <Page>
+            <RestoreRecords />
+            <PageHead
+                title={done ? say('Triage result', 'ट्राइएज का नतीजा', 'ट्राइएजचा निकाल') : say('OPD registration', 'ओपीडी पंजीकरण', 'ओपीडी नोंदणी')}
+                note={facility && shortName(facility, language)}
+            >
+                {!done && <WaitingCount facilityId={facilityId} />}
+            </PageHead>
+            {!PRODUCTION && <Suspense fallback={null}><FilledForDemo fill={fillDemo} /></Suspense>}
 
-            <main className="flex-1 p-4 md:p-6 overflow-y-auto">
-                <MobileMenu />
-
-                <div className="max-w-6xl mx-auto space-y-4">
-                    <RestoreRecords />
-                    {/* Official Workstation Header Bar */}
-                    <div className="bg-white border border-slate-300 rounded p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 shadow-sm">
-                        <div>
-                            <div className="flex items-center gap-2 text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-0.5">
-                                <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                                <span>{L.deptTag}</span>
-                                <span className="text-slate-400">|</span>
-                                <span className="text-emerald-700 font-extrabold">{L.standardsTag}</span>
+            {done ? (
+                <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_18rem]">
+                    <TriageSlip {...done} facility={facility} review={review} onReview={recordReview} onNext={clear} />
+                    <WaitingNow facilityId={facilityId} />
+                </div>
+            ) : (
+                <>
+                    {existingPatient ? (
+                        <Notice className="mb-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
+                            <span>{say('Revisit', 'पुनः भेंट', 'पुनर्भेट')}: <strong className="font-semibold">{existingPatient.name}</strong>, {say('Registration no.', 'पंजीकरण सं.', 'नोंदणी क्र.')} <span className="tnum">{recordNumber(existingPatient.id)}</span></span>
+                            <button type="button" onClick={clear} className="btn-text">{say('Change patient', 'मरीज़ बदलें', 'रुग्ण बदला')}</button>
+                        </Notice>
+                    ) : (
+                        <form role="search" onSubmit={find} className="filters mb-5">
+                            <label htmlFor="opd-search" className="label">{say('Search registered patients: name, phone, village, ABHA number or registration no.', 'पंजीकृत मरीज़ खोजें: नाम, फ़ोन, गाँव, ABHA नंबर या पंजीकरण सं.', 'नोंदणीकृत रुग्ण शोधा: नाव, फोन, गाव, ABHA क्रमांक किंवा नोंदणी क्र.')}</label>
+                            <div className="flex max-w-[30rem]">
+                                <input id="opd-search" type="search" minLength={2} value={search} onChange={e => { setSearch(e.target.value); setFound(null); }} className="input rounded-r-none" />
+                                <button type="submit" className="btn -ml-px rounded-l-none">{say('Search', 'खोजें', 'शोधा')}</button>
                             </div>
-                            <h1 className="text-xl sm:text-2xl font-black text-[#1F3A6E] tracking-tight">
-                                {L.pageTitle}
-                            </h1>
-                            <p className="text-xs text-slate-600">
-                                {L.pageSub}
-                            </p>
-                        </div>
-
-                        {/* Search Patient Bar */}
-                        <div className="flex items-center gap-2 w-full lg:w-auto">
-                            <div className="relative flex-1 lg:w-72">
-                                <input
-                                    type="text"
-                                    placeholder={L.searchPlaceholder}
-                                    value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
-                                    onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-                                    className="w-full px-3 py-1.5 pl-8 bg-slate-50 border border-slate-300 rounded text-xs focus:bg-white focus:outline-none focus:border-[#1F3A6E]"
-                                />
-                                <Icon name="search" className="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-400" />
-                            </div>
-                            <button
-                                onClick={handleSearch}
-                                className="px-3 py-1.5 bg-[#1F3A6E] text-white text-xs font-bold rounded hover:bg-[#16294E] transition-colors"
-                            >
-                                {L.searchBtn}
-                            </button>
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                        {/* Left Column (7 cols): Official Medical Intake Form */}
-                        <form onSubmit={handleRunTriage} noValidate className="lg:col-span-7 space-y-4">
-                            {showDemoFill && (
-                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white border border-dashed border-red-300 rounded px-3 py-2 text-xs">
-                                    <span className="text-slate-700">
-                                        <strong className="text-red-800">{isEn ? 'Evaluation demo:' : isHi ? 'मूल्यांकन डेमो:' : 'मूल्यमापन डेमो:'}</strong>{' '}
-                                        {isEn ? 'pregnant woman, 34 weeks, with danger signs (critical)' : isHi ? 'गर्भवती महिला, 34 सप्ताह, खतरे के लक्षण (गंभीर)' : 'गरोदर महिला, 34 आठवडे, धोक्याची लक्षणे (गंभीर)'}
-                                    </span>
-                                    <button type="button" onClick={fillDemoPregnancy}
-                                        className="shrink-0 px-3 py-1.5 bg-red-700 hover:bg-red-800 text-white font-bold rounded transition-colors">
-                                        {isEn ? 'Fill demo patient' : isHi ? 'डेमो मरीज भरें' : 'डेमो रुग्ण भरा'}
-                                    </button>
-                                </div>
-                            )}
-                            {/* Section 1: Demographics Fieldset */}
-                            <div className="gov-card">
-                                <div className="gov-card-header flex items-center justify-between">
-                                    <span>{L.sec1Title}</span>
-                                    <span className="text-[10px] font-bold text-slate-600 bg-white border border-slate-300 px-2 py-0.5 rounded">
-                                        FHIR R4 Ready
-                                    </span>
-                                </div>
-
-                                <div className="p-4 space-y-3">
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                                        <div>
-                                            <label htmlFor="opd-name" className="block font-bold text-slate-700 mb-1">
-                                                {L.fullName} <span className="text-red-600">*</span>
-                                            </label>
-                                            <input
-                                                id="opd-name"
-                                                type="text"
-                                                required
-                                                value={name}
-                                                onChange={(e) => setName(e.target.value)}
-                                                className="w-full px-3 py-2 bg-white border border-slate-300 rounded text-xs font-bold text-slate-900 focus:outline-none focus:border-[#1F3A6E]"
-                                            />
-                                        </div>
-
-                                        <div className="grid grid-cols-2 gap-2">
-                                            <div>
-                                                <label htmlFor="opd-age" className="block font-bold text-slate-700 mb-1">
-                                                    {L.ageLabel} <span className="text-red-600">*</span>
-                                                </label>
-                                                <input
-                                                id="opd-age"
-                                                    type="number"
-                                                    inputMode="numeric"
-                                                    required
-                                                    min={0}
-                                                    max={120}
-                                                    value={ageText}
-                                                    onChange={(e) => setAgeText(e.target.value)}
-                                                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded text-xs font-bold focus:outline-none focus:border-[#1F3A6E]"
-                                                />
-                                            </div>
-                                            <div>
-                                                <span id="opd-gender" className="block font-bold text-slate-700 mb-1">
-                                                    {L.genderLabel} <span className="text-red-600">*</span>
-                                                </span>
-                                                <div className="flex border border-slate-300 rounded overflow-hidden" role="radiogroup" aria-labelledby="opd-gender">
-                                                    {(['M', 'F', 'O'] as const).map((g) => (
-                                                        <button
-                                                            key={g}
-                                                            type="button"
-                                                            role="radio"
-                                                            aria-checked={gender === g}
-                                                            onClick={() => setGender(g)}
-                                                            className={`flex-1 py-1.5 text-xs font-bold transition-colors ${
-                                                                gender === g
-                                                                    ? 'bg-[#1F3A6E] text-white'
-                                                                    : 'bg-white text-slate-700 hover:bg-slate-100'
-                                                            }`}
-                                                        >
-                                                            {g === 'M' ? L.male : g === 'F' ? L.female : L.other}
-                                                        </button>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <div>
-                                            <label htmlFor="opd-abha" className="block font-bold text-slate-700 mb-1">
-                                                {L.abhaLabel}
-                                            </label>
-                                            <input
-                                                id="opd-abha"
-                                                type="text"
-                                                value={abhaId}
-                                                onChange={(e) => setAbhaId(e.target.value)}
-                                                className="w-full px-3 py-2 bg-white border border-slate-300 rounded text-xs font-mono text-slate-800 focus:outline-none focus:border-[#1F3A6E]"
-                                            />
-                                        </div>
-
-                                        <div>
-                                            <label htmlFor="opd-village" className="block font-bold text-slate-700 mb-1">
-                                                {L.villageLabel} <span className="text-red-600">*</span>
-                                            </label>
-                                            <input
-                                                id="opd-village"
-                                                type="text"
-                                                required
-                                                value={village}
-                                                onChange={(e) => setVillage(e.target.value)}
-                                                className="w-full px-3 py-2 bg-white border border-slate-300 rounded text-xs font-bold text-slate-900 focus:outline-none focus:border-[#1F3A6E]"
-                                            />
-                                        </div>
-                                    </div>
-
-                                    {/* High-Risk Clinical Cohort Selectors */}
-                                    <div className="pt-2 border-t border-slate-200 flex items-center gap-3 flex-wrap text-xs">
-                                        <label className="flex items-center gap-2 cursor-pointer font-bold text-red-900 bg-red-50 px-3 py-1.5 rounded border border-red-200">
-                                            <input
-                                                type="checkbox"
-                                                checked={draft.pregnant}
-                                                onChange={(e) => setField('pregnant', e.target.checked)}
-                                                className="w-4 h-4 accent-red-700"
-                                            />
-                                            <span>{L.ancCohort}</span>
-                                        </label>
-                                        {draft.pregnant && (
-                                            <label className="flex items-center gap-1.5 font-bold text-red-900">
-                                                {isEn ? 'Weeks' : isHi ? 'सप्ताह' : 'आठवडे'}
-                                                <input type="number" inputMode="numeric" min={4} max={44} value={draft.gestationalWeeks}
-                                                    onChange={(e) => setField('gestationalWeeks', e.target.value)}
-                                                    className="w-16 px-2 py-1 bg-white border border-red-200 rounded font-mono" />
-                                            </label>
-                                        )}
-
-                                        <label className="flex items-center gap-2 cursor-pointer font-bold text-amber-900 bg-amber-50 px-3 py-1.5 rounded border border-amber-200">
-                                            <input
-                                                type="checkbox"
-                                                checked={draft.child}
-                                                onChange={(e) => setField('child', e.target.checked)}
-                                                className="w-4 h-4 accent-amber-700"
-                                            />
-                                            <span>{L.childCohort}</span>
-                                        </label>
-                                        {draft.child && (
-                                            <label className="flex items-center gap-1.5 font-bold text-amber-900">
-                                                {isEn ? 'Age in months' : isHi ? 'आयु (महीने)' : 'वय (महिने)'} <span className="text-red-600">*</span>
-                                                <input type="number" inputMode="numeric" min={0} max={60} required value={draft.childAgeMonths}
-                                                    onChange={(e) => setField('childAgeMonths', e.target.value)}
-                                                    className="w-16 px-2 py-1 bg-white border border-amber-200 rounded font-mono" />
-                                            </label>
-                                        )}
-                                    </div>
-
-                                    {/* Danger signs — ticked, so triage never depends on how a complaint is worded. */}
-                                    <fieldset className="pt-2 border-t border-slate-200 text-xs">
-                                        <legend className="font-bold text-red-900 mb-1">
-                                            {isEn ? 'Danger signs (tick any present)' : isHi ? 'खतरे के लक्षण (जो मौजूद हों, चुनें)' : 'धोक्याची लक्षणे (असतील ती निवडा)'}
-                                        </legend>
-                                        <div className="flex flex-wrap gap-2">
-                                            {dangerSignsFor({ pregnant: draft.pregnant, child: draft.child }).map(sign => (
-                                                <label key={sign.id} className="flex items-center gap-1.5 cursor-pointer bg-white px-2 py-1 rounded border border-red-200 text-red-900">
-                                                    <input
-                                                        type="checkbox"
-                                                        className="w-4 h-4 accent-red-700"
-                                                        checked={draft.dangerSigns.includes(sign.id)}
-                                                        onChange={(e) => setField('dangerSigns', e.target.checked
-                                                            ? [...draft.dangerSigns, sign.id]
-                                                            : draft.dangerSigns.filter(id => id !== sign.id))}
-                                                    />
-                                                    <span>{isEn ? sign.label.en : isHi ? sign.label.hi : sign.label.mr}</span>
-                                                </label>
-                                            ))}
-                                        </div>
-                                    </fieldset>
-
-                                    <div className="pt-2 border-t border-slate-200">
-                                        {consentOnFile
-                                            ? <ConsentOnRecord consent={consentOnFile} lang={noticeLang} />
-                                            : <DataConsentFields idPrefix="opd" value={consentDraft} onChange={setConsentDraft} lang={noticeLang} />}
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Section 2: Clinical Vitals */}
-                            <div className="gov-card">
-                                <div className="gov-card-header flex items-center justify-between">
-                                    <span>{L.sec2Title}</span>
-                                    <span className="text-[10px] text-slate-600 font-bold">
-                                        {L.manualSensor}
-                                    </span>
-                                </div>
-
-                                <div className="p-4 space-y-4 text-xs">
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                        <VitalInput label={L.spo2Label} unit="%" value={draft.spo2} onChange={v => setField('spo2', v)} min={50} max={100} required notMeasured={L.notMeasured}
-                                            severity={(n => n === undefined ? undefined : n < 90 ? 'critical' : n < 95 ? 'caution' : undefined)(num(draft.spo2))} />
-                                        <VitalInput label={L.pulseLabel} unit="/min" value={draft.pulse} onChange={v => setField('pulse', v)} min={20} max={250} required notMeasured={L.notMeasured}
-                                            severity={(n => n === undefined ? undefined : n > 130 || n < 48 ? 'critical' : n > 105 ? 'caution' : undefined)(num(draft.pulse))} />
-
-                                        {/* Blood Pressure — both numbers, never one filled in for the worker. */}
-                                        <div className="p-3 bg-slate-50 border border-slate-300 rounded">
-                                            <span className="font-bold text-slate-700 uppercase text-[11px] block mb-1">
-                                                {L.bpLabel} <span className="text-red-600">*</span>
-                                            </span>
-                                            <div className="flex items-center gap-2">
-                                                <input
-                                                    type="number"
-                                                    inputMode="numeric"
-                                                    aria-label="Systolic"
-                                                    placeholder={isEn ? 'Systolic' : 'सिस्टोलिक'}
-                                                    required
-                                                    min={50}
-                                                    max={260}
-                                                    value={draft.systolic}
-                                                    onChange={(e) => setField('systolic', e.target.value)}
-                                                    className="w-full p-1.5 bg-white border border-slate-300 rounded text-center font-mono font-bold text-base text-[#1F3A6E]"
-                                                />
-                                                <span className="text-slate-400 font-bold">/</span>
-                                                <input
-                                                    type="number"
-                                                    inputMode="numeric"
-                                                    aria-label="Diastolic"
-                                                    placeholder={isEn ? 'Diastolic' : 'डायस्टोलिक'}
-                                                    required
-                                                    min={20}
-                                                    max={180}
-                                                    value={draft.diastolic}
-                                                    onChange={(e) => setField('diastolic', e.target.value)}
-                                                    className="w-full p-1.5 bg-white border border-slate-300 rounded text-center font-mono font-bold text-base text-[#1F3A6E]"
-                                                />
-                                            </div>
-                                        </div>
-
-                                        {/* Respiratory Rate — a trained triage input with critical thresholds
-                                            (>=36 or <=8 /min), so it must be captured at intake. */}
-                                        <VitalInput label={L.rrLabel} unit="/min" value={draft.respiratoryRate} onChange={v => setField('respiratoryRate', v)} min={4} max={80} required notMeasured={L.notMeasured}
-                                            severity={(n => n === undefined ? undefined : n >= 36 || n <= 8 ? 'critical' : n >= 27 ? 'caution' : undefined)(num(draft.respiratoryRate))} />
-                                        <VitalInput label={L.tempLabel} unit="°F" step="0.1" value={draft.temperature} onChange={v => setField('temperature', v)} min={90} max={110} notMeasured={L.notMeasured}
-                                            severity={(n => n !== undefined && n >= 102.5 ? 'critical' : undefined)(num(draft.temperature))} />
-                                        <VitalInput label={L.glucoseLabel} unit="mg/dL" value={draft.glucose} onChange={v => setField('glucose', v)} min={20} max={700} notMeasured={L.notMeasured}
-                                            severity={(n => n === undefined ? undefined : n <= 55 || n >= 280 ? 'critical' : n >= 180 ? 'caution' : undefined)(num(draft.glucose))} />
-
-                                        {/* Consciousness (AVPU) — drives the critical override for altered
-                                            sensorium, so the worker chooses it; nothing is pre-selected. */}
-                                        <div className="p-3 bg-slate-50 border border-slate-300 rounded sm:col-span-2">
-                                            <span className="font-bold text-slate-700 uppercase text-[11px] block mb-1">
-                                                {L.avpuLabel} <span className="text-red-600">*</span>
-                                            </span>
-                                            <div className="flex border border-slate-300 rounded overflow-hidden" role="radiogroup" aria-label={L.avpuLabel}>
-                                                {([
-                                                    ['ALERT', L.avpuAlert],
-                                                    ['VOICE', L.avpuVoice],
-                                                    ['PAIN', L.avpuPain],
-                                                    ['UNRESPONSIVE', L.avpuUnresponsive],
-                                                ] as const).map(([level, text]) => (
-                                                    <button
-                                                        key={level}
-                                                        type="button"
-                                                        role="radio"
-                                                        aria-checked={draft.avpu === level}
-                                                        onClick={() => setField('avpu', level as Avpu)}
-                                                        className={`flex-1 py-1.5 text-[11px] font-bold transition-colors ${
-                                                            draft.avpu === level
-                                                                ? level === 'ALERT'
-                                                                    ? 'bg-[#1F3A6E] text-white'
-                                                                    : 'bg-red-700 text-white'
-                                                                : 'bg-white text-slate-700 hover:bg-slate-100'
-                                                        }`}
-                                                    >
-                                                        {text}
+                            <div role="status">
+                                {found?.length === 0 && <p className="mt-2 text-sm text-ink-2">{say('No record found on this device.', 'इस डिवाइस पर कोई रिकॉर्ड नहीं मिला।', 'या उपकरणावर नोंद आढळली नाही.')}</p>}
+                                {found && found.length > 1 && (
+                                    <>
+                                        <ul className="mt-3 max-w-[30rem] divide-y divide-line border border-brand-line bg-page">
+                                            {found.slice(0, FOUND).map(p => (
+                                                <li key={p.id}>
+                                                    <button type="button" onClick={() => pick(p)} className="w-full px-3 py-2 text-left hover:bg-brand-tint">
+                                                        <span className="flex items-baseline justify-between gap-4">
+                                                            <span className="link font-semibold">{p.name}</span>
+                                                            <span className="shrink-0 text-sm">{p.age}, {sexOf(p)}</span>
+                                                        </span>
+                                                        <span className="block text-sm text-ink-2">{[p.village, p.phone, numberOf(p)].filter(Boolean).join(', ')}</span>
                                                     </button>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    </div>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                        {found.length > FOUND && <p className="mt-2 text-sm text-ink-2">{say(`First ${FOUND} records shown. Enter the full name or the phone number.`, `पहले ${FOUND} रिकॉर्ड दिखाए गए हैं। पूरा नाम या फ़ोन नंबर लिखें।`, `पहिल्या ${FOUND} नोंदी दाखवल्या आहेत. पूर्ण नाव किंवा फोन क्रमांक लिहा.`)}</p>}
+                                    </>
+                                )}
+                            </div>
+                        </form>
+                    )}
 
-                                    {/* Chief Complaint / Symptoms */}
-                                    <div>
-                                        <div className="flex justify-between items-center mb-1">
-                                            <label htmlFor="opd-complaint" className="block font-bold text-slate-700">
-                                                {L.complaintLabel}
-                                            </label>
-                                            {isSupported && (
-                                                <button
-                                                    type="button"
-                                                    disabled={isTranscribing}
-                                                    title={engine === 'BHASHINI' ? 'Speech recognition by Bhashini (Government of India)' : 'Speech recognition by this browser'}
-                                                    onClick={() => (isListening ? stopListening() : startListening(language === 'mr' ? 'mr-IN' : language === 'hi' ? 'hi-IN' : 'en-IN'))}
-                                                    className={`px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1 disabled:opacity-60 ${
-                                                        isListening ? 'bg-red-600 text-white animate-pulse' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                                                    }`}
-                                                >
-                                                    <Icon name="mic" className="w-3 h-3" />
-                                                    {isTranscribing ? (isEn ? 'Transcribing…' : isHi ? 'लिख रहे हैं…' : 'लिहित आहे…') : isListening ? (engine === 'BHASHINI' ? (isEn ? 'Stop & transcribe' : isHi ? 'रोकें' : 'थांबा') : L.voiceListening) : L.voicePrompt}
-                                                    {engine === 'BHASHINI' && <span className="font-normal opacity-80">· Bhashini</span>}
-                                                </button>
-                                            )}
-                                        </div>
-                                        {voiceError && (
-                                            <p role="alert" className="text-[11px] text-red-700 mb-1">{voiceError}</p>
-                                        )}
-                                        <textarea
-                                            id="opd-complaint"
-                                            rows={2}
-                                            value={draft.complaint}
-                                            onChange={(e) => setField('complaint', e.target.value)}
-                                            className="w-full p-2 bg-white border border-slate-300 rounded text-xs font-medium focus:outline-none focus:border-[#1F3A6E]"
+                    <Section main title={say('Registration form', 'पंजीकरण फ़ॉर्म', 'नोंदणी फॉर्म')}>
+                        <form onSubmit={e => { e.preventDefault(); register(); }} noValidate className="form-parts flush">
+                            <FieldGroup title={say('Patient details', 'मरीज़ का विवरण', 'रुग्णाचा तपशील')}>
+                                <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                                    <Field className="sm:col-span-12 lg:col-span-5" label={say('Full name', 'पूरा नाम', 'पूर्ण नाव')} htmlFor="opd-name">
+                                        <input id="opd-name" type="text" autoComplete="off" value={name} onChange={e => setName(e.target.value)} className="input" />
+                                    </Field>
+                                    <Field className="sm:col-span-4 lg:col-span-2" label={say('Age (years)', 'आयु (वर्ष)', 'वय (वर्षे)')} htmlFor="opd-age">
+                                        <input id="opd-age" type="number" inputMode="numeric" min={0} max={120} value={ageText} onChange={e => setAgeText(e.target.value)} className="input tnum" />
+                                    </Field>
+                                    <div className="sm:col-span-8 lg:col-span-5">
+                                        <p id="opd-sex" className="label">{say('Sex', 'लिंग', 'लिंग')}</p>
+                                        <Segmented
+                                            labelledBy="opd-sex"
+                                            value={gender}
+                                            onChange={setGender}
+                                            options={[
+                                                { value: 'F', label: say('Female', 'महिला', 'स्त्री') },
+                                                { value: 'M', label: say('Male', 'पुरुष', 'पुरुष') },
+                                                { value: 'O', label: say('Other', 'अन्य', 'इतर') },
+                                            ]}
                                         />
                                     </div>
+                                    <Field className="sm:col-span-6 lg:col-span-5" label={say('Village', 'गाँव', 'गाव')} htmlFor="opd-village">
+                                        <input id="opd-village" type="text" autoComplete="off" value={village} onChange={e => setVillage(e.target.value)} className="input" />
+                                    </Field>
+                                    <Field className="sm:col-span-6 lg:col-span-3" label={say('Phone number', 'फ़ोन नंबर', 'फोन क्रमांक')} optional={optional} htmlFor="opd-phone">
+                                        <input id="opd-phone" type="tel" autoComplete="off" value={phone} onChange={e => setPhone(e.target.value)} className="input tnum" />
+                                    </Field>
+                                    <Field className="sm:col-span-6 lg:col-span-4" label={say('ABHA number', 'ABHA नंबर', 'ABHA क्रमांक')} optional={optional} htmlFor="opd-abha">
+                                        <input id="opd-abha" type="text" autoComplete="off" value={abhaId} onChange={e => setAbhaId(e.target.value)} className="input tnum" />
+                                    </Field>
+                                </div>
 
-                                    {formProblems.length > 0 && (
-                                        <div role="alert" className="border border-red-300 bg-red-50 p-3 text-[11px] text-red-900">
-                                            <strong className="block mb-1">{isEn ? 'Complete these before triage:' : isHi ? 'ट्राइएज से पहले पूरा करें:' : 'ट्राइएजपूर्वी हे पूर्ण करा:'}</strong>
-                                            <ul className="list-disc pl-4 space-y-0.5">
-                                                {formProblems.map(problem => <li key={problem}>{problem}</li>)}
-                                            </ul>
-                                        </div>
+                                <div className="mt-3 flex flex-wrap items-center gap-x-8 gap-y-2">
+                                    <label className="flex min-h-[2.75rem] cursor-pointer items-center gap-2.5">
+                                        <input type="checkbox" checked={draft.pregnant} onChange={e => setField('pregnant', e.target.checked)} className="h-5 w-5" />
+                                        {say('Pregnant', 'गर्भवती', 'गरोदर')}
+                                    </label>
+                                    {draft.pregnant && (
+                                        <label className="flex items-center gap-2">
+                                            {say('Weeks', 'सप्ताह', 'आठवडे')}
+                                            <input type="number" inputMode="numeric" min={4} max={44} value={draft.gestationalWeeks} onChange={e => setField('gestationalWeeks', e.target.value)} className="input tnum w-20" />
+                                        </label>
                                     )}
+                                    <label className="flex min-h-[2.75rem] cursor-pointer items-center gap-2.5">
+                                        <input type="checkbox" checked={draft.child} onChange={e => setField('child', e.target.checked)} className="h-5 w-5" />
+                                        {say('Child under five', 'पाँच साल से छोटा बच्चा', 'पाच वर्षांखालील बालक')}
+                                    </label>
+                                    {draft.child && (
+                                        <label className="flex items-center gap-2">
+                                            {say('Age in months', 'आयु, महीनों में', 'वय, महिन्यांत')}
+                                            <input type="number" inputMode="numeric" min={0} max={60} value={draft.childAgeMonths} onChange={e => setField('childAgeMonths', e.target.value)} className="input tnum w-20" />
+                                        </label>
+                                    )}
+                                </div>
+                            </FieldGroup>
 
-                                    {/* Submit Button */}
+                            <FieldGroup title={say('Vital signs', 'जाँच के आँकड़े', 'तपासणीचे आकडे')}>
+                                {/* Labels may take two lines on a phone: the boxes stay on one line all the same. */}
+                                <div className="grid grid-cols-2 items-end gap-x-4 gap-y-2 lg:grid-cols-3 xl:grid-cols-4">
+                                    <VitalInput label="SpO2" unit="%" value={draft.spo2} onChange={v => setField('spo2', v)} min={50} max={100} severity={severityOf('spo2', num(draft.spo2), who)} notMeasured={unmeasured.includes('spo2')} onNotMeasured={setUnmeasured('spo2')} />
+                                    <VitalInput label={say('Pulse', 'नाड़ी', 'नाडी')} unit={say('per min', 'प्रति मि.', 'प्रति मि.')} value={draft.pulse} onChange={v => setField('pulse', v)} min={20} max={250} severity={severityOf('pulse', num(draft.pulse), who)} />
+                                    <div className="max-lg:col-span-2">
+                                        <p className="label">{say('Blood pressure', 'रक्तचाप', 'रक्तदाब')}</p>
+                                        <div className="flex items-center gap-2">
+                                            <input type="number" inputMode="numeric" aria-label={say('Systolic', 'सिस्टोलिक', 'सिस्टोलिक')} placeholder={say('Systolic', 'सिस्टोलिक', 'सिस्टोलिक')} min={50} max={260} value={draft.systolic} disabled={unmeasured.includes('bloodPressure')} onChange={e => setField('systolic', e.target.value)} className="input tnum min-w-0 px-2 placeholder:text-sm" />
+                                            <span aria-hidden="true">/</span>
+                                            <input type="number" inputMode="numeric" aria-label={say('Diastolic', 'डायस्टोलिक', 'डायस्टोलिक')} placeholder={say('Diastolic', 'डायस्टोलिक', 'डायस्टोलिक')} min={20} max={180} value={draft.diastolic} disabled={unmeasured.includes('bloodPressure')} onChange={e => setField('diastolic', e.target.value)} className="input tnum min-w-0 px-2 placeholder:text-sm" />
+                                        </div>
+                                        {draft.systolic.trim() === '' && draft.diastolic.trim() === ''
+                                            ? <NotMeasured of={say('Blood pressure', 'रक्तचाप', 'रक्तदाब')} checked={unmeasured.includes('bloodPressure')} onChange={setUnmeasured('bloodPressure')} />
+                                            : <SeverityNote severity={pressureSeverity(num(draft.systolic), num(draft.diastolic), who)} />}
+                                    </div>
+                                    <VitalInput label={say('Respiratory rate', 'श्वसन दर', 'श्वसन दर')} unit={say('per min', 'प्रति मि.', 'प्रति मि.')} value={draft.respiratoryRate} onChange={v => setField('respiratoryRate', v)} min={4} max={80} severity={severityOf('breathing', num(draft.respiratoryRate), who)} notMeasured={unmeasured.includes('respiratoryRate')} onNotMeasured={setUnmeasured('respiratoryRate')} />
+                                    <VitalInput label={say('Temperature', 'तापमान', 'तापमान')} unit="°F" step="0.1" optional={optional} value={draft.temperature} onChange={v => setField('temperature', v)} min={90} max={110} severity={severityOf('temperature', num(draft.temperature))} />
+                                    <VitalInput label={say('Blood sugar', 'रक्त शर्करा', 'रक्तातील साखर')} unit="mg/dL" optional={optional} value={draft.glucose} onChange={v => setField('glucose', v)} min={20} max={700} severity={severityOf('glucose', num(draft.glucose))} />
+                                    <div className="col-span-2 lg:col-span-3 xl:col-span-2">
+                                        <p id="opd-avpu" className="label">{say('Consciousness (AVPU)', 'चेतना (AVPU)', 'शुद्धीची पातळी (AVPU)')}</p>
+                                        <Segmented
+                                            labelledBy="opd-avpu"
+                                            value={draft.avpu || null}
+                                            onChange={value => setField('avpu', value as Avpu)}
+                                            options={[
+                                                { value: 'ALERT', label: say('Alert', 'सजग', 'सजग') },
+                                                { value: 'VOICE', label: say('Voice', 'आवाज़', 'आवाज') },
+                                                { value: 'PAIN', label: say('Pain', 'दर्द', 'वेदना') },
+                                                { value: 'UNRESPONSIVE', label: say('Unresponsive', 'बेहोश', 'बेशुद्ध') },
+                                            ]}
+                                        />
+                                        <SeverityNote severity={consciousnessSeverity(draft.avpu)} />
+                                    </div>
+                                </div>
+                            </FieldGroup>
+
+                            {/* Ticked, so triage never depends on how a complaint is worded. */}
+                            <FieldGroup legend title={say('Danger signs', 'ख़तरे के संकेत', 'धोक्याची लक्षणे')} note={say('Select all that apply', 'जो लागू हों, सभी चुनें', 'लागू असलेली सर्व निवडा')}>
+                                <DraftTranslationNotice set="clinical" className="mb-2" />
+                                <div className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
+                                    {signs.map(sign => (
+                                        <label key={sign.id} className="flex cursor-pointer items-baseline gap-2.5 py-1.5 leading-snug">
+                                            <input
+                                                type="checkbox"
+                                                className="h-[1.125rem] w-[1.125rem] shrink-0 translate-y-0.5"
+                                                checked={draft.dangerSigns.includes(sign.id)}
+                                                onChange={e => setField('dangerSigns', e.target.checked ? [...draft.dangerSigns, sign.id] : draft.dangerSigns.filter(id => id !== sign.id))}
+                                            />
+                                            {/* A sign's Hindi or Marathi name is a draft, so the English stands under it. */}
+                                            <span className="min-w-0">
+                                                {sign.label[language]}
+                                                {language !== 'en' && <span lang="en" className="block text-xs text-ink-2">{sign.label.en}</span>}
+                                            </span>
+                                        </label>
+                                    ))}
+                                </div>
+                            </FieldGroup>
+
+                            <FieldGroup title={say('Chief complaint', 'मुख्य शिकायत', 'मुख्य तक्रार')}>
+                                <label htmlFor="opd-complaint" className="label">{say('As stated by the patient', 'मरीज़ के बताए अनुसार', 'रुग्णाने सांगितल्यानुसार')}</label>
+                                <textarea id="opd-complaint" rows={3} value={draft.complaint} onChange={e => setField('complaint', e.target.value)} className="input" />
+                                {isSupported && (
                                     <button
-                                        type="submit"
-                                        disabled={isAnalyzing}
-                                        className="w-full py-3 bg-[#1F3A6E] hover:bg-[#16294E] text-white text-sm font-bold rounded shadow transition-colors flex items-center justify-center gap-2"
+                                        type="button"
+                                        disabled={isTranscribing}
+                                        title={engine === 'BHASHINI' ? 'Speech recognition by Bhashini (Government of India)' : 'Speech recognition by this browser'}
+                                        onClick={() => (isListening ? stopListening() : startListening(language === 'mr' ? 'mr-IN' : language === 'hi' ? 'hi-IN' : 'en-IN'))}
+                                        className={`btn btn-sm mt-2 ${isListening ? 'btn-danger' : ''}`}
                                     >
-                                        {isAnalyzing ? (
-                                            <span>{L.analyzingBtn}</span>
-                                        ) : (
-                                            <span>{L.runTriageBtn}</span>
-                                        )}
+                                        <Icon name="mic" className="h-4 w-4" />
+                                        {isTranscribing
+                                            ? say('Transcribing', 'लिखा जा रहा है', 'लिहिले जात आहे')
+                                            : isListening
+                                              ? say('Stop', 'रोकें', 'थांबा')
+                                              : say('Voice input', 'बोलकर लिखें', 'बोलून लिहा')}
                                     </button>
+                                )}
+                                {voiceError && <p role="alert" className="mt-1 text-sm text-red">{voiceError}</p>}
+                            </FieldGroup>
+
+                            {consentOnFile
+                                ? <ConsentOnRecord consent={consentOnFile} lang={language} />
+                                : <DataConsentFields idPrefix="opd" value={consentDraft} onChange={setConsentDraft} lang={language} />}
+
+                            <div className="border-t border-brand-line bg-wash px-4 py-4">
+                                {problems.length > 0 && (
+                                    <Notice tone="danger" role="alert" className="mb-4">
+                                        <p className="font-semibold">{say('Required before triage:', 'ट्राइएज से पहले आवश्यक:', 'ट्राइएजपूर्वी आवश्यक:')}</p>
+                                        <ul className="list-disc pl-5">{problems.map(problem => <li key={problem}>{problem}</li>)}</ul>
+                                    </Notice>
+                                )}
+                                {alike.length > 0 && (
+                                    <Notice tone="attention" role="alert" className="mb-4">
+                                        <p className="font-semibold">{say('This patient may already be registered. Nothing has been saved yet.', 'यह मरीज़ पहले से पंजीकृत हो सकता है। अभी कुछ सहेजा नहीं गया है।', 'हा रुग्ण आधीच नोंदणीकृत असू शकतो. अजून काहीही जतन केलेले नाही.')}</p>
+                                        <ul className="my-2 divide-y divide-line border border-line-strong bg-page text-ink">
+                                            {alike.map(({ patient: p, why }) => (
+                                                <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-3 py-2">
+                                                    <span className="min-w-0">
+                                                        <span className="block"><strong className="font-semibold">{p.name}</strong>, {p.age}, {sexOf(p)}</span>
+                                                        <span className="block text-sm text-ink-2">{[p.village, p.phone, numberOf(p)].filter(Boolean).join(', ')}</span>
+                                                        <span className="block text-sm">{matched(why, say)}</span>
+                                                    </span>
+                                                    <button type="button" onClick={() => samePerson(p)} className="btn btn-sm">{say('Same person, use this record', 'वही व्यक्ति, यही रिकॉर्ड लें', 'तीच व्यक्ती, हीच नोंद वापरा')}</button>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                        <button type="button" disabled={busy} onClick={() => register(alike.map(match => match.patient.id))} className="btn">{say('Different person, register as new', 'अलग व्यक्ति, नया पंजीकरण करें', 'वेगळी व्यक्ती, नवीन नोंदणी करा')}</button>
+                                    </Notice>
+                                )}
+                                <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
+                                    <button type="submit" disabled={busy} className="btn btn-primary btn-lg max-sm:w-full">
+                                        {busy ? say('Processing', 'प्रक्रिया जारी है', 'प्रक्रिया सुरू आहे') : say('Run triage', 'ट्राइएज करें', 'ट्राइएज करा')}
+                                    </button>
+                                    <dl aria-label={say('Triage levels', 'ट्राइएज के स्तर', 'ट्राइएजचे स्तर')} className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+                                        {([
+                                            ['RED', say('Immediate care and referral', 'तुरंत इलाज और रेफरल', 'तात्काळ उपचार व संदर्भ')],
+                                            ['YELLOW', say('Priority', 'प्राथमिकता', 'प्राधान्य')],
+                                            ['GREEN', say('In turn', 'बारी से', 'क्रमाने')],
+                                        ] as [TriageStatus, string][]).map(([level, words]) => (
+                                            <div key={level} className="flex items-center gap-2">
+                                                <dt><TriageTag level={level} /></dt>
+                                                <dd>{words}</dd>
+                                            </div>
+                                        ))}
+                                    </dl>
                                 </div>
                             </div>
                         </form>
-
-                        {/* Right Column (5 cols): Official Slip & Live Queue Board */}
-                        <div className="lg:col-span-5 space-y-4">
-                            {/* Official Triage Result & Token Receipt Slip */}
-                            {triageResult && generatedToken ? (
-                                <div className="gov-card border-2 border-[#1F3A6E] shadow-sm animate-fade-in">
-                                    <div className="bg-[#1F3A6E] text-white p-3 text-center border-b border-slate-300">
-                                        <span className="text-[10px] uppercase font-bold tracking-wider text-amber-300 block">
-                                            {L.receiptGovt}
-                                        </span>
-                                        <h3 className="text-sm font-black">
-                                            {L.receiptTitle}
-                                        </h3>
-                                        <span className="text-[10px] text-slate-300">
-                                            Government OPD Token Slip • {createdPatient ? FACILITY_NETWORK.find(f => f.id === createdPatient.registeredAtFacilityId)?.name : ''}
-                                        </span>
-                                    </div>
-
-                                    <div className="p-4 space-y-3 text-xs bg-[#FAFBFD]">
-                                        <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                                            <div>
-                                                <span className="text-slate-600 block text-[10px] uppercase font-bold">{L.tokenLabel}</span>
-                                                <strong className="text-2xl font-mono font-black text-[#1F3A6E]">{generatedToken}</strong>
-                                            </div>
-                                            <div className="text-right">
-                                                <span className="text-slate-600 block text-[10px] uppercase font-bold">{L.priorityLabel}</span>
-                                                <span className={`px-2.5 py-1 rounded text-xs font-black uppercase ${
-                                                    triageResult.status === 'RED'
-                                                        ? 'bg-red-600 text-white'
-                                                        : triageResult.status === 'YELLOW'
-                                                        ? 'bg-amber-500 text-slate-950'
-                                                        : 'bg-emerald-700 text-white'
-                                                }`}>
-                                                    {triageResult.priority} ({triageResult.status})
-                                                </span>
-                                            </div>
-                                        </div>
-
-                                        <div className="grid grid-cols-2 gap-2 text-[11px] bg-white p-2.5 rounded border border-slate-200">
-                                            <div>
-                                                <span className="text-slate-600 block">{L.patNameLabel}</span>
-                                                <strong className="text-slate-800">{createdPatient?.name} ({createdPatient?.age} {isEn ? 'Yrs' : 'वर्षे'} / {createdPatient?.gender})</strong>
-                                            </div>
-                                            <div>
-                                                <span className="text-slate-600 block">{L.patVillageLabel}</span>
-                                                <strong className="text-slate-800">{createdPatient?.village}</strong>
-                                            </div>
-                                            <div>
-                                                <span className="text-slate-600 block">{L.patAbhaLabel}</span>
-                                                <strong className="text-slate-800 font-mono text-[10px]">{createdPatient?.abhaId || (isEn ? "not recorded" : "नोंद नाही")}</strong>
-                                            </div>
-                                            <div>
-                                                <span className="text-slate-600 block">{L.patRoomLabel}</span>
-                                                <strong className="text-[#1F3A6E]">{triageResult.status === 'RED' ? L.roomEmergency : facility?.type === 'SC' ? L.roomSC : L.roomMO}</strong>
-                                            </div>
-                                        </div>
-
-                                        <div className="p-2 bg-amber-50 border border-amber-200 rounded text-[11px] text-amber-900 leading-snug">
-                                            <strong>{L.actionLabel}</strong> {triageResult.recommendedAction}
-                                        </div>
-
-                                        {/* Clinical basis — states who actually decided, model or protocol */}
-                                        <div className="p-2 bg-white border border-slate-200 rounded text-[11px] text-slate-700 leading-snug space-y-1">
-                                            <div className="flex items-center justify-between gap-2">
-                                                <strong className="text-[10px] uppercase tracking-wide text-slate-600">
-                                                    {L.basisLabel}
-                                                </strong>
-                                                <span className="font-mono text-[10px] text-slate-600">
-                                                    {triageResult.processingTime} ms
-                                                </span>
-                                            </div>
-                                            <p className="text-slate-700">{triageResult.reasoning}</p>
-                                            <p className="text-[10px] text-slate-600">{L.srcRules}</p>
-                                            <p className={`text-[10px] ${triageResult.modelCheck.ran && triageResult.modelCheck.agreement === 'HIGHER' ? 'font-semibold text-amber-900' : 'text-slate-600'}`}>
-                                                {!triageResult.modelCheck.ran ? (triageResult.modelCheck.reason === 'NOT_FOR_CHILDREN' ? L.modelChildren : L.modelOff)
-                                                    : triageResult.modelCheck.agreement === 'AGREES' ? L.modelAgrees
-                                                    : triageResult.modelCheck.agreement === 'HIGHER' ? L.modelHigher
-                                                    : L.modelLower}
-                                            </p>
-                                            <p className="text-[10px] font-semibold text-slate-700 border-t border-slate-200 pt-1">{L.advisory}</p>
-                                        </div>
-
-                                        {/* The clinician's own acuity, recorded beside the tool's for the pilot */}
-                                        <section aria-labelledby="opd-review-title" className="p-2 bg-white border border-slate-300 rounded text-[11px] text-slate-800 space-y-1.5">
-                                            <h4 id="opd-review-title" className="text-[10px] uppercase tracking-wide font-bold text-slate-700">
-                                                {isEn ? 'Your triage (pilot study)' : isHi ? 'आपका ट्राइएज (पायलट अध्ययन)' : 'तुमचे ट्राइएज (पायलट अभ्यास)'}
-                                            </h4>
-                                            {/* Always present, so the result is announced when it appears. */}
-                                            <p ref={reviewStatusRef} tabIndex={-1} role="status" className="font-bold focus:outline-none">
-                                                {review && `${isEn ? 'Recorded' : isHi ? 'दर्ज' : 'नोंदवले'}: ${isEn ? 'you' : isHi ? 'आप' : 'तुम्ही'} ${review.clinician} · NalamMesh ${review.tool}`}
-                                            </p>
-                                            {!review && (
-                                                <>
-                                                    <p className="leading-snug">
-                                                        {isEn
-                                                            ? 'After examining the patient, what is your triage? It is recorded beside NalamMesh’s for the pilot; a more urgent rating raises the patient’s priority, a less urgent one never lowers it.'
-                                                            : isHi
-                                                            ? 'मरीज़ की जाँच के बाद आपका ट्राइएज क्या है? पायलट के लिए यह NalamMesh के परिणाम के साथ दर्ज होगा; अधिक गंभीर रेटिंग से प्राथमिकता बढ़ती है, कम गंभीर रेटिंग से कभी घटती नहीं।'
-                                                            : 'रुग्णाची तपासणी केल्यानंतर तुमचे ट्राइएज काय आहे? पायलटसाठी ते NalamMesh च्या निकालासोबत नोंदवले जाईल; अधिक गंभीर निवडल्यास प्राधान्य वाढते, कमी गंभीर निवडल्यास कधीही कमी होत नाही.'}
-                                                    </p>
-                                                    <div className="flex gap-1.5" role="group" aria-labelledby="opd-review-title">
-                                                        {(['RED', 'YELLOW', 'GREEN'] as const).map(level => (
-                                                            <button
-                                                                key={level}
-                                                                type="button"
-                                                                disabled={savingReview}
-                                                                onClick={() => recordReview(level)}
-                                                                className={`flex-1 py-1.5 rounded text-xs font-black border disabled:opacity-60 ${
-                                                                    level === 'RED' ? 'bg-red-700 text-white border-red-800' : level === 'YELLOW' ? 'bg-amber-400 text-slate-950 border-amber-500' : 'bg-emerald-700 text-white border-emerald-800'
-                                                                }`}
-                                                            >
-                                                                {level}
-                                                            </button>
-                                                        ))}
-                                                    </div>
-                                                </>
-                                            )}
-                                        </section>
-
-                                        <div className="flex gap-2 pt-1">
-                                            <button
-                                                type="button"
-                                                onClick={() => setShowQR(true)}
-                                                className="gov-btn gov-btn-secondary text-xs flex-1 inline-flex items-center justify-center gap-1.5"
-                                            >
-                                                <Icon name="printer" className="w-3.5 h-3.5" /> {L.wristbandBtn}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    if (!createdPatient) return;
-                                                    downloadFHIRRecord(createdPatient).catch(() => toast.error(
-                                                        isEn ? 'The FHIR record could not be saved on this device' : isHi ? 'FHIR रिकॉर्ड इस डिवाइस पर सहेजा नहीं जा सका' : 'FHIR नोंद या उपकरणावर जतन झाली नाही'
-                                                    ));
-                                                }}
-                                                className="gov-btn gov-btn-primary text-xs flex-1 inline-flex items-center justify-center gap-1.5"
-                                            >
-                                                <Icon name="download" className="w-3.5 h-3.5" /> {L.downloadFHIR}
-                                            </button>
-                                        </div>
-                                        <button type="button" onClick={resetForNextPatient} className="gov-btn gov-btn-secondary text-xs w-full">
-                                            {isEn ? 'Register next patient' : isHi ? 'अगला मरीज़ दर्ज करें' : 'पुढील रुग्णाची नोंद करा'}
-                                        </button>
-                                    </div>
-                                </div>
-                            ) : isAnalyzing ? (
-                                <div className="gov-card p-6 text-center text-xs text-slate-600 space-y-3">
-                                    <div
-                                        className="w-8 h-8 mx-auto rounded-full border-[3px] border-slate-200 border-t-[#1F3A6E] animate-spin"
-                                        role="status"
-                                        aria-label={L.analyzingTitle}
-                                    />
-                                    <strong className="text-slate-700 block text-xs">
-                                        {L.analyzingTitle}
-                                    </strong>
-                                    <p className="text-[11px] text-slate-600 leading-relaxed">
-                                        {L.analyzingDesc}
-                                    </p>
-                                </div>
-                            ) : (
-                                <div className="gov-card p-4 text-center text-xs text-slate-600 space-y-2">
-                                    <Icon name="clipboard" className="w-7 h-7 mx-auto text-slate-300" />
-                                    <strong className="text-slate-700 block text-xs">
-                                        {L.waitingAnalysisTitle}
-                                    </strong>
-                                    <p className="text-[11px] text-slate-600 leading-relaxed">
-                                        {L.waitingAnalysisDesc}
-                                    </p>
-                                </div>
-                            )}
-
-                            {/* Official Live Queue Table (NIC Style) */}
-                            <div className="gov-card">
-                                <div className="gov-card-header flex items-center justify-between">
-                                    <span>{L.queueHeader}</span>
-                                    <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
-                                        {L.queueLive}
-                                    </span>
-                                </div>
-
-                                <div className="overflow-x-auto">
-                                    <table className="gov-table">
-                                        <thead>
-                                            <tr>
-                                                <th>{L.colToken}</th>
-                                                <th>{L.colPatient}</th>
-                                                <th>{L.colPriority}</th>
-                                                <th>{L.colWait}</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {queue.slice(0, 6).map((q) => (
-                                                <tr key={q.id}>
-                                                    <td className="font-mono font-bold text-[#1F3A6E]">{q.tokenNumber}</td>
-                                                    <td className="font-semibold">{q.patientName}</td>
-                                                    <td>
-                                                        <span className={`px-1.5 py-0.5 text-[9px] font-bold rounded ${
-                                                            q.priority === 'EMERGENCY'
-                                                                ? 'bg-red-100 text-red-800'
-                                                                : q.priority === 'URGENT'
-                                                                ? 'bg-amber-100 text-amber-800'
-                                                                : 'bg-emerald-100 text-emerald-800'
-                                                        }`}>
-                                                            {q.priority}
-                                                        </span>
-                                                    </td>
-                                                    {/* Measured: registration to call, or to now while still waiting. */}
-                                                    <td className="text-slate-600">{waitedMinutes(q) ?? '—'}{waitedMinutes(q) !== null && ` ${L.minUnit}`}</td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* QR Wristband Modal */}
-                    {showQR && createdPatient && (
-                        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-safe-4">
-                            <div className="bg-white rounded border border-slate-400 p-4 max-w-sm w-full space-y-3">
-                                <div className="flex items-center justify-between border-b pb-2">
-                                    <strong className="text-xs font-bold text-[#1F3A6E]">{isEn ? 'Patient ID QR Wristband' : 'रुग्ण ओळख QR रिस्टबँड'}</strong>
-                                    <button onClick={() => setShowQR(false)} className="text-xs font-bold text-slate-600">✕ {isEn ? 'Close' : 'बंद करा'}</button>
-                                </div>
-                                {/* Its own Print button prints the band alone. (A second button
-                                    here printed the whole OPD screen, other patients' queue rows
-                                    included, and does nothing in the apps.) */}
-                                <QRWristband patient={createdPatient} />
-                            </div>
-                        </div>
-                    )}
-                </div>
-            </main>
-        </div>
-    );
-}
-
-/**
- * One vital sign, typed exactly as read off the device. Empty means not
- * measured — shown as such, never replaced by a normal value.
- */
-function VitalInput({ label, unit, value, onChange, min, max, step, required, severity, notMeasured }: {
-    label: string;
-    unit: string;
-    value: string;
-    onChange: (value: string) => void;
-    min: number;
-    max: number;
-    step?: string;
-    required?: boolean;
-    severity?: 'critical' | 'caution';
-    notMeasured: string;
-}) {
-    const tone = severity === 'critical' ? 'text-red-700 font-black' : severity === 'caution' ? 'text-amber-700 font-black' : 'text-[#1F3A6E]';
-    return (
-        <label className="p-3 bg-slate-50 border border-slate-300 rounded block">
-            <span className="flex justify-between items-center mb-1">
-                <span className="font-bold text-slate-700 uppercase text-[11px]">
-                    {label} {required && <span className="text-red-600">*</span>}
-                </span>
-                <span className="text-slate-600 text-[10px]">{value.trim() === '' ? notMeasured : unit}</span>
-            </span>
-            <input
-                type="number"
-                inputMode="decimal"
-                required={required}
-                min={min}
-                max={max}
-                step={step}
-                value={value}
-                onChange={(e) => onChange(e.target.value)}
-                className={`w-full p-1.5 bg-white border border-slate-300 rounded text-center font-mono font-bold text-base ${tone}`}
-            />
-        </label>
+                    </Section>
+                </>
+            )}
+        </Page>
     );
 }

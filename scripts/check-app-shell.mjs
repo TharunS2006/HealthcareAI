@@ -11,8 +11,9 @@
  *   1. OPEN AT       each screen loaded at its own address renders itself, not
  *                    the home screen, by the script in <head> and not the
  *                    fallback, with no hydration error (as Android and as
- *                    iOS); a screen behind sign-in goes to /403 cleanly; a
- *                    screen loaded twice in a row opens both times
+ *                    iOS, and in a browser whose words for a date are not
+ *                    those of the build); a screen behind sign-in goes to /403
+ *                    cleanly; a screen loaded twice in a row opens both times
  *   2. NO SCREEN     an address with no screen ends on the home screen after
  *                    one load and stays there, and the next link then opens
  *                    its screen without loading the page again (both ways)
@@ -72,6 +73,24 @@ const BRIDGES = {
     ios: () => { window.webkit = { messageHandlers: { bridge: { postMessage() {} } } }; },
 };
 
+/**
+ * The words a browser has for a date differ by maker and version ("11 Sep" on
+ * an iPhone, "11 Sept" in Chrome and in the Node that builds the pages). Every
+ * date this browser writes gets a mark, a hair space, so one on a pre-built
+ * screen fails the hydration checks below as it does on the iPhone.
+ */
+const OTHER_DATES = () => {
+    for (const name of ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']) {
+        const own = Date.prototype[name];
+        Date.prototype[name] = function (...args) { return `${own.apply(this, args)}\u200A`; };
+    }
+    const own = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, 'format').get;
+    Object.defineProperty(Intl.DateTimeFormat.prototype, 'format', {
+        configurable: true,
+        get() { const format = own.call(this); return date => `${format(date)}\u200A`; },
+    });
+};
+
 let failed = 0;
 function check(ok, label) {
     console.log(`${ok ? ' PASS' : ' FAIL'} ${label}`);
@@ -83,6 +102,7 @@ const browser = await chromium.launch();
 async function open(platform, { viewport = { width: 412, height: 915 }, insets = null } = {}) {
     const context = await browser.newContext({ viewport, baseURL: SERVERS[platform].base });
     await context.addInitScript(BRIDGES[platform]);
+    await context.addInitScript(OTHER_DATES);
     if (insets) {
         // Capacitor's SystemBars, under the bars (WebView 140 and newer).
         await context.addInitScript(sizes => {
@@ -156,7 +176,7 @@ try {
         check(where === '/' && title === home, `${platform}: an address with no screen ends on the home screen (${where}: ${title || 'no heading'})`);
         check(stayed && seen.loads === 1, `${platform}: the page loaded once and stayed (${seen.loads} load(s))`);
         const before = seen.loads;
-        await page.locator('a[href="/facilities"]').first().click({ timeout: 10_000 }).catch(() => {});
+        await page.locator('a[href="/facilities"]:visible').first().click({ timeout: 10_000 }).catch(() => {});
         const moved = await page.waitForFunction(() => window.location.pathname === '/facilities', null, { timeout: 15_000 }).then(() => true, () => false);
         await page.waitForTimeout(1000);
         check(moved && seen.loads === before, `${platform}: the next link opens its screen without loading the page again (${seen.loads - before} load(s))`);

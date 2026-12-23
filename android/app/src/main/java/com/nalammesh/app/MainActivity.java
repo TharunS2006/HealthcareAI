@@ -21,7 +21,7 @@ public class MainActivity extends BridgeActivity {
         // not only on 15+, where the system insists. Capacitor's SystemBars
         // (capacitor.config.ts) then tells the page how much of the screen the
         // bars cover, and app/globals.css keeps the header and buttons clear.
-        // Both bars are transparent with light icons over the page's navy
+        // Both bars are transparent with light icons over the page's blue
         // strips; the default would lay a near-white scrim under light icons
         // on Android 10 to 14.
         EdgeToEdge.enable(this, SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT));

@@ -20,6 +20,7 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { bhashiniAvailable, startRecording, transcribe, type AppLanguage, type Recording } from '@/lib/bhashini/client';
+import { sayNow } from '@/lib/hooks/useSay';
 import { isNativeApp } from '@/lib/native/platform';
 import { useAuthStore } from '@/stores/authStore';
 
@@ -121,6 +122,8 @@ function parseVitals(transcript: string): VoiceParsedVitals {
     return parsed;
 }
 
+const notUnderstood = () => sayNow('Speech not understood. Try again, or type the readings.', 'आवाज़ समझ में नहीं आई। फिर प्रयास करें, या माप टाइप करें।', 'आवाज समजला नाही. पुन्हा प्रयत्न करा, किंवा मोजमापे टाइप करा.');
+
 /**
  * Speech-to-text capture for form fields, via the browser's SpeechRecognition API.
  *
@@ -171,12 +174,12 @@ export function useVoiceInput(): UseVoiceInputReturn {
         setIsTranscribing(true);
         try {
             const { audio, samplingRate, seconds } = await recording.stop();
-            if (seconds < 0.5) throw new Error('The recording was too short — hold the button and speak');
+            if (seconds < 0.5) throw new Error(sayNow('No speech detected. Press the button, then speak.', 'कोई आवाज़ नहीं मिली। बटन दबाएँ, फिर बोलें।', 'आवाज मिळाला नाही. बटण दाबा, मग बोला.'));
             const text = await transcribe(audio, languageRef.current, samplingRate);
             setTranscript(text);
             setParsedVitals(parseVitals(text));
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Bhashini could not transcribe the recording');
+            setError(e instanceof Error ? e.message : notUnderstood());
         } finally {
             setIsTranscribing(false);
         }
@@ -194,11 +197,11 @@ export function useVoiceInput(): UseVoiceInputReturn {
                     recordingRef.current = recording;
                     setIsListening(true);
                 })
-                .catch(() => setError('Microphone permission was refused or no microphone is available'));
+                .catch(() => setError(sayNow('Microphone not permitted. Allow it in the settings, or type the readings.', 'माइक्रोफ़ोन की अनुमति नहीं है। सेटिंग में अनुमति दें, या माप टाइप करें।', 'मायक्रोफोनची परवानगी नाही. सेटिंगमध्ये परवानगी द्या, किंवा मोजमापे टाइप करा.')));
             return;
         }
         if (!browserSupported.current) {
-            setError('Speech recognition not supported in this browser');
+            setError(sayNow('Voice input not available in this browser. Type the readings.', 'इस ब्राउज़र में बोलकर लिखने की सुविधा नहीं है। माप टाइप करें।', 'या ब्राउझरमध्ये बोलून लिहिण्याची सोय नाही. मोजमापे टाइप करा.'));
             return;
         }
 
@@ -239,7 +242,7 @@ export function useVoiceInput(): UseVoiceInputReturn {
         };
 
         recognition.onerror = (event: any) => {
-            setError(`Recognition error: ${event.error}`);
+            setError(notUnderstood());
             setIsListening(false);
         };
 

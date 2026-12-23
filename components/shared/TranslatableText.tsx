@@ -1,7 +1,7 @@
 /**
- * Text with a "Translate (Bhashini)" control — for referral reasons, clinical
- * summaries and the messages between facilities, which are written by one
- * facility in its language and read by another in theirs.
+ * Text with a "Translate" control, for referral reasons, clinical summaries
+ * and the messages between centres, which one centre writes in its language
+ * and another reads in its own.
  *
  * Shown only when the relay has Bhashini configured and the user is signed in
  * to the network. The translation is labelled as machine translation: it helps
@@ -11,13 +11,16 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useSay } from '@/lib/hooks/useSay';
 import { useLanguageStore } from '@/stores/languageStore';
 import { useAuthStore } from '@/stores/authStore';
 import { bhashiniAvailable, guessLanguage, translate, type AppLanguage } from '@/lib/bhashini/client';
 
-const NAMES: Record<AppLanguage, string> = { en: 'English', hi: 'हिन्दी (Hindi)', mr: 'मराठी (Marathi)' };
+const NAMES: Record<AppLanguage, string> = { mr: 'मराठी', hi: 'हिन्दी', en: 'English' };
+const LANGUAGES = Object.keys(NAMES) as AppLanguage[];
 
 export default function TranslatableText({ text, className }: { text: string; className?: string }) {
+    const say = useSay();
     const { language } = useLanguageStore();
     const ui = (['en', 'hi', 'mr'].includes(language) ? language : 'en') as AppLanguage;
     const hasToken = useAuthStore(s => Boolean(s.session?.token));
@@ -35,7 +38,7 @@ export default function TranslatableText({ text, className }: { text: string; cl
         return () => { cancelled = true; };
     }, [hasToken]);
 
-    // A reader's own language is the obvious target — unless the note is already in it.
+    // A reader's own language is the obvious target, unless the note is already in it.
     useEffect(() => {
         const guessed = guessLanguage(text, ui);
         setSource(guessed);
@@ -58,42 +61,36 @@ export default function TranslatableText({ text, className }: { text: string; cl
     return (
         <div className={className}>
             <span>{text}</span>
-            {available && (
-                <div className="mt-0.5">
-                    {!open ? (
-                        <button type="button" onClick={() => setOpen(true)} className="text-[10px] font-bold text-[#1F3A6E] underline">
-                            Translate (Bhashini)
+            {available && !open && (
+                <button type="button" onClick={() => setOpen(true)} className="btn-text ml-2 text-sm">{say('Translate', 'अनुवाद करें', 'भाषांतर करा')}</button>
+            )}
+            {available && open && (
+                <div className="mt-2 border-t pt-2 text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <label className="flex items-center gap-1.5">
+                            {say('From', 'से', 'पासून')}
+                            <select value={source} onChange={e => setSource(e.target.value as AppLanguage)} className="input input-sm w-auto">
+                                {LANGUAGES.map(l => <option key={l} value={l}>{NAMES[l]}</option>)}
+                            </select>
+                        </label>
+                        <label className="flex items-center gap-1.5">
+                            {say('to', 'में', 'मध्ये')}
+                            <select value={target} onChange={e => setTarget(e.target.value as AppLanguage)} className="input input-sm w-auto">
+                                {LANGUAGES.filter(l => l !== source).map(l => <option key={l} value={l}>{NAMES[l]}</option>)}
+                            </select>
+                        </label>
+                        <button type="button" disabled={busy || source === target} onClick={() => void run()} className="btn btn-sm">
+                            {busy ? say('Translating', 'अनुवाद हो रहा है', 'भाषांतर सुरू आहे') : say('Translate', 'अनुवाद करें', 'भाषांतर करा')}
                         </button>
-                    ) : (
-                        <div className="mt-1 p-1.5 border border-slate-200 bg-white text-[11px] space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                                <label className="flex items-center gap-1">
-                                    Written in
-                                    <select value={source} onChange={e => setSource(e.target.value as AppLanguage)} className="border border-slate-300 rounded px-1 py-0.5">
-                                        {(Object.keys(NAMES) as AppLanguage[]).map(l => <option key={l} value={l}>{NAMES[l]}</option>)}
-                                    </select>
-                                </label>
-                                <label className="flex items-center gap-1">
-                                    to
-                                    <select value={target} onChange={e => setTarget(e.target.value as AppLanguage)} className="border border-slate-300 rounded px-1 py-0.5">
-                                        {(Object.keys(NAMES) as AppLanguage[]).filter(l => l !== source).map(l => <option key={l} value={l}>{NAMES[l]}</option>)}
-                                    </select>
-                                </label>
-                                <button type="button" disabled={busy || source === target} onClick={() => void run()}
-                                    className="px-2 py-0.5 rounded bg-[#1F3A6E] text-white font-bold disabled:opacity-50">
-                                    {busy ? 'Translating…' : 'Translate'}
-                                </button>
-                                <button type="button" onClick={() => { setOpen(false); setResult(null); setError(null); }} className="text-slate-600 underline">Close</button>
-                            </div>
-                            {result && (
-                                <p lang={result.target} className="text-slate-800">
-                                    {result.text}
-                                    <span className="block text-[10px] text-slate-600">Machine translation by Bhashini — check with the sender before acting on it.</span>
-                                </p>
-                            )}
-                            {error && <p role="alert" className="text-red-700">{error}</p>}
-                        </div>
+                        <button type="button" onClick={() => { setOpen(false); setResult(null); setError(null); }} className="btn-text">{say('Close', 'बंद करें', 'बंद करा')}</button>
+                    </div>
+                    {result && (
+                        <p className="mt-2">
+                            <span lang={result.target}>{result.text}</span>
+                            <span className="block text-ink-2">{say('Machine translation by Bhashini. Confirm with the sender before acting on it.', 'भाषिणी द्वारा मशीनी अनुवाद। कार्रवाई से पहले भेजने वाले से पुष्टि करें।', 'भाषिणीचे यांत्रिक भाषांतर. कृती करण्यापूर्वी पाठवणाऱ्याकडून खात्री करा.')}</span>
+                        </p>
                     )}
+                    {error && <p role="alert" className="mt-2 text-red">{error}</p>}
                 </div>
             )}
         </div>

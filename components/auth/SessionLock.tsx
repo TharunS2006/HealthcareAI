@@ -34,15 +34,18 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import VaultHelp, { type StartOverState } from '@/components/auth/VaultHelp';
+import StateEmblem from '@/components/brand/StateEmblem';
 import { useAuthStore } from '@/stores/authStore';
 import { useDirectoryStore } from '@/stores/directoryStore';
 import { useLanguageStore } from '@/stores/languageStore';
 import { useReferralStore } from '@/stores/referralStore';
-import { ROLE_LABELS } from '@/lib/auth/permissions';
+import { officeName, roleName } from '@/lib/auth/roleNames';
+import { centreLabel } from '@/lib/utils/facilityName';
 import { unlockWithPin } from '@/lib/auth/signIn';
 import { verifyPin } from '@/lib/auth/pin';
-import { logAudit, startDeviceOver, startOverCheck, type StartOverRefusal } from '@/lib/db';
-import { FACILITY_NETWORK } from '@/lib/data/facilities';
+import { logAudit, startDeviceOver, startOverCheck } from '@/lib/db';
+import { useSay } from '@/lib/hooks/useSay';
 import { useVaultState } from '@/lib/security/useVaultState';
 import {
     openVaultForUser,
@@ -66,32 +69,12 @@ import {
 
 const MAX_UNLOCK_FAILURES = 5;
 
-/** May this user start the device over (lib/db.ts startOverCheck)? */
-type StartOverState = { state: 'allowed' } | { state: 'refused'; refusal: StartOverRefusal } | { state: 'unchecked' };
-
-/** Why starting over is refused, and what to do instead. */
-function startOverRefusalText(refusal: StartOverRefusal, ownerName: string): string {
-    switch (refusal.kind) {
-        case 'waiting': {
-            const parts: string[] = [];
-            if (refusal.waiting > 0) parts.push(`${refusal.waiting} record${refusal.waiting === 1 ? ' has' : 's have'} not reached the district service yet and exist only on this device.`);
-            if (refusal.labOrders > 0) parts.push(`${refusal.labOrders} lab order${refusal.labOrders === 1 ? ' is' : 's are'} kept only on this device.`);
-            parts.push(`Only staff of ${ownerName} can open them. Ask one of them to open the records here with signal, so they upload; the device can then be started over.`);
-            return parts.join(' ');
-        }
-        case 'other-facility':
-            return `This device belongs to ${ownerName}. Only a district officer can start it over to hand it to another facility; you can then set it up for yourself.`;
-        case 'colleague':
-            return `${refusal.names.join(', ')} can still open the records on this device. Ask them to open them for you with their own Staff ID and PIN (above); you then get a copy of your own.`;
-        case 'open-elsewhere':
-            return 'The records are open in another tab of this app on this device. Close that tab, or sign out there, and try again.';
-    }
-}
 const CHECK_EVERY_MS = 15_000;
 const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll'] as const;
 const LOCK_ROOT_ID = 'nalammesh-session-lock';
 
 export default function SessionLock() {
+    const say = useSay();
     const session = useAuthStore(s => s.session);
     const lock = useAuthStore(s => s.lock);
     const unlock = useAuthStore(s => s.unlock);
@@ -226,37 +209,21 @@ export default function SessionLock() {
 
     if (!session || !covered) return null;
 
-    const isEn = language === 'en';
-    const isHi = language === 'hi';
     const minutes = idleLockMinutes();
     const t = {
-        title: isEn ? 'Session locked' : isHi ? 'सत्र लॉक है' : 'सत्र लॉक आहे',
-        why: isEn
-            ? `Locked after ${minutes} minutes without use. Patient information stays hidden until you re-enter your PIN.`
-            : isHi
-                ? `${minutes} मिनट तक उपयोग न होने पर लॉक हुआ। PIN दोबारा डालने तक मरीज़ों की जानकारी छिपी रहेगी।`
-                : `${minutes} मिनिटे वापर न झाल्याने लॉक झाले. PIN पुन्हा टाकेपर्यंत रुग्णांची माहिती लपलेली राहील.`,
-        pin: isEn ? 'PIN' : isHi ? 'पिन' : 'पिन',
-        unlock: isEn ? 'Unlock' : isHi ? 'अनलॉक करें' : 'अनलॉक करा',
-        checking: isEn ? 'Checking…' : isHi ? 'जाँच हो रही है…' : 'तपासत आहे…',
-        notYou: isEn ? 'Not you? Sign out' : isHi ? 'आप नहीं हैं? साइन आउट करें' : 'तुम्ही नाही? साइन आउट करा',
-        // A locked screen must never stand between anyone and an ambulance.
-        emergency: isEn ? 'Emergency? No PIN needed:' : isHi ? 'आपातकाल? PIN की ज़रूरत नहीं:' : 'आणीबाणी? PIN ची गरज नाही:',
-        call108: isEn ? 'Call 108 Ambulance' : isHi ? '१०८ एम्बुलेंस कॉल करें' : '१०८ रुग्णवाहिका बोलवा',
-        call102: isEn ? 'Call 102 Maternal' : isHi ? '१०२ जननी एक्सप्रेस' : '१०२ जननी-शिशु वाहन',
-        alerts: (n: number) => isEn
-            ? `${n} referral alert${n === 1 ? '' : 's'} waiting — unlock to view.`
-            : isHi
-                ? `${n} रेफरल सूचना प्रतीक्षा में — देखने के लिए अनलॉक करें।`
-                : `${n} संदर्भ सूचना प्रतीक्षेत — पाहण्यासाठी अनलॉक करा.`,
-        tooMany: isEn ? 'Too many wrong PINs — signed out.' : isHi ? 'बहुत अधिक गलत PIN — साइन आउट किया गया।' : 'खूप चुकीचे PIN — साइन आउट केले.',
-        vaultTitle: isEn ? "Open this device's records" : isHi ? 'इस डिवाइस के रिकॉर्ड खोलें' : 'या डिव्हाइसवरील नोंदी उघडा',
-        vaultWhy: isEn
-            ? 'Patient records on this device are encrypted. Enter your PIN to open them — the key is not kept when the page reloads or you sign out.'
-            : isHi
-                ? 'इस डिवाइस पर मरीज़ों के रिकॉर्ड एन्क्रिप्टेड हैं। उन्हें खोलने के लिए अपना PIN डालें — पेज दोबारा लोड होने या साइन आउट करने पर कुंजी नहीं रखी जाती।'
-                : 'या डिव्हाइसवरील रुग्णांच्या नोंदी एन्क्रिप्टेड आहेत. त्या उघडण्यासाठी तुमचा PIN टाका — पेज पुन्हा लोड झाल्यावर किंवा साइन आउट केल्यावर की ठेवली जात नाही.',
-        open: isEn ? 'Open records' : isHi ? 'रिकॉर्ड खोलें' : 'नोंदी उघडा',
+        title: say('Session locked', 'सत्र लॉक है', 'सत्र लॉक आहे'),
+        why: say(
+            `Locked after ${minutes} minutes without use. Enter your PIN to continue.`,
+            `${minutes} मिनट उपयोग न होने पर लॉक हुआ। जारी रखने के लिए अपना पिन डालें।`,
+            `${minutes} मिनिटे वापर न झाल्याने लॉक झाले. पुढे सुरू ठेवण्यासाठी तुमचा पिन टाका.`
+        ),
+        tooMany: say('Too many wrong PINs. Signed out.', 'कई बार गलत पिन डाला गया। साइन आउट किया गया।', 'अनेक वेळा चुकीचा पिन टाकला. साइन आउट केले.'),
+        vaultTitle: say('Patient records locked', 'मरीज़ों के रिकॉर्ड लॉक हैं', 'रुग्णांच्या नोंदी लॉक आहेत'),
+        vaultWhy: say(
+            'Enter your PIN to open the patient records on this device.',
+            'इस डिवाइस के मरीज़ों के रिकॉर्ड खोलने के लिए अपना पिन डालें।',
+            'या उपकरणावरील रुग्णांच्या नोंदी उघडण्यासाठी तुमचा पिन टाका.'
+        ),
     };
 
     const done = () => {
@@ -265,12 +232,12 @@ export default function SessionLock() {
 
     const owner = vaultOwner();
     const ownerName = !owner
-        ? 'its facility'
+        ? say('its facility', 'इसके केंद्र', 'त्याच्या संस्थे')
         : owner.facilityId === null
-            ? 'the district office that set it up'
+            ? say('the district office', 'जिला कार्यालय', 'जिल्हा कार्यालया')
             : owner.facilityId === session.facilityId
-                ? 'your facility'
-                : FACILITY_NETWORK.find(f => f.id === owner.facilityId)?.name ?? owner.facilityId;
+                ? say('your facility', 'आपके केंद्र', 'तुमच्या संस्थे')
+                : centreLabel(owner.facilityId, owner.facilityId, language);
 
     /** The relay's recovery copy, with this session's token. */
     const tryRelay = async () => {
@@ -296,7 +263,7 @@ export default function SessionLock() {
         const wanted = colleagueId.trim().toUpperCase();
         const colleague = useDirectoryStore.getState().users.find(u => u.staffId.trim().toUpperCase() === wanted);
         if (!colleague || !colleague.active) {
-            setError('No active colleague with that Staff ID on this device');
+            setError(say('No active staff member with this staff ID on this device.', 'इस डिवाइस पर इस स्टाफ़ आईडी का कोई सक्रिय कर्मचारी नहीं है।', 'या उपकरणावर या स्टाफ आयडीचा सक्रिय कर्मचारी नाही.'));
             return;
         }
         setBusy(true);
@@ -331,7 +298,7 @@ export default function SessionLock() {
             signOut();
             return;
         }
-        setError('That is not your previous PIN on this device');
+        setError(say('Wrong previous PIN.', 'पिछला पिन गलत है।', 'आधीचा पिन चुकीचा आहे.'));
     };
 
     /** Nobody here can open them and nothing is waiting to upload: clear the device and set it up for this user. */
@@ -350,7 +317,7 @@ export default function SessionLock() {
         if (proof.ok && help === 'demonstration' && proof.mode !== 'NETWORK') {
             setBusy(false);
             setFreshPin('');
-            setError('Connect to the network and try again: the relay must check your PIN before this device is set up for real records');
+            setError(say('Network connection required. Your PIN is verified by the relay before the device is set up.', 'नेटवर्क आवश्यक है। डिवाइस तैयार करने से पहले रिले आपके पिन की जाँच करता है।', 'नेटवर्क आवश्यक आहे. उपकरण तयार करण्यापूर्वी रिले तुमचा पिन तपासतो.'));
             return;
         }
         if (!proof.ok) {
@@ -371,7 +338,7 @@ export default function SessionLock() {
         setFreshPin('');
         if (!result.ok) {
             setStartOver({ state: 'refused', refusal: result.refusal });
-            setError('The device was not cleared');
+            setError(say('Device not reset.', 'डिवाइस रीसेट नहीं हुआ।', 'उपकरण रीसेट झाले नाही.'));
         }
     };
 
@@ -443,271 +410,108 @@ export default function SessionLock() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="session-lock-title"
-            className="fixed inset-0 z-[10000] flex items-center justify-center bg-[#0F1F3D] p-safe-4"
+            className="fixed inset-0 z-[10000] overflow-y-auto bg-bar-dark"
         >
-            {/* With the help panel up, Enter submits the colleague's PIN, never an empty PIN of the user's. */}
-            <form onSubmit={!showHelp ? submit : help === 'demonstration' ? startOverOnEnter : tryColleague} className="w-full max-w-sm rounded border border-[#B9C5D6] bg-white p-6 shadow-2xl">
-                <h2 id="session-lock-title" className="text-lg font-bold text-[#1F3A6E]">{vaultLocked ? t.vaultTitle : t.title}</h2>
-                <p className="mt-1 text-[0.8125rem] leading-snug text-slate-600">{vaultLocked ? t.vaultWhy : t.why}</p>
-                <p className="mt-4 rounded bg-[#F4F6FA] px-3 py-2 text-[0.8125rem] text-[#0F172A]">
-                    <span className="font-semibold">{session.name}</span>
-                    {' · '}
-                    {ROLE_LABELS[session.role] ?? session.role}
-                    {session.facilityName ? ` · ${session.facilityName}` : ''}
-                </p>
-                {waitingAlerts > 0 && (
-                    <p className="mt-3 rounded border border-red-300 bg-red-50 px-3 py-2 text-[0.8125rem] font-semibold text-red-800" role="status">
-                        {t.alerts(waitingAlerts)}
-                    </p>
-                )}
-                {showHelp && help ? (
-                    <VaultHelp
-                        reason={help}
-                        hasToken={Boolean(session.token)}
-                        busy={busy}
-                        error={error}
-                        onRelay={() => void tryRelay()}
-                        colleagueId={colleagueId}
-                        colleaguePin={colleaguePin}
-                        setColleagueId={setColleagueId}
-                        setColleaguePin={setColleaguePin}
-                        previousPin={previousPin}
-                        setPreviousPin={setPreviousPin}
-                        onPreviousPin={() => void tryPreviousPin()}
-                        ownerName={ownerName}
-                        startOver={startOver}
-                        freshPin={freshPin}
-                        setFreshPin={setFreshPin}
-                        onStartOver={() => void tryStartOver()}
-                        onSignOut={signOut}
-                        signOutLabel={t.notYou}
-                    />
-                ) : (
-                <>
-                <label htmlFor="session-lock-pin" className="mt-4 block text-[0.75rem] font-semibold text-slate-700">{t.pin}</label>
-                <input
-                    ref={pinInput}
-                    id="session-lock-pin"
-                    type="password"
-                    inputMode="numeric"
-                    autoComplete="current-password"
-                    maxLength={6}
-                    value={pin}
-                    // Read-only while a PIN is being checked: the field is cleared
-                    // when the answer comes, so typing meanwhile would be lost.
-                    readOnly={busy}
-                    onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
-                    className="mt-1 w-full rounded border border-slate-400 px-3 py-2 font-mono text-lg tracking-widest focus:border-[#1F3A6E] focus:outline-none focus:ring-1 focus:ring-[#1F3A6E]"
-                />
-                {error && <p role="alert" className="mt-2 text-[0.8125rem] font-semibold text-red-700">{error}</p>}
-                <button
-                    type="submit"
-                    disabled={busy || pin.length < 4}
-                    className="mt-4 w-full rounded bg-[#1F3A6E] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#162B52] disabled:cursor-not-allowed disabled:bg-slate-400"
-                >
-                    {busy ? t.checking : vaultLocked ? t.open : t.unlock}
-                </button>
-                <button
-                    type="button"
-                    onClick={signOut}
-                    className="mt-2 w-full rounded px-4 py-2 text-[0.8125rem] font-semibold text-[#1F3A6E] underline-offset-2 hover:underline focus:outline-none focus:ring-2 focus:ring-[#1F3A6E]"
-                >
-                    {t.notYou}
-                </button>
-                </>
-                )}
-                <p className="mt-4 border-t border-slate-200 pt-3 text-[0.75rem] font-semibold text-slate-700">{t.emergency}</p>
-                <div className="mt-1.5 grid grid-cols-2 gap-2">
-                    <a href="tel:108" className="rounded bg-red-700 px-2 py-2 text-center text-[0.75rem] font-bold text-white hover:bg-red-800 focus:outline-none focus:ring-2 focus:ring-red-900">{t.call108}</a>
-                    <a href="tel:102" className="rounded bg-emerald-800 px-2 py-2 text-center text-[0.75rem] font-bold text-white hover:bg-emerald-900 focus:outline-none focus:ring-2 focus:ring-emerald-950">{t.call102}</a>
-                </div>
-            </form>
-        </div>
-    );
-}
-
-/**
- * The PIN was right but opened nothing. Two other ways in: the relay's
- * recovery copy (with signal and a token), or a colleague who has opened the
- * records on this device. Once in, this user gets a copy of their own, where
- * the device may keep one.
- */
-function VaultHelp(props: {
-    reason: VaultHelpReason;
-    hasToken: boolean;
-    busy: boolean;
-    error: string | null;
-    onRelay: () => void;
-    colleagueId: string;
-    colleaguePin: string;
-    setColleagueId: (v: string) => void;
-    setColleaguePin: (v: string) => void;
-    previousPin: string;
-    setPreviousPin: (v: string) => void;
-    onPreviousPin: () => void;
-    /** Whose records these are: "your facility", a facility's name, or the district office. */
-    ownerName: string;
-    /** Whether this user may start the device over; null while it is being checked. */
-    startOver: StartOverState | null;
-    freshPin: string;
-    setFreshPin: (v: string) => void;
-    onStartOver: () => void;
-    onSignOut: () => void;
-    signOutLabel: string;
-}) {
-    const field = 'mt-1 w-full rounded border border-slate-400 px-3 py-2 text-sm focus:border-[#1F3A6E] focus:outline-none focus:ring-1 focus:ring-[#1F3A6E]';
-    const freshPinField = (
-        <>
-            <label htmlFor="vault-fresh-pin" className="mt-2 block text-[0.75rem] font-semibold text-slate-700">Your PIN, to set the device up for you</label>
-            <input
-                id="vault-fresh-pin"
-                type="password"
-                inputMode="numeric"
-                autoComplete="off"
-                maxLength={6}
-                value={props.freshPin}
-                readOnly={props.busy}
-                onChange={e => props.setFreshPin(e.target.value.replace(/\D/g, ''))}
-                className={`${field} font-mono tracking-widest`}
-            />
-            <button
-                type="button"
-                onClick={props.onStartOver}
-                disabled={props.busy || props.freshPin.length < 4}
-                className="mt-2 w-full rounded border border-red-700 px-4 py-2 text-sm font-bold text-red-800 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-                Clear this device and set it up for me
-            </button>
-        </>
-    );
-    const signOutButton = (
-        <button
-            type="button"
-            onClick={props.onSignOut}
-            className="w-full rounded px-4 py-2 text-[0.8125rem] font-semibold text-[#1F3A6E] underline-offset-2 hover:underline focus:outline-none focus:ring-2 focus:ring-[#1F3A6E]"
-        >
-            {props.signOutLabel}
-        </button>
-    );
-    // A production build, on a device the evaluation build used: nothing on it
-    // is real and nothing opens it; starting over is the only way on.
-    if (props.reason === 'demonstration') {
-        return (
-            <div className="mt-4 space-y-4">
-                <section aria-labelledby="vault-demonstration" className="rounded border border-[#B9C5D6] p-3">
-                    <h3 id="vault-demonstration" className="text-[0.8125rem] font-bold text-[#1F3A6E]">This device was used with the evaluation build</h3>
-                    <p className="mt-1 text-[0.75rem] leading-snug text-slate-700">
-                        Its records are the evaluation build&rsquo;s demonstration data, kept under its public PIN, so this build does not open them. Starting over clears them and sets the device up for you; your facility&rsquo;s records then come from the relay and Restore records. You need signal: the relay checks your PIN first. This is recorded in the audit trail.
-                    </p>
-                    {freshPinField}
-                </section>
-                {props.error && <p role="alert" className="text-[0.8125rem] font-semibold text-red-700">{props.error}</p>}
-                {signOutButton}
+            <div className="absolute inset-x-0 top-[var(--sat)] grid h-1 grid-cols-3" aria-hidden="true">
+                <span className="bg-saffron" />
+                <span className="bg-[#fff]" />
+                <span className="bg-flag-green" />
             </div>
-        );
-    }
-    return (
-        <div className="mt-4 space-y-4">
-            <p className="text-[0.8125rem] leading-snug text-slate-700">
-                {props.reason === 'pin-changed'
-                    ? 'Your PIN has changed since you last opened the records on this device, so your copy of the key no longer opens them.'
-                    : 'You have not opened the patient records on this device before.'}{' '}
-                They can be opened in either of these ways.
-            </p>
-            <section aria-labelledby="vault-relay" className="rounded border border-[#B9C5D6] p-3">
-                <h3 id="vault-relay" className="text-[0.8125rem] font-bold text-[#1F3A6E]">With signal: the relay&rsquo;s recovery key</h3>
-                <p className="mt-1 text-[0.75rem] text-slate-600">
-                    {props.hasToken
-                        ? 'The district relay holds a recovery copy of this device’s key, and opens it for staff of this facility. The request is logged.'
-                        : 'Sign out and sign in again while connected to the network; the relay can then open the records.'}
-                </p>
-                {props.hasToken && (
-                    <button
-                        type="button"
-                        onClick={props.onRelay}
-                        disabled={props.busy}
-                        className="mt-2 w-full rounded bg-[#1F3A6E] px-4 py-2 text-sm font-bold text-white hover:bg-[#162B52] disabled:cursor-not-allowed disabled:bg-slate-400"
-                    >
-                        {props.busy ? 'Asking the relay…' : 'Open with the relay'}
-                    </button>
-                )}
-            </section>
-            <section aria-labelledby="vault-colleague" className="rounded border border-[#B9C5D6] p-3">
-                <h3 id="vault-colleague" className="text-[0.8125rem] font-bold text-[#1F3A6E]">A colleague who has used this device</h3>
-                <p className="mt-1 text-[0.75rem] text-slate-600">They enter their own Staff ID and PIN. It is recorded in the audit trail under their name.</p>
-                <label htmlFor="vault-colleague-id" className="mt-2 block text-[0.75rem] font-semibold text-slate-700">Colleague&rsquo;s Staff ID</label>
-                <input
-                    id="vault-colleague-id"
-                    autoComplete="off"
-                    value={props.colleagueId}
-                    onChange={e => props.setColleagueId(e.target.value)}
-                    className={`${field} font-mono uppercase`}
-                />
-                <label htmlFor="vault-colleague-pin" className="mt-2 block text-[0.75rem] font-semibold text-slate-700">Colleague&rsquo;s PIN</label>
-                <input
-                    id="vault-colleague-pin"
-                    type="password"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    maxLength={6}
-                    value={props.colleaguePin}
-                    readOnly={props.busy}
-                    onChange={e => props.setColleaguePin(e.target.value.replace(/\D/g, ''))}
-                    className={`${field} font-mono tracking-widest`}
-                />
-                <button
-                    type="submit"
-                    disabled={props.busy || props.colleaguePin.length < 4 || !props.colleagueId.trim()}
-                    className="mt-2 w-full rounded border border-[#1F3A6E] px-4 py-2 text-sm font-bold text-[#1F3A6E] hover:bg-[#F4F6FA] disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                    Open with a colleague&rsquo;s PIN
-                </button>
-            </section>
-            {props.reason === 'pin-changed' && (
-                <section aria-labelledby="vault-previous" className="rounded border border-[#B9C5D6] p-3">
-                    <h3 id="vault-previous" className="text-[0.8125rem] font-bold text-[#1F3A6E]">Your previous PIN</h3>
-                    <p className="mt-1 text-[0.75rem] text-slate-600">If you remember the PIN you used here before, it opens your old copy, and your new PIN gets a copy of its own.</p>
-                    <label htmlFor="vault-previous-pin" className="mt-2 block text-[0.75rem] font-semibold text-slate-700">Previous PIN</label>
-                    <input
-                        id="vault-previous-pin"
-                        type="password"
-                        inputMode="numeric"
-                        autoComplete="off"
-                        maxLength={6}
-                        value={props.previousPin}
-                        readOnly={props.busy}
-                        onChange={e => props.setPreviousPin(e.target.value.replace(/\D/g, ''))}
-                        className={`${field} font-mono tracking-widest`}
-                    />
-                    <button
-                        type="button"
-                        onClick={props.onPreviousPin}
-                        disabled={props.busy || props.previousPin.length < 4}
-                        className="mt-2 w-full rounded border border-[#1F3A6E] px-4 py-2 text-sm font-bold text-[#1F3A6E] hover:bg-[#F4F6FA] disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                        Open with my previous PIN
-                    </button>
-                </section>
-            )}
-            <details className="rounded border border-[#B9C5D6] p-3">
-                <summary className="cursor-pointer text-[0.8125rem] font-bold text-[#1F3A6E]">Nobody here can open them?</summary>
-                {props.startOver === null ? (
-                    <p className="mt-2 text-[0.75rem] text-slate-600">Checking what is on this device…</p>
-                ) : props.startOver.state === 'unchecked' ? (
-                    <p className="mt-2 text-[0.75rem] text-slate-600">This device&rsquo;s storage could not be checked, so it cannot be started over.</p>
-                ) : props.startOver.state === 'refused' ? (
-                    <p className="mt-2 text-[0.75rem] leading-snug text-slate-700">{startOverRefusalText(props.startOver.refusal, props.ownerName)}</p>
-                ) : (
-                    <>
-                        <p className="mt-2 text-[0.75rem] leading-snug text-slate-700">
-                            Everything on this device has reached the district service. Starting over clears this device&rsquo;s copy of the records of {props.ownerName} and sets it up for you. Your facility&rsquo;s records come back through Restore records and the relay. This is recorded in the audit trail.
+            {/* With the help panel up, Enter submits the colleague's PIN, never an empty PIN of the user's. */}
+            <div className="flex min-h-full items-center justify-center p-safe-4">
+                <form onSubmit={!showHelp ? submit : help === 'demonstration' ? startOverOnEnter : tryColleague} className="w-full max-w-[26rem] border border-brand bg-page">
+                    <div className="flex items-center gap-3 px-5 py-3">
+                        <StateEmblem size={44} />
+                        <p>
+                            <span className="block text-xl font-bold leading-tight text-brand">NalamMesh</span>
+                            <span className="block text-xs font-medium text-ink-2">{say('Rural health services portal', 'ग्रामीण स्वास्थ्य सेवा पोर्टल', 'ग्रामीण आरोग्य सेवा पोर्टल')}</span>
                         </p>
-                        {freshPinField}
-                    </>
-                )}
-            </details>
-            {props.error && <p role="alert" className="text-[0.8125rem] font-semibold text-red-700">{props.error}</p>}
-            {signOutButton}
+                    </div>
+                    <div className="pop-head !px-5"><h2 id="session-lock-title">{vaultLocked ? t.vaultTitle : t.title}</h2></div>
+                    <div className="px-5 pb-5 pt-4">
+                        <p className="text-sm text-ink-2">{vaultLocked ? t.vaultWhy : t.why}</p>
+                        <p className="mt-4 border border-brand-line bg-wash px-3 py-2 text-sm">
+                            <span className="block font-bold text-brand">{session.name}</span>
+                            <span className="block">
+                                {roleName(session.role, language)}, {session.facilityId ? centreLabel(session.facilityId, session.facilityName, language) : officeName(session.role, language)}
+                            </span>
+                        </p>
+                        {waitingAlerts > 0 && (
+                            <p className="mt-4 bg-red-tint px-3 py-2 text-sm font-semibold text-red" role="status">
+                                {say(
+                                    `Unread referral alerts: ${waitingAlerts}`,
+                                    `अपठित रेफरल सूचनाएँ: ${waitingAlerts}`,
+                                    `न वाचलेल्या संदर्भ सूचना: ${waitingAlerts}`
+                                )}
+                            </p>
+                        )}
+                        {showHelp && help ? (
+                            <VaultHelp
+                                reason={help}
+                                hasToken={Boolean(session.token)}
+                                busy={busy}
+                                error={error}
+                                onRelay={() => void tryRelay()}
+                                colleagueId={colleagueId}
+                                colleaguePin={colleaguePin}
+                                setColleagueId={setColleagueId}
+                                setColleaguePin={setColleaguePin}
+                                previousPin={previousPin}
+                                setPreviousPin={setPreviousPin}
+                                onPreviousPin={() => void tryPreviousPin()}
+                                ownerName={ownerName}
+                                startOver={startOver}
+                                freshPin={freshPin}
+                                setFreshPin={setFreshPin}
+                                onStartOver={() => void tryStartOver()}
+                                onSignOut={signOut}
+                                signOutLabel={say('Sign out', 'साइन आउट करें', 'साइन आउट करा')}
+                            />
+                        ) : (
+                            <>
+                                <label htmlFor="session-lock-pin" className="label mt-4">{say('PIN', 'पिन', 'पिन')}</label>
+                                <input
+                                    ref={pinInput}
+                                    id="session-lock-pin"
+                                    type="password"
+                                    inputMode="numeric"
+                                    autoComplete="current-password"
+                                    maxLength={8}
+                                    value={pin}
+                                    // Read-only while a PIN is being checked: the field is cleared
+                                    // when the answer comes, so typing meanwhile would be lost.
+                                    readOnly={busy}
+                                    onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
+                                    className="input min-h-[3rem] text-xl tracking-[0.3em]"
+                                />
+                                {error && <p role="alert" className="mt-2 text-sm font-medium text-red">{error}</p>}
+                                <button
+                                    type="submit"
+                                    disabled={busy || pin.length < 4}
+                                    className="btn btn-primary mt-4 w-full"
+                                >
+                                    {busy ? say('Checking', 'जाँच जारी', 'तपासणी सुरू') : vaultLocked ? say('Open records', 'रिकॉर्ड खोलें', 'नोंदी उघडा') : say('Unlock', 'अनलॉक करें', 'अनलॉक करा')}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={signOut}
+                                    className="btn-text mt-3 min-h-[2.75rem]"
+                                >
+                                    {say('Sign out', 'साइन आउट करें', 'साइन आउट करा')}
+                                </button>
+                            </>
+                        )}
+                        <div className="mt-4 border-t border-brand-line pt-4">
+                            {/* A locked screen must never stand between anyone and an ambulance. */}
+                            <p className="text-sm text-ink-2">{say('Emergency (PIN not required)', 'आपातकाल (पिन आवश्यक नहीं)', 'आपत्कालीन (पिन आवश्यक नाही)')}</p>
+                            <div className="mt-2 flex flex-wrap gap-2">
+                                <a href="tel:108" className="btn btn-danger flex-1 whitespace-nowrap">{say('Ambulance 108', 'एम्बुलेंस 108', 'रुग्णवाहिका 108')}</a>
+                                <a href="tel:102" className="btn flex-1 whitespace-nowrap">{say('Maternity 102', 'प्रसूति 102', 'प्रसूती 102')}</a>
+                            </div>
+                        </div>
+                    </div>
+                </form>
+            </div>
         </div>
     );
 }

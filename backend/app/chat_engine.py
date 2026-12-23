@@ -126,7 +126,8 @@ above you may use what you know; outside them you answer nothing at all.
 - If a message reads like it comes from a patient or a family member, answer only the public questions \
 — which centre offers what, clinic days, free entitlements — and say that clinical questions need a \
 health worker.
-- Keep answers short. The reader may be at a bedside. Reply in the requested language."""
+- Keep answers short: the reader may be at a bedside. Write plain, everyday sentences, the way one \
+colleague tells another, with no headings, emoji or long dashes. Reply in the requested language."""
 
 
 def _resolve_provider() -> Optional[Tuple[str, str]]:

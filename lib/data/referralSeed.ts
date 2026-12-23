@@ -11,7 +11,7 @@
  * quietly showing a state the app forbids.
  */
 
-import { FACILITY_NETWORK, SEED_PATIENTS } from '@/lib/data/facilities';
+import { FACILITY_NETWORK, seedPatients } from '@/lib/data/facilities';
 import { SEED_USERS } from '@/lib/auth/users';
 import {
     actorFromUser,
@@ -26,8 +26,6 @@ import type { ReferralRecord } from '@/types/patient';
 import type { NotificationRecord, RejectReasonCode } from '@/types/referral';
 import type { WardType } from '@/types/resources';
 
-const NOW = Date.now();
-const iso = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
 
 function facilityRef(id: string) {
     const f = FACILITY_NETWORK.find(x => x.id === id);
@@ -83,16 +81,16 @@ const SCENARIOS: Scenario[] = [
         min: 50,
         priority: 'EMERGENCY',
         transport: 'AMBULANCE_102',
-        reason: 'Severe gestational hypertension (BP 160/102 at 32 weeks) with headache and blurred vision — CEmONC evaluation',
-        summary: 'Primigravida 32 weeks. Pedal oedema ++, brisk reflexes. Labetalol 100 mg given per MO teleconsult.',
+        reason: 'G1, 32 weeks. BP 160/102 twice, headache, blurred vision. Severe gestational hypertension, needs CEmONC',
+        summary: 'Pedal oedema ++, reflexes brisk. Tab. Labetalol 100 mg given on MO advice.',
         steps: [
             { do: 'SEND', min: 50, by: 'u-anm-kothi' },
             { do: 'OPEN', min: 47, by: 'u-ha-chc' },
             { do: 'ACKNOWLEDGE', min: 46, by: 'u-ha-chc' },
-            { do: 'ACCEPT', min: 44, by: 'u-ha-chc', ward: 'MATERNITY', handover: 'Labour room, ground floor. Bring ANC card and referral slip; call +91-7133-264100 on departure.' },
-            { do: 'COMMENT', min: 43, by: 'u-ha-chc', text: 'Maternity bed 4 held. OT and eclampsia tray being readied.' },
+            { do: 'ACCEPT', min: 44, by: 'u-ha-chc', ward: 'MATERNITY', handover: 'Labour room, ground floor. Bring ANC card. Call +91-2425-064100 when you leave.' },
+            { do: 'COMMENT', min: 43, by: 'u-ha-chc', text: 'Maternity bed 4 kept. OT informed.' },
             { do: 'DISPATCH', min: 40, by: 'u-anm-kothi', vehicle: 'MH-16-T-0102', eta: 35 },
-            { do: 'COMMENT', min: 39, by: 'u-anm-kothi', text: 'Left with 102. BP 158/100 at departure, patient alert.' },
+            { do: 'COMMENT', min: 39, by: 'u-anm-kothi', text: 'Left by 102. BP 158/100, patient alert.' },
         ],
     },
     // ADMITTED at the District Hospital, with a specialist's note.
@@ -105,17 +103,17 @@ const SCENARIOS: Scenario[] = [
         min: 180,
         priority: 'EMERGENCY',
         transport: 'AMBULANCE_108',
-        reason: 'Severe acute malnutrition with respiratory distress (SpO2 91%, RR 48/min) — SNCU/NRC care',
-        summary: 'Chest indrawing, fever 102.4 F. Oxygen by nasal cannula at 2 L/min started.',
+        reason: 'SAM, 18 months. Fever, RR 48, SpO2 91%, chest indrawing. Pneumonia, needs oxygen and NRC',
+        summary: 'Temp 102.4 F. Oxygen 2 L/min by nasal prongs started.',
         steps: [
             { do: 'SEND', min: 180, by: 'u-mo-perimili' },
             { do: 'OPEN', min: 176, by: 'u-ha-dh' },
             { do: 'ACKNOWLEDGE', min: 175, by: 'u-ha-dh' },
-            { do: 'ACCEPT', min: 172, by: 'u-ha-dh', ward: 'PEDIATRIC', handover: 'Paediatric emergency, block B. Keep oxygen running in transit.' },
+            { do: 'ACCEPT', min: 172, by: 'u-ha-dh', ward: 'PEDIATRIC', handover: 'Paediatric emergency, B block. Continue oxygen on the way.' },
             { do: 'DISPATCH', min: 168, by: 'u-mo-perimili', vehicle: 'MH-16-E-1081', eta: 90 },
             { do: 'MARK_ARRIVED', min: 80, by: 'u-ha-dh' },
             { do: 'ADMIT', min: 72, by: 'u-ha-dh' },
-            { do: 'TREATMENT_NOTE', min: 50, by: 'u-sp-dh', note: 'Started on F-75 feeds and IV antibiotics per SAM protocol. SpO2 95% on 1 L oxygen.' },
+            { do: 'TREATMENT_NOTE', min: 50, by: 'u-sp-dh', note: 'F-75 feeds and IV antibiotics started. SpO2 95% on 1 L oxygen.' },
         ],
     },
     // DELIVERED — opened by the CHC, not yet answered. The CHC's X-ray is out
@@ -129,8 +127,8 @@ const SCENARIOS: Scenario[] = [
         min: 75,
         priority: 'URGENT',
         transport: 'SELF',
-        reason: 'Uncontrolled diabetes with grade-2 plantar ulcer needing surgical debridement and X-ray',
-        summary: 'Random glucose 284 mg/dL. Ulcer 3×2 cm with slough. Dressing done, amoxiclav started.',
+        reason: 'Diabetic foot ulcer, right sole, grade 2. Needs debridement and X-ray',
+        summary: 'RBS 284. Ulcer 3 x 2 cm with slough. Dressing done, Amoxiclav started.',
         steps: [
             { do: 'SEND', min: 75, by: 'u-mo-bhamragad' },
             { do: 'OPEN', min: 30, by: 'u-ha-chc' },
@@ -146,7 +144,7 @@ const SCENARIOS: Scenario[] = [
         min: 26 * 60,
         priority: 'ROUTINE',
         transport: 'PUBLIC_TRANSPORT',
-        reason: 'Follow-up sputum CBNAAT test for pulmonary TB, month 3',
+        reason: 'Sputum CBNAAT, TB follow-up month 3',
         steps: [
             { do: 'SEND', min: 26 * 60, by: 'u-mo-bhamragad' },
             { do: 'OPEN', min: 25 * 60, by: 'u-ha-dh' },
@@ -164,8 +162,8 @@ const SCENARIOS: Scenario[] = [
         min: 12,
         priority: 'EMERGENCY',
         transport: 'AMBULANCE_108',
-        reason: 'Snake bite (suspected krait) 40 min ago — early ptosis, abdominal pain. Needs ASV and airway watch.',
-        summary: 'Bitten while asleep on the floor. Limb immobilised. No tourniquet.',
+        reason: 'Snake bite 40 min ago, ?krait. Ptosis starting, abdominal pain. Needs ASV, watch airway',
+        summary: 'Bite on left hand, was sleeping on the floor. Hand splinted, no tourniquet.',
         steps: [{ do: 'SEND', min: 12, by: 'u-anm-govindpur' }],
     },
     // ACKNOWLEDGED by the PHC, decision pending.
@@ -178,12 +176,12 @@ const SCENARIOS: Scenario[] = [
         min: 40,
         priority: 'URGENT',
         transport: 'SELF',
-        reason: 'Falciparum malaria (RDT positive), fever 5 days, repeated vomiting — cannot retain oral ACT',
+        reason: 'Malaria Pf positive on RDT. Fever 5 days, vomiting, not retaining ACT',
         steps: [
             { do: 'SEND', min: 40, by: 'u-anm-kothi' },
             { do: 'OPEN', min: 25, by: 'u-mo-bhamragad' },
             { do: 'ACKNOWLEDGE', min: 24, by: 'u-mo-bhamragad' },
-            { do: 'COMMENT', min: 23, by: 'u-mo-bhamragad', text: 'Checking a general bed — will confirm in 10 minutes.' },
+            { do: 'COMMENT', min: 23, by: 'u-mo-bhamragad', text: 'Checking for a bed, will confirm in 10 min.' },
         ],
     },
     // REJECTED — the CHC's X-ray is down; the PHC must re-route.
@@ -196,11 +194,11 @@ const SCENARIOS: Scenario[] = [
         min: 140,
         priority: 'EMERGENCY',
         transport: 'AMBULANCE_108',
-        reason: 'Road traffic accident — closed fracture right tibia with deformity; needs X-ray and orthopaedic care',
+        reason: 'RTA. Closed fracture right tibia with deformity, needs X-ray and orthopaedic opinion',
         steps: [
             { do: 'SEND', min: 140, by: 'u-mo-perimili' },
             { do: 'OPEN', min: 137, by: 'u-ha-chc' },
-            { do: 'REJECT', min: 135, by: 'u-ha-chc', code: 'EQUIPMENT_MAINTENANCE', detail: 'X-ray out of order until repair; no orthopaedic surgeon on duty' },
+            { do: 'REJECT', min: 135, by: 'u-ha-chc', code: 'EQUIPMENT_MAINTENANCE', detail: 'X-ray machine not working. No orthopaedic surgeon today' },
         ],
     },
     // DISCHARGED — the full cycle, two days ago.
@@ -213,7 +211,7 @@ const SCENARIOS: Scenario[] = [
         min: 2880,
         priority: 'URGENT',
         transport: 'SELF',
-        reason: 'Acute gastroenteritis with moderate dehydration — IV fluids',
+        reason: 'Acute gastroenteritis, moderate dehydration. Needs IV fluids',
         steps: [
             { do: 'SEND', min: 2880, by: 'u-anm-govindpur' },
             { do: 'OPEN', min: 2876, by: 'u-mo-bhamragad' },
@@ -222,8 +220,8 @@ const SCENARIOS: Scenario[] = [
             { do: 'DISPATCH', min: 2873, by: 'u-anm-govindpur', eta: 40 },
             { do: 'MARK_ARRIVED', min: 2830, by: 'u-mo-bhamragad' },
             { do: 'ADMIT', min: 2825, by: 'u-mo-bhamragad' },
-            { do: 'TREATMENT_NOTE', min: 2820, by: 'u-mo-bhamragad', note: '2 L Ringer lactate, ORS. Tolerating orally by evening.' },
-            { do: 'DISCHARGE', min: 1440, by: 'u-mo-bhamragad', note: 'Hydrated, stools settled. ANM follow-up in 2 days.' },
+            { do: 'TREATMENT_NOTE', min: 2820, by: 'u-mo-bhamragad', note: 'RL 2 L given, ORS started. Drinking by evening.' },
+            { do: 'DISCHARGE', min: 1440, by: 'u-mo-bhamragad', note: 'Stools settled, taking orally. ANM to visit after 2 days.' },
         ],
     },
     // PATIENT_ARRIVED at the DH, awaiting admission to the held ICU bed.
@@ -236,8 +234,8 @@ const SCENARIOS: Scenario[] = [
         min: 150,
         priority: 'EMERGENCY',
         transport: 'AMBULANCE_108',
-        reason: 'Suspected acute myocardial infarction — central chest pain 2 h, ST elevation V2–V4',
-        summary: 'Aspirin 325 mg chewed. SpO2 93% on air.',
+        reason: 'Chest pain 2 h with sweating. ECG: ST elevation V2 to V4, ?acute MI',
+        summary: 'Aspirin 325 mg chewed. SpO2 93% on room air.',
         steps: [
             { do: 'SEND', min: 150, by: 'u-mo-bhamragad' },
             { do: 'OPEN', min: 147, by: 'u-ha-dh' },
@@ -258,18 +256,19 @@ const SCENARIOS: Scenario[] = [
         min: 4 * 60,
         priority: 'URGENT',
         transport: 'SELF',
-        reason: 'Severe anaemia (Hb 5.8 g/dL) with breathlessness — transfusion',
+        reason: 'Severe anaemia, Hb 5.8. Breathless on walking, needs transfusion',
         steps: [
             { do: 'SEND', min: 4 * 60, by: 'u-mo-perimili' },
             { do: 'OPEN', min: 4 * 60 - 4, by: 'u-ha-sdh' },
-            { do: 'ACCEPT', min: 3 * 60 + 52, by: 'u-ha-sdh', ward: 'GENERAL', handover: 'Female ward, SDH. Blood grouped on arrival.' },
-            { do: 'COMMENT', min: 3 * 60 + 40, by: 'u-mo-perimili', text: 'Family arranging a vehicle — will confirm departure.' },
+            { do: 'ACCEPT', min: 3 * 60 + 52, by: 'u-ha-sdh', ward: 'GENERAL', handover: 'Female ward, first floor. Blood grouping on arrival.' },
+            { do: 'COMMENT', min: 3 * 60 + 40, by: 'u-mo-perimili', text: 'Relatives arranging vehicle, will inform when they leave.' },
         ],
     },
 ];
 
-function build(s: Scenario): { referral: ReferralRecord; notifications: NotificationRecord[] } {
-    const patient = SEED_PATIENTS.find(p => p.id === s.patientId);
+function build(s: Scenario, now: number): { referral: ReferralRecord; notifications: NotificationRecord[] } {
+    const iso = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+    const patient = seedPatients().find(p => p.id === s.patientId);
     if (!patient) throw new Error(`Seed referral ${s.id} names unknown patient ${s.patientId}`);
 
     const created = createReferral(
@@ -325,14 +324,38 @@ function build(s: Scenario): { referral: ReferralRecord; notifications: Notifica
     return { referral, notifications };
 }
 
-const built = SCENARIOS.map(build);
+/** The seeded referrals' ids, known without building them (the relay's evaluation clean-up keeps these). */
+export const SEED_REFERRAL_IDS: readonly string[] = SCENARIOS.map(s => s.id);
 
-export const SEED_REFERRALS: ReferralRecord[] = built.map(b => b.referral);
+let seeded: { referrals: ReferralRecord[]; notifications: NotificationRecord[] } | null = null;
 
 /**
- * Notifications the seeded history would have produced. Anything older than
- * 20 minutes is marked read, so the bell opens on what is actually recent.
+ * Built on the first call, not at import: another district's facility list
+ * does not have the demo facilities, and an import that throws would stop
+ * every page and the relay from loading. Callers check demoSeedProblem()
+ * (lib/data/facilities.ts) first; a production build never calls these.
  */
-export const SEED_NOTIFICATIONS: NotificationRecord[] = built
-    .flatMap(b => b.notifications)
-    .map(n => ({ ...n, is_read: NOW - Date.parse(n.created_at) > 20 * 60_000 }));
+function seed() {
+    if (!seeded) {
+        const now = Date.now();
+        const built = SCENARIOS.map(s => build(s, now));
+        seeded = {
+            referrals: built.map(b => b.referral),
+            // Anything older than 20 minutes is marked read, so the bell opens on what is actually recent.
+            notifications: built
+                .flatMap(b => b.notifications)
+                .map(n => ({ ...n, is_read: now - Date.parse(n.created_at) > 20 * 60_000 })),
+        };
+    }
+    return seeded;
+}
+
+/** The demo referrals, one or more in every lifecycle state — the same array on every call. */
+export function seedReferrals(): ReferralRecord[] {
+    return seed().referrals;
+}
+
+/** Notifications the seeded history would have produced — the same array on every call. */
+export function seedNotifications(): NotificationRecord[] {
+    return seed().notifications;
+}

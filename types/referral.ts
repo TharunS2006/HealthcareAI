@@ -55,7 +55,12 @@ export type ReferralAction =
     | 'EMERGENCY_ESCALATION' // system: an Emergency went unacknowledged too long
     | 'RESERVATION_EXPIRED'; // system: a held bed was released
 
-/** Who did it. SYSTEM is the escalation / expiry clock and 108 dispatch. */
+/**
+ * Who did it. SYSTEM is the escalation / expiry clock, and the stand-in author
+ * of steps rebuilt for a pre-lifecycle record (userId 'legacy'). It never
+ * raises or sends a referral: there is no 108 / 102 link, so every new CREATE
+ * and SEND names a signed-in user.
+ */
 export interface ReferralActor {
     userId: string;
     name: string;
