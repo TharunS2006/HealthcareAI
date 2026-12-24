@@ -1,0 +1,44 @@
+NalamMesh
+Copyright 2026 Team TechDevs_6
+
+Tharun S
+TamilMani B
+Trilochan V
+Jagasree K V
+Surendar Hariprasad P
+Yogesh S
+
+Team TechDevs_6 (Smart India Hackathon 2026, Team ID 178601),
+R M K College of Engineering and Technology.
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party material
+--------------------
+
+The material below is not covered by the licence above. It keeps its own terms.
+
+* lib/data/talukaMap.ts contains information from Indian Village Boundaries by
+  DataMeet (https://github.com/datameet/indian_village_boundaries), which is
+  made available here under the Open Database License (ODbL):
+  https://opendatacommons.org/licenses/odbl/1-0/
+
+* public/leaflet/ holds the marker images of Leaflet, Copyright (c) 2010-2023,
+  Volodymyr Agafonkin, Copyright (c) 2010-2011, CloudMade, under the BSD
+  2-Clause License. The full text is in public/leaflet/LICENSE.txt.
+
+* android/gradlew, android/gradlew.bat and android/gradle/wrapper/ are the
+  Gradle wrapper, Copyright 2015-2021 the original authors, under the Apache
+  License, Version 2.0, as their own headers say.
+
+* public/emblem.svg is the State Emblem of India. Its use is governed by the
+  State Emblem of India (Prohibition of Improper Use) Act, 2005. No right to
+  use it is given here.
+
+* lib/data/official/rhs.json holds official statistics published on the Open
+  Government Data Platform India (https://www.data.gov.in), whose terms apply.
+
+* The course reports docs/NalamMesh_PD_Lab_III_Report.docx and .pdf,
+  docs/NalamMesh_Project_Report.pdf and docs/NalamMesh_Project_Report_Team2.pdf
+  have authors besides the copyright holders above, and contain documents and
+  logos of the college. They are not licensed here.

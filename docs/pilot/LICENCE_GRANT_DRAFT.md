@@ -1,6 +1,8 @@
-# DRAFT — licence to the Public Health Department for a NalamMesh pilot
+# SUPERSEDED — draft licence to the Public Health Department for a NalamMesh pilot
 
-> **Not in force.** This is a draft for the copyright holders to discuss, amend and sign, ideally after a lawyer has reviewed it. Until it is signed by all of them and countersigned for the department, the repository's [`LICENSE`](../../LICENSE) — all rights reserved — is the only licence, and it does not permit deployment. This draft does not change `LICENSE`.
+> **Superseded on 24 December 2026. Do not sign this.** NalamMesh is now released under the [Apache License 2.0](../../LICENSE), which already lets the department install, run, modify and audit it, in the pilot and beyond. No separate licence is needed.
+>
+> This draft was never signed and never in force. It is kept for the record, and its text below is as it was drafted. The parts that are not about a licence (data, responsibility for clinical use, support: clauses 4 to 6) are not covered by the Apache License; if the department wants them in writing, they belong in the agreement for the pilot. Every approval in [`PILOT_PROPOSAL.md`](./PILOT_PROPOSAL.md) §5 is still required.
 
 **Between**
 

@@ -18,13 +18,13 @@ We are not asking for a district-wide rollout. We ask the department to:
 2. **Approve the budget** below for that chain.
 3. **Start the approvals** only the department can obtain: clinical committee review of the triage rules, ethics committee approval of the validation protocol, CDSCO's view on the triage function, a CERT-In-empanelled security audit, and government hosting.
 
-The pilot measures, on real patients, how safe the triage is and whether referrals are acknowledged and prepared faster. Whether NalamMesh goes any further is then the department's decision, on those results. The proposal, the validation protocol and a draft licence to the department are attached.
+The pilot measures, on real patients, how safe the triage is and whether referrals are acknowledged and prepared faster. Whether NalamMesh goes any further is then the department's decision, on those results. The proposal and the validation protocol are attached. The software is open source under the Apache License 2.0, so the department needs no separate licence to use it; the approvals in point 3 are still required.
 
 Yours faithfully,
 [Names of the team members signing]
 [Contact]
 
-Enclosures: `PILOT_PROPOSAL.md`, `VALIDATION_PROTOCOL.md`, `LICENCE_GRANT_DRAFT.md`
+Enclosures: `PILOT_PROPOSAL.md`, `VALIDATION_PROTOCOL.md`
 
 ---
 
@@ -49,4 +49,4 @@ Quantities are worked out from the chain the department chooses. Amounts are fil
 | 13 | Contingency | A share of the total the department sets | [ ] | [ ] |
 | | **Total** | | | **[ ]** |
 
-**Not charged:** the software itself, under the licence in `LICENCE_GRANT_DRAFT.md` once signed, and the team's development and support time for the pilot unless the department decides otherwise.
+**Not charged:** the software itself, which is open source under the Apache License 2.0, and the team's development and support time for the pilot unless the department decides otherwise.

@@ -1,6 +1,6 @@
 # NalamMesh — production readiness and government handover
 
-*Status as of 23 December 2026. Read this before NalamMesh is used for any real patient.*
+*Status as of 24 December 2026. Read this before NalamMesh is used for any real patient.*
 
 ## 1. Where it stands
 
@@ -10,15 +10,15 @@ needs from software: authenticated and audited access to records, a production
 mode with no demonstration data, durable server state, offline operation
 verified in a browser, and accessibility and dependency checks in CI. What
 remains are approvals and operational arrangements that no code change can
-supply: a licence from the team, clinical validation of the triage engine, the
+supply: clinical validation of the triage engine, the
 regulator's view of it, an empanelled security audit, government hosting,
 ABDM certification, and a language-cell review of the draft Hindi and Marathi
 staff-screen text. Section 3 lists each one, with who owns it.
 
 **The next step is a supervised pilot on one referral chain, not a wider
 rollout.** The proposal, the validation protocol that measures triage safety
-and referral times, a request to a department sponsor with the budget lines,
-and a draft licence for the team to sign are in [`docs/pilot/`](./pilot/).
+and referral times, and a request to a department sponsor with the budget lines
+are in [`docs/pilot/`](./pilot/).
 
 ## 2. What the software enforces now
 
@@ -60,9 +60,9 @@ unless marked otherwise. `verify:postgres` needs a PostgreSQL database
 | Unanswered emergencies | The relay escalates an Emergency not acknowledged in 10 minutes whether or not any app is open, and texts the District Health Officer where a message service is set (`server/relay/alerts.ts`); the text does not name the patient | `verify:escalation` |
 | Edits reach every device | A record changed after registration (consent, a clinician's triage, a follow-up visit) reaches every device that holds it; an older copy from an offline phone never replaces a newer one | `verify:relay`, `verify:consent`, `check:production` |
 | District configuration | The department, state, district, programme, nodal officer, address and facility list come from one file, `config/district.json`. `npm run build` and the Android and iOS builds check it first and stop on a broken file; a district with its own facilities builds and starts ([`DEPLOYING_A_DISTRICT.md`](./DEPLOYING_A_DISTRICT.md)) | `verify:district-config`, `verify:other-district`; the build's `prebuild` step |
-| Hindi and Marathi (draft) | Every screen is in English, Hindi and Marathi, each sentence written once with its three languages side by side; the policy pages are in English only. **All of the Hindi and Marathi is an unreviewed draft** (`lib/translationReview.ts`), and staff who read the app in either are told so on every screen, and again beside the danger signs, until a review is recorded there. The check proves that no text lacks a language and that each language carries the same names and numbers; it says nothing about whether a translation is right | `verify:translations` (prints how many texts there are), `verify:draft-notice`, `check:ui` |
+| Hindi and Marathi (draft) | Every screen is in English, Hindi and Marathi, each sentence written once with its three languages side by side; the policy pages, except the copyright policy, are in English only. **All of the Hindi and Marathi is an unreviewed draft** (`lib/translationReview.ts`), and staff who read the app in either are told so on every screen, and again beside the danger signs, until a review is recorded there. The check proves that no text lacks a language and that each language carries the same names and numbers; it says nothing about whether a translation is right | `verify:translations` (prints how many texts there are), `verify:draft-notice`, `check:ui` |
 | Assistant | Phone, Aadhaar and ABHA numbers removed before a question leaves the device, and again on the server; rate limits; answers only NalamMesh and rural public health; a self-hosted model keeps questions in-house | `verify:chat-redaction`, `verify:chat-guard`, `verify:chat-scope`, `verify:chat-safety` |
-| Accessibility floor | No axe-core WCAG 2.1 A/AA violation on 42 pages and tabs, signed in per role, on the records lock screen, and on the triage slip, pre-arrival board, command centre, audit trail and restore offer with real data; `<html lang>` follows the chosen language, and the policy pages, which are in English only, are marked `lang="en"` | `check:a11y`, `check:production` (browser), `check:ui` |
+| Accessibility floor | No axe-core WCAG 2.1 A/AA violation on 42 pages and tabs, signed in per role, on the records lock screen, and on the triage slip, pre-arrival board, command centre, audit trail and restore offer with real data; `<html lang>` follows the chosen language, and the policy pages that are in English only are marked `lang="en"` | `check:a11y`, `check:production` (browser), `check:ui` |
 | Dependencies | No known vulnerability in production npm dependencies or the Python services | `npm audit`, `pip-audit` |
 | Wristbands | QR codes decode to the patient's id | `verify:qr` |
 
@@ -70,14 +70,13 @@ unless marked otherwise. `verify:postgres` needs a PostgreSQL database
 
 Numbered in the order they block. None of these can be closed by changing code.
 
-1. **Licence (the team).** [`LICENSE`](../LICENSE) reserves all rights: the
-   department cannot lawfully deploy, host or modify the software today. The
-   team must grant a written licence to the department, or release it under an
-   open-source licence (the Government of India's policy on adopting open-source
-   software prefers this for e-governance). A draft pilot licence for the team
-   to amend and sign is in
-   [`docs/pilot/LICENCE_GRANT_DRAFT.md`](./pilot/LICENCE_GRANT_DRAFT.md); it
-   changes nothing until signed.
+1. **Licence (the team): done.** The software is released under the
+   [Apache License 2.0](../LICENSE), so the department may deploy, host and
+   modify it without a separate licence. The licence is not an approval: it
+   gives no warranty, and everything below is still required. It does not cover
+   the NalamMesh name and logo, or the third-party material listed in
+   [`NOTICE`](../NOTICE). The earlier
+   [draft pilot licence](./pilot/LICENCE_GRANT_DRAFT.md) is superseded.
 2. **Clinical validation of triage (department, with clinicians).** The
    on-device model is trained on a *synthetic* dataset, and the danger-sign
    thresholds come from IPHS and protocol documents but have not been reviewed
