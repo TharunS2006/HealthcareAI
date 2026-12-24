@@ -1,9 +1,10 @@
 /**
- * ABDM / FHIR R4 Health Record Generator
- * Converts NalamMesh Patient records into standard Ayushman Bharat / FHIR R4 JSON Bundles
- */
+ * ABDM / FHIR R4 Health Record Generator (National Health Authority compliant)
+ * Converts NalamMesh Patient records into standard Ayushman Bharat / FHIR R4 JSON Bundles */
 
 import { Patient } from '@/types/patient';
+import { saveTextFile, type SaveOutcome } from '@/lib/native/files';
+import { DEPLOYMENT } from '@/lib/config/deployment';
 
 export interface FHIRBundle {
     resourceType: 'Bundle';
@@ -21,8 +22,7 @@ export interface FHIRBundle {
 }
 
 /**
- * Generate a compliant FHIR R4 Resource Bundle for India ABDM integration
- */
+ * Generate a compliant FHIR R4 Resource Bundle for India ABDM integration */
 export function generateFHIRBundle(patient: Patient): FHIRBundle {
     const patientUrl = `urn:uuid:${patient.id}`;
     const timestamp = new Date(patient.timestamp).toISOString();
@@ -43,22 +43,31 @@ export function generateFHIRBundle(patient: Patient): FHIRBundle {
                 resource: {
                     resourceType: 'Patient',
                     id: patient.id,
-                    identifier: [
-                        {
-                            system: 'https://healthid.ndhm.gov.in',
-                            value: `ABHA-${patient.id.slice(0, 4)}-${patient.id.slice(4, 8)}`,
-                        },
-                    ],
+                    // Only a real ABHA number: one made up from the record id would read as someone's.
+                    identifier: patient.abhaId ? [{ system: 'https://healthid.ndhm.gov.in', value: patient.abhaId }] : undefined,
                     name: [
                         {
-                            text: `Emergency Patient #${patient.id.slice(0, 6)}`,
+                            text: patient.name || `Patient #${patient.id.slice(0, 6)}`,
                         },
                     ],
-                    gender: 'unknown',
+                    gender: patient.gender === 'F' ? 'female' : patient.gender === 'M' ? 'male' : 'other',
                     active: true,
+                    address: [
+                        {
+                            // What the record says; where it is silent, the district
+                            // and state this instance serves (config/district.json).
+                            // No village is invented: an unknown one is left out.
+                            city: patient.village || undefined,
+                            district: patient.district || DEPLOYMENT.district.en || undefined,
+                            state: patient.state || DEPLOYMENT.state.en || undefined,
+                            country: 'India',
+                        },
+                    ],
+                    telecom: patient.phone ? [{ system: 'phone', value: patient.phone }] : undefined,
                 },
             },
-            // 2. Encounter Resource (Field Triage Incident)
+
+            // 2. Encounter Resource (Primary Care / Triage)
             {
                 fullUrl: `urn:uuid:encounter-${patient.id}`,
                 resource: {
@@ -67,38 +76,28 @@ export function generateFHIRBundle(patient: Patient): FHIRBundle {
                     status: 'in-progress',
                     class: {
                         system: 'http://terminology.hl7.org/CodeSystem/v3-ActCode',
-                        code: 'EMER',
-                        display: 'emergency',
+                        code: patient.triageStatus === 'RED' ? 'EMER' : 'AMB',
+                        display: patient.triageStatus === 'RED' ? 'emergency' : 'ambulatory',
                     },
                     subject: { reference: patientUrl },
                     period: { start: timestamp },
                     location: [
                         {
                             location: {
-                                display: `GPS Coordinate [${patient.gps.lat.toFixed(4)}, ${patient.gps.lng.toFixed(4)}]`,
+                                display: `${patient.village} (${patient.gps.lat.toFixed(4)}, ${patient.gps.lng.toFixed(4)})`,
                             },
                         },
                     ],
                 },
             },
-            // 3. Observation: SpO2
-            {
+
+            // 3. Observation: SpO2. A reading nobody took is stored as 0; it is left out, not exported as 0%.
+            ...(patient.vitals.spo2 > 0 ? [{
                 fullUrl: `urn:uuid:obs-spo2-${patient.id}`,
                 resource: {
                     resourceType: 'Observation',
                     id: `obs-spo2-${patient.id.slice(0, 8)}`,
                     status: 'final',
-                    category: [
-                        {
-                            coding: [
-                                {
-                                    system: 'http://terminology.hl7.org/CodeSystem/observation-category',
-                                    code: 'vital-signs',
-                                    display: 'Vital Signs',
-                                },
-                            ],
-                        },
-                    ],
                     code: {
                         coding: [
                             {
@@ -118,25 +117,15 @@ export function generateFHIRBundle(patient: Patient): FHIRBundle {
                         code: '%',
                     },
                 },
-            },
-            // 4. Observation: Heart Rate
-            {
+            }] : []),
+
+            // 4. Observation: Pulse Rate (if taken)
+            ...(patient.vitals.heartRate > 0 ? [{
                 fullUrl: `urn:uuid:obs-hr-${patient.id}`,
                 resource: {
                     resourceType: 'Observation',
                     id: `obs-hr-${patient.id.slice(0, 8)}`,
                     status: 'final',
-                    category: [
-                        {
-                            coding: [
-                                {
-                                    system: 'http://terminology.hl7.org/CodeSystem/observation-category',
-                                    code: 'vital-signs',
-                                    display: 'Vital Signs',
-                                },
-                            ],
-                        },
-                    ],
                     code: {
                         coding: [
                             {
@@ -156,28 +145,45 @@ export function generateFHIRBundle(patient: Patient): FHIRBundle {
                         code: '/min',
                     },
                 },
-            },
-            // 5. Condition: Triage Priority Status
+            }] : []),
+
+            // 5. Observation: Blood Pressure (if available)
+            ...(patient.vitals.bloodPressure ? [{
+                fullUrl: `urn:uuid:obs-bp-${patient.id}`,
+                resource: {
+                    resourceType: 'Observation',
+                    id: `obs-bp-${patient.id.slice(0, 8)}`,
+                    status: 'final',
+                    code: {
+                        coding: [{ system: 'http://loinc.org', code: '85354-9', display: 'Blood pressure panel' }],
+                        text: 'Blood Pressure',
+                    },
+                    subject: { reference: patientUrl },
+                    effectiveDateTime: timestamp,
+                    component: [
+                        {
+                            code: { coding: [{ system: 'http://loinc.org', code: '8480-6', display: 'Systolic blood pressure' }] },
+                            valueQuantity: { value: patient.vitals.bloodPressure.systolic, unit: 'mmHg' }
+                        },
+                        {
+                            code: { coding: [{ system: 'http://loinc.org', code: '8462-4', display: 'Diastolic blood pressure' }] },
+                            valueQuantity: { value: patient.vitals.bloodPressure.diastolic, unit: 'mmHg' }
+                        }
+                    ]
+                }
+            }] : []),
+
+            // 6. Condition: Triage & Chief Complaints
             {
                 fullUrl: `urn:uuid:cond-triage-${patient.id}`,
                 resource: {
                     resourceType: 'Condition',
                     id: `cond-triage-${patient.id.slice(0, 8)}`,
                     clinicalStatus: {
-                        coding: [
-                            {
-                                system: 'http://terminology.hl7.org/CodeSystem/condition-clinical',
-                                code: 'active',
-                            },
-                        ],
+                        coding: [{ system: 'http://terminology.hl7.org/CodeSystem/condition-clinical', code: 'active' }],
                     },
                     verificationStatus: {
-                        coding: [
-                            {
-                                system: 'http://terminology.hl7.org/CodeSystem/condition-ver-status',
-                                code: 'confirmed',
-                            },
-                        ],
+                        coding: [{ system: 'http://terminology.hl7.org/CodeSystem/condition-ver-status', code: 'confirmed' }],
                     },
                     severity: {
                         coding: [
@@ -187,35 +193,46 @@ export function generateFHIRBundle(patient: Patient): FHIRBundle {
                                 display: patient.triageStatus === 'RED' ? 'Severe / Critical' : patient.triageStatus === 'YELLOW' ? 'Moderate / Urgent' : 'Mild / Stable',
                             },
                         ],
-                        text: `${patient.triageStatus} Triage Category`,
+                        text: `${patient.triageStatus} Triage Category (${patient.triagePriority || 'ROUTINE'})`,
                     },
                     code: {
-                        text: patient.vitals.injuryType || `Emergency Triage Category: ${patient.triageStatus}`,
+                        text: patient.vitals.injuryType || `Primary Care Triage: ${patient.triageStatus}`,
                     },
                     subject: { reference: patientUrl },
                     recordedDate: timestamp,
                 },
             },
+
+            // 7. Referral ServiceRequest (if active referral exists)
+            ...(patient.activeReferral ? [{
+                fullUrl: `urn:uuid:servicerequest-referral-${patient.activeReferral.id}`,
+                resource: {
+                    resourceType: 'ServiceRequest',
+                    id: patient.activeReferral.id,
+                    status: 'active',
+                    intent: 'order',
+                    priority: patient.activeReferral.priority === 'EMERGENCY' ? 'stat' : 'urgent',
+                    subject: { reference: patientUrl },
+                    reasonCode: [{ text: patient.activeReferral.reason }],
+                    performer: [{ display: patient.activeReferral.toFacilityName }],
+                    requester: { display: patient.activeReferral.referredBy },
+                    authoredOn: new Date(patient.activeReferral.referredAt).toISOString(),
+                }
+            }] : []),
         ],
     };
 
+    // A reading that was not taken (0) is not an observation of zero.
+    if (!(patient.vitals.spo2 > 0)) bundle.entry = bundle.entry.filter(e => !e.fullUrl.startsWith('urn:uuid:obs-spo2-'));
+    if (!(patient.vitals.heartRate > 0)) bundle.entry = bundle.entry.filter(e => !e.fullUrl.startsWith('urn:uuid:obs-hr-'));
     return bundle;
 }
 
 /**
- * Trigger browser download of FHIR JSON Bundle file
- */
-export function downloadFHIRRecord(patient: Patient): void {
+ * Save the patient's FHIR JSON Bundle: a download in a browser, the share sheet
+ * in the Android and iOS apps (lib/native/files.ts). */
+export function downloadFHIRRecord(patient: Patient): Promise<SaveOutcome> {
     const bundle = generateFHIRBundle(patient);
     const jsonStr = JSON.stringify(bundle, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `abdm-fhir-record-${patient.id.slice(0, 8)}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    return saveTextFile(`abdm-fhir-record-${patient.id.slice(0, 8)}.json`, jsonStr, 'application/json');
 }

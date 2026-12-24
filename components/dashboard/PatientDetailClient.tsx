@@ -1,311 +1,273 @@
 /**
- * Patient Detail View — Client Component
+ * One patient's record: how they were when last registered, everything
+ * recorded since, their referrals, and who they are.
+ *
+ * The id comes from the address: /record?id=… for any patient, or
+ * /dashboard/<id> for the few pages made at build time. Only the first works
+ * for a patient registered while the app is running, because the site is
+ * exported as files (`output: 'export'`).
  */
 
 'use client';
 
-import { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
-import { motion } from 'framer-motion';
-import { Patient } from '@/types/patient';
-import { getPatient } from '@/lib/db';
-import { usePatientStore } from '@/stores/patientStore';
-import Sidebar from '@/components/shared/Sidebar';
+import { useEffect, useState, type ReactNode } from 'react';
+import Link from 'next/link';
+import { useParams, useSearchParams } from 'next/navigation';
+import FromTo from '@/components/referrals/FromTo';
+import { stateNote } from '@/components/referrals/ReferralState';
+import { consentSummary } from '@/components/shared/DataConsentFields';
+import ExportRecord from '@/components/shared/ExportRecord';
 import QRWristband from '@/components/shared/QRWristband';
-import { getRecommendedHospital, getResourceChecklist } from '@/lib/data/hospitals';
-import toast from 'react-hot-toast';
+import Readings from '@/components/shared/Readings';
+import RecordConsent from '@/components/shared/RecordConsent';
+import Dialog from '@/components/ui/Dialog';
+import { Empty, Facts, Page, PageHead, Section } from '@/components/ui/Page';
+import { Tag, TriageTag } from '@/components/ui/Tag';
+import { patientTimeline } from '@/lib/analytics/patientTimeline';
+import { can, canAccessRoute, isDistrictWide, ROLE_HOME } from '@/lib/auth/permissions';
+import { useSession } from '@/lib/auth/session';
+import { riskName } from '@/lib/care/riskNames';
+import { consentStatus } from '@/lib/consent/dataConsent';
+import { facilityById, useFacilities } from '@/lib/facilities/directory';
+import { getPatient } from '@/lib/db';
+import { useSay } from '@/lib/hooks/useSay';
+import { statusWord } from '@/lib/referrals/words';
+import { centreLabel } from '@/lib/utils/facilityName';
+import { recordNumber } from '@/lib/utils/recordNumber';
+import { clockTime, dateTime, fullDate } from '@/lib/utils/time';
+import { useFacilityStore } from '@/stores/facilityStore';
+import { useLanguageStore } from '@/stores/languageStore';
+import { usePatientStore } from '@/stores/patientStore';
+import { useReferralStore } from '@/stores/referralStore';
+import type { Patient } from '@/types/patient';
 
 export default function PatientDetailClient() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
     const params = useParams();
-    const router = useRouter();
-    const { patients } = usePatientStore();
+    const searchParams = useSearchParams();
+    const session = useSession();
+    const { patients, loadPatients } = usePatientStore();
+    const referrals = useReferralStore(s => s.referrals);
+    const diagnostics = useFacilityStore(s => s.diagnostics);
+    const facilities = useFacilities();
+    const loadFacilityData = useFacilityStore(s => s.loadAll);
     const [patient, setPatient] = useState<Patient | null>(null);
-    const [showQR, setShowQR] = useState(false);
+    const [status, setStatus] = useState<'loading' | 'found' | 'not-found'>('loading');
+    const [dialog, setDialog] = useState<'wristband' | 'export' | 'consent' | null>(null);
+    const home = session ? ROLE_HOME[session.role] : '/';
+    const patientId = (params?.id as string | undefined) || searchParams.get('id') || '';
+
+    // Opened by its address, the page has no records in memory yet.
+    useEffect(() => {
+        if (patients.length === 0) void loadPatients();
+    }, [patients.length, loadPatients]);
+    useEffect(() => {
+        void loadFacilityData();
+    }, [loadFacilityData]);
 
     useEffect(() => {
-        const id = params?.id as string;
-        if (!id) return;
-
-        // Try from store first (faster), then from DB
-        const fromStore = patients.find(p => p.id === id);
-        if (fromStore) {
-            setPatient(fromStore);
-        } else {
-            getPatient(id).then(p => {
-                if (p) setPatient(p);
-            });
+        let current = true;
+        if (!patientId) {
+            setStatus('not-found');
+            return;
         }
-    }, [params?.id, patients]);
+        const loaded = patients.find(p => p.id === patientId);
+        if (loaded) {
+            setPatient(loaded);
+            setStatus('found');
+            return;
+        }
+        setStatus('loading');
+        getPatient(patientId)
+            .then(p => {
+                if (!current) return;
+                if (p) setPatient(p);
+                setStatus(p ? 'found' : 'not-found');
+            })
+            .catch(() => {
+                if (current) setStatus('not-found');
+            });
+        return () => {
+            current = false;
+        };
+    }, [patientId, patients]);
+
+    if (status === 'loading' || (!patient && status !== 'not-found')) {
+        return <Page><p role="status" className="text-ink-2">{say('Loading.', 'लोड हो रहा है।', 'लोड होत आहे.')}</p></Page>;
+    }
 
     if (!patient) {
         return (
-            <div className="flex bg-bg-page min-h-screen font-sans text-txt-primary">
-                <Sidebar />
-                <main className="flex-1 md:ml-64 p-8 flex items-center justify-center">
-                    <div className="text-center space-y-4">
-                        <div className="w-16 h-16 border-4 border-teal-accent border-t-transparent rounded-full animate-spin mx-auto" />
-                        <p className="text-txt-secondary">Loading patient record...</p>
+            <Page>
+                <PageHead title={say('Record not found', 'रिकॉर्ड नहीं मिला', 'नोंद आढळली नाही')} />
+                <div className="box max-w-[48rem] space-y-4 p-5">
+                    <p>
+                        {patientId
+                            ? say(`No record numbered ${patientId} on this device. Records made on other devices are received when both are online.`, `इस डिवाइस पर ${patientId} नंबर का रिकॉर्ड नहीं है। दूसरे डिवाइस के रिकॉर्ड दोनों के ऑनलाइन होने पर मिलते हैं।`, `या उपकरणावर ${patientId} क्रमांकाची नोंद नाही. इतर उपकरणांवरील नोंदी दोन्ही ऑनलाइन असताना मिळतात.`)
+                            : say('No patient number in the address.', 'पते में मरीज़ का नंबर नहीं है।', 'पत्त्यात रुग्णाचा क्रमांक नाही.')}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                        <Link href={home} className="btn btn-primary">{say('My work', 'मेरा काम', 'माझे काम')}</Link>
+                        {canAccessRoute(session?.role ?? null, '/opd') && <Link href="/opd" className="btn">{say('OPD registration', 'ओपीडी पंजीकरण', 'ओपीडी नोंदणी')}</Link>}
                     </div>
-                </main>
-            </div>
+                </div>
+            </Page>
         );
     }
 
-    const hospital = getRecommendedHospital(patient.triageStatus);
-    const checklist = getResourceChecklist(patient.vitals.injuryType);
+    // A patient belongs to the centre that registered them, and to any centre a
+    // referral has taken them to or from. Everyone else is refused: a link to a
+    // record is not a way round that.
+    const patientReferrals = referrals
+        .filter(r => r.patientId === patient.id)
+        .sort((a, b) => new Date(b.referredAt).getTime() - new Date(a.referredAt).getTime());
+    const involved = new Set<string>([
+        ...(patient.registeredAtFacilityId ? [patient.registeredAtFacilityId] : []),
+        ...patientReferrals.flatMap(r => [r.fromFacilityId, r.toFacilityId]),
+        ...(patient.visits ?? []).map(v => v.facilityId),
+    ]);
+    if (!isDistrictWide(session?.role ?? null) && !(session?.facilityId && involved.has(session.facilityId))) {
+        const mine = session?.facilityId ? centreLabel(session.facilityId, session.facilityName ?? '', language) : say('this facility', 'इस केंद्र', 'या संस्थे');
+        return (
+            <Page>
+                <PageHead title={say('Access not permitted', 'पहुँच की अनुमति नहीं', 'प्रवेशास परवानगी नाही')} />
+                <div className="box max-w-[48rem] space-y-4 p-5">
+                    <p>{say(
+                        `Records are open to the facilities treating the patient and to district officers. This patient is not registered at ${mine}, or referred to or from it.`,
+                        `रिकॉर्ड इलाज करने वाले केंद्रों और जिला अधिकारियों के लिए खुला है। यह मरीज़ ${mine} पर पंजीकृत नहीं है, और न वहाँ से या वहाँ रेफर हुआ है।`,
+                        `नोंद उपचार करणाऱ्या संस्था व जिल्हा अधिकाऱ्यांसाठी खुली आहे. हा रुग्ण ${mine} येथे नोंदणीकृत नाही, आणि तेथून किंवा तेथे संदर्भित झालेला नाही.`
+                    )}</p>
+                    <Link href={home} className="btn btn-primary">{say('My work', 'मेरा काम', 'माझे काम')}</Link>
+                </div>
+            </Page>
+        );
+    }
 
-    const statusColors = {
-        RED: { bg: 'bg-red-50', border: 'border-red-500', text: 'text-red-700', badge: 'bg-red-100 text-red-800' },
-        YELLOW: { bg: 'bg-yellow-50', border: 'border-yellow-500', text: 'text-yellow-700', badge: 'bg-yellow-100 text-yellow-800' },
-        GREEN: { bg: 'bg-green-50', border: 'border-green-500', text: 'text-green-700', badge: 'bg-green-100 text-green-800' },
-    };
-    const colors = statusColors[patient.triageStatus];
-
-    // Patient journey timeline
-    const triageTime = new Date(patient.timestamp);
-    const isTransportComplete = patient.transportStatus === 'COMPLETED';
-
-    const timelineIcons = [
-        <svg key="triage" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" /></svg>,
-        <svg key="ai" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" /></svg>,
-        <svg key="sync" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.14 0M1.394 9.393c5.857-5.858 15.355-5.858 21.213 0" /></svg>,
-        <svg key="transport" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10l2 2h6l2-2zm0 0l2 2h2a1 1 0 001-1v-5a1 1 0 00-.29-.71l-3-3A1 1 0 0014 9h-1m-6 8h.01M17 16h.01" /></svg>,
-        <svg key="hospital" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg>,
-    ];
-
-    const timeline = [
-        { time: triageTime, action: 'Patient triaged at field station', actor: 'Triage Medic', icon: timelineIcons[0], status: 'complete' },
-        { time: new Date(triageTime.getTime() + 60_000), action: 'On-device analysis completed — Priority assigned', actor: 'NalamMesh Engine', icon: timelineIcons[1], status: 'complete' },
-        { time: new Date(triageTime.getTime() + 120_000), action: 'Record synced via mesh network', actor: 'Mesh Network', icon: timelineIcons[2], status: patient.isSynced ? 'complete' : 'pending' },
-        { time: new Date(triageTime.getTime() + 180_000), action: `Transport assigned → ${hospital.name}`, actor: 'Command Center', icon: timelineIcons[3], status: isTransportComplete ? 'complete' : (patient.triageStatus === 'GREEN' ? 'pending' : 'active') },
-        { time: new Date(triageTime.getTime() + 900_000), action: isTransportComplete ? `Handover complete → Admitted to ${hospital.name}` : 'Hospital handover & ER admission', actor: hospital.name, icon: timelineIcons[4], status: isTransportComplete ? 'complete' : 'pending' },
-    ];
+    const sex = patient.gender === 'F' ? say('female', 'महिला', 'स्त्री') : patient.gender === 'M' ? say('male', 'पुरुष', 'पुरुष') : say('other', 'अन्य', 'इतर');
+    const timeline = patientTimeline(patient, referrals, diagnostics, language).reverse();
+    const days = [...new Set(timeline.map(event => event.at.toDateString()))].map(day => timeline.filter(event => event.at.toDateString() === day));
+    const registeredAt = facilityById(patient.registeredAtFacilityId, facilities);
+    const risks = patient.highRiskFlags ?? [];
+    const consent = consentStatus(patient);
+    const due = risks.filter(flag => flag.nextFollowUpDate);
+    const complaint = patient.vitals?.injuryType && patient.vitals.injuryType !== 'Not recorded' ? patient.vitals.injuryType : '';
 
     return (
-        <div className="flex bg-bg-page min-h-screen font-sans text-txt-primary">
-            <Sidebar />
+        <Page>
+            <PageHead
+                title={<>{patient.name}<span className="font-normal text-ink-2">, {patient.age}, {sex}</span> <TriageTag level={patient.triageStatus} className="ml-1 align-middle" /></>}
+            >
+                <button type="button" onClick={() => setDialog('wristband')} className="btn">{say('Wristband', 'रिस्टबैंड', 'मनगटपट्टी')}</button>
+                <button type="button" onClick={() => setDialog('export')} className="btn">{say('Export', 'निर्यात', 'निर्यात')}</button>
+            </PageHead>
 
-            <main className="flex-1 md:ml-64 p-4 md:p-8 overflow-y-auto h-screen relative">
-                <div className="absolute top-0 right-0 w-96 h-96 bg-teal-accent/5 rounded-full blur-3xl -z-10" />
-
-                <div className="max-w-5xl mx-auto">
-                    {/* Back Button & Header */}
-                    <div className="flex items-center gap-4 mb-6">
-                        <button
-                            onClick={() => router.push('/dashboard')}
-                            className="p-2 bg-white border border-border-subtle rounded-xl hover:bg-gray-50 transition-colors"
-                        >
-                            <svg className="w-5 h-5 text-txt-secondary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                            </svg>
-                        </button>
-                        <div className="flex-1">
-                            <h1 className="text-2xl font-bold text-emerald-deep">Patient #{patient.id.slice(0, 6)}</h1>
-                            <p className="text-sm text-txt-secondary">
-                                Registered: {new Date(patient.timestamp).toLocaleString()}
-                            </p>
-                        </div>
-                        <span className={`px-4 py-2 rounded-full text-sm font-bold ${colors.badge}`}>
-                            {patient.triageStatus} PRIORITY
-                        </span>
-                    </div>
-
-                    <div className="grid lg:grid-cols-3 gap-6">
-                        {/* Column 1-2: Patient Details */}
-                        <div className="lg:col-span-2 space-y-6">
-                            {/* Vitals Card */}
-                            <motion.div
-                                initial={{ opacity: 0, y: 20 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                className={`surface-card p-6 border-t-4 ${colors.border}`}
-                            >
-                                <h2 className="text-lg font-bold text-emerald-deep mb-4">Vital Signs</h2>
-                                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                                    <div className="bg-gray-50 p-4 rounded-xl text-center">
-                                        <span className="text-xs font-bold text-txt-muted uppercase block">SpO2</span>
-                                        <span className={`text-3xl font-bold font-mono ${patient.vitals.spo2 < 90 ? 'text-status-red' : 'text-emerald-deep'}`}>
-                                            {patient.vitals.spo2}%
-                                        </span>
-                                    </div>
-                                    <div className="bg-gray-50 p-4 rounded-xl text-center">
-                                        <span className="text-xs font-bold text-txt-muted uppercase block">Pulse</span>
-                                        <span className={`text-3xl font-bold font-mono ${patient.vitals.heartRate > 120 ? 'text-status-red' : 'text-emerald-deep'}`}>
-                                            {patient.vitals.heartRate}
-                                        </span>
-                                    </div>
-                                    <div className="bg-gray-50 p-4 rounded-xl text-center">
-                                        <span className="text-xs font-bold text-txt-muted uppercase block">Blood Pressure</span>
-                                        <span className="text-3xl font-bold font-mono text-emerald-deep">
-                                            {patient.vitals.bloodPressure ? `${patient.vitals.bloodPressure.systolic}/${patient.vitals.bloodPressure.diastolic}` : 'N/A'}
-                                        </span>
-                                    </div>
-                                    <div className="bg-gray-50 p-4 rounded-xl text-center flex flex-col justify-center items-center">
-                                        <span className="text-xs font-bold text-txt-muted uppercase block">AVPU</span>
-                                        <span className={`font-bold tracking-tight mt-1 ${
-                                            (patient.vitals.consciousness || '').length > 6 ? 'text-xs md:text-sm font-extrabold' : 'text-2xl'
-                                        } ${
-                                            patient.vitals.consciousness === 'ALERT' ? 'text-emerald-deep' : 'text-status-red'
-                                        }`}>
-                                            {patient.vitals.consciousness || 'N/A'}
-                                        </span>
-                                    </div>
-                                </div>
-                                {patient.vitals.injuryType && (
-                                    <div className="mt-4 p-3 bg-gray-50 rounded-xl">
-                                        <span className="text-xs font-bold text-txt-muted uppercase">Clinical Notes</span>
-                                        <p className="text-sm text-emerald-deep font-medium mt-1">{patient.vitals.injuryType}</p>
-                                    </div>
+            <Section main title={say('Patient details', 'मरीज़ का विवरण', 'रुग्णाचा तपशील')} aside={<span className="tnum">{say('Registration no.', 'पंजीकरण सं.', 'नोंदणी क्र.')} {recordNumber(patient.id)}</span>} className="mb-5">
+                <Facts
+                    className="[--facts:9.5rem] max-sm:[--facts:7.5rem] md:grid md:grid-cols-2 md:[&>div:nth-last-child(2)]:border-b-0"
+                    items={[
+                        [say('Village', 'गाँव', 'गाव'), [patient.village, patient.tehsil].filter(Boolean).join(', ') || say('Not recorded', 'दर्ज नहीं', 'नोंद नाही')],
+                        [say('Phone number', 'फ़ोन नंबर', 'फोन क्रमांक'), patient.phone ? <a key="phone" href={`tel:${patient.phone.replace(/[^\d+]/g, '')}`} className="link tnum">{patient.phone}</a> : say('Not recorded', 'दर्ज नहीं', 'नोंद नाही')],
+                        [say('ABHA number', 'ABHA नंबर', 'ABHA क्रमांक'), patient.abhaId ? <span key="abha" className="tnum">{patient.abhaId}</span> : say('Not recorded', 'दर्ज नहीं', 'नोंद नाही')],
+                        [say('Risk factors', 'जोखिम कारक', 'जोखीम घटक'), [...new Set(risks.map(flag => riskName(flag.type, language)))].join(', ') || say('Nil', 'शून्य', 'नाही')],
+                        [say('Registered by', 'पंजीकरणकर्ता', 'नोंदणी करणारे'), [patient.chw_name, registeredAt && centreLabel(registeredAt.id, registeredAt.name, language)].filter(Boolean).join(', ') || say('Not recorded', 'दर्ज नहीं', 'नोंद नाही')],
+                        [say('Consent', 'सहमति', 'संमती'), patient.dataConsent && consent === 'RECORDED' ? consentSummary(patient.dataConsent, language) : (
+                            <div key="consent" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+                                <span>
+                                    <Tag className="tag-yellow mr-2">{say('Pending', 'लंबित', 'प्रलंबित')}</Tag>
+                                    {consent === 'PENDING' && say('Emergency registration', 'आपातकालीन पंजीकरण', 'आपत्कालीन नोंदणी')}
+                                </span>
+                                {session && can(session.role, 'patient:register') && (
+                                    <button type="button" onClick={() => setDialog('consent')} className="btn btn-sm">{say('Record consent', 'सहमति दर्ज करें', 'संमती नोंदवा')}</button>
                                 )}
-                            </motion.div>
-
-                            {/* Journey Timeline */}
-                            <motion.div
-                                initial={{ opacity: 0, y: 20 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{ delay: 0.1 }}
-                                className="surface-card p-6"
-                            >
-                                <h2 className="text-lg font-bold text-emerald-deep mb-6">Patient Journey Timeline</h2>
-                                <div className="relative">
-                                    {/* Vertical line */}
-                                    <div className="absolute left-[19px] top-0 bottom-0 w-0.5 bg-gradient-to-b from-teal-accent via-emerald-300 to-gray-200" />
-
-                                    <div className="space-y-6">
-                                        {timeline.map((event, i) => (
-                                            <motion.div
-                                                key={i}
-                                                initial={{ opacity: 0, x: -20 }}
-                                                animate={{ opacity: 1, x: 0 }}
-                                                transition={{ delay: 0.2 + i * 0.1 }}
-                                                className="flex items-start gap-4 relative"
-                                            >
-                                                {/* Node */}
-                                                <div className={`w-10 h-10 rounded-full flex items-center justify-center z-10 shrink-0 ${
-                                                    event.status === 'complete' ? 'bg-teal-accent/20 text-teal-700 ring-2 ring-teal-accent' :
-                                                    event.status === 'active' ? 'bg-yellow-100 text-yellow-700 ring-2 ring-yellow-400 animate-pulse' :
-                                                    'bg-gray-100 text-gray-400 ring-2 ring-gray-300'
-                                                }`}>
-                                                    {event.icon}
-                                                </div>
-
-                                                {/* Content */}
-                                                <div className="flex-1 pb-2">
-                                                    <p className={`font-semibold text-sm ${
-                                                        event.status === 'complete' ? 'text-emerald-deep' :
-                                                        event.status === 'active' ? 'text-yellow-700' :
-                                                        'text-txt-muted'
-                                                    }`}>
-                                                        {event.action}
-                                                    </p>
-                                                    <div className="flex items-center gap-3 mt-1">
-                                                        <span className="text-xs text-txt-muted">{event.time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                                                        <span className="text-xs text-txt-muted">•</span>
-                                                        <span className="text-xs text-txt-secondary">{event.actor}</span>
-                                                    </div>
-                                                </div>
-
-                                                {/* Status */}
-                                                <span className={`text-[10px] font-bold uppercase px-2 py-1 rounded-full shrink-0 ${
-                                                    event.status === 'complete' ? 'bg-green-100 text-green-700' :
-                                                    event.status === 'active' ? 'bg-yellow-100 text-yellow-700' :
-                                                    'bg-gray-100 text-gray-500'
-                                                }`}>
-                                                    {event.status}
-                                                </span>
-                                            </motion.div>
-                                        ))}
-                                    </div>
-                                </div>
-                            </motion.div>
-                        </div>
-
-                        {/* Column 3: Actions & Info */}
-                        <div className="space-y-6">
-                            {/* GPS & Location */}
-                            <motion.div
-                                initial={{ opacity: 0, x: 20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                transition={{ delay: 0.2 }}
-                                className="surface-card p-6"
-                            >
-                                <h3 className="text-sm font-bold text-emerald-deep mb-3 uppercase tracking-wide">GPS Location</h3>
-                                <div className="bg-gray-50 p-3 rounded-xl font-mono text-sm text-emerald-deep">
-                                    <div>Lat: {patient.gps.lat.toFixed(6)}</div>
-                                    <div>Lng: {patient.gps.lng.toFixed(6)}</div>
-                                    {patient.gps.accuracy && <div className="text-xs text-txt-muted mt-1">Accuracy: ±{patient.gps.accuracy.toFixed(0)}m</div>}
-                                </div>
-                            </motion.div>
-
-                            {/* Recommended Hospital */}
-                            <motion.div
-                                initial={{ opacity: 0, x: 20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                transition={{ delay: 0.3 }}
-                                className="surface-card p-6"
-                            >
-                                <h3 className="text-sm font-bold text-emerald-deep mb-3 uppercase tracking-wide">Recommended Hospital</h3>
-                                <div className="space-y-2">
-                                    <p className="font-bold text-emerald-deep">{hospital.name}</p>
-                                    <p className="text-xs text-txt-muted">{hospital.location.address}</p>
-                                    <div className="flex gap-3 mt-2">
-                                        <div className="bg-emerald-50 text-emerald-700 px-3 py-2 rounded-lg text-center flex-1">
-                                            <span className="block text-lg font-bold">{hospital.capacity.icu.total - hospital.capacity.icu.occupied}</span>
-                                            <span className="text-[10px] uppercase font-bold">ICU</span>
-                                        </div>
-                                        <div className="bg-blue-50 text-blue-700 px-3 py-2 rounded-lg text-center flex-1">
-                                            <span className="block text-lg font-bold">{hospital.capacity.emergency.total - hospital.capacity.emergency.occupied}</span>
-                                            <span className="text-[10px] uppercase font-bold">ER</span>
-                                        </div>
-                                    </div>
-                                </div>
-                            </motion.div>
-
-                            {/* Resource Checklist */}
-                            <motion.div
-                                initial={{ opacity: 0, x: 20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                transition={{ delay: 0.4 }}
-                                className="surface-card p-6"
-                            >
-                                <h3 className="text-sm font-bold text-emerald-deep mb-3 uppercase tracking-wide">Required Resources</h3>
-                                <ul className="space-y-2">
-                                    {checklist.map((item, i) => (
-                                        <li key={i} className="flex items-start gap-2 text-sm">
-                                            <span className="text-teal-accent mt-0.5">✓</span>
-                                            <span className="text-txt-primary">{item}</span>
-                                        </li>
-                                    ))}
-                                </ul>
-                            </motion.div>
-
-                            {/* Action Buttons */}
-                            <div className="space-y-3">
-                                <button
-                                    onClick={() => setShowQR(!showQR)}
-                                    className="w-full py-3 bg-gradient-to-r from-emerald-deep to-teal-accent text-white font-bold rounded-xl shadow-lg hover:shadow-xl transition-all flex items-center justify-center gap-2"
-                                >
-                                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" /></svg>
-                                    <span>{showQR ? 'Hide QR Wristband' : 'Generate QR Wristband'}</span>
-                                </button>
-
-                                <button
-                                    onClick={() => {
-                                        import('@/lib/fhir').then(m => m.downloadFHIRRecord(patient));
-                                        toast.success('ABDM FHIR R4 Record Exported');
-                                    }}
-                                    className="w-full py-3 bg-white border-2 border-indigo-600 text-indigo-700 font-bold rounded-xl shadow-sm hover:bg-indigo-50 transition-all flex items-center justify-center gap-2"
-                                >
-                                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
-                                    Export ABDM / FHIR R4 JSON
-                                </button>
                             </div>
+                        )],
+                    ]}
+                />
+            </Section>
 
-                            {/* QR Wristband */}
-                            {showQR && <QRWristband patient={patient} />}
-                        </div>
-                    </div>
+            <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_18rem]">
+                <div className="min-w-0 space-y-5">
+                    <Section title={say('Vital signs', 'जाँच के आँकड़े', 'तपासणीचे आकडे')} aside={say(`At registration, ${dateTime(patient.timestamp, language)}`, `पंजीकरण के समय, ${dateTime(patient.timestamp, language)}`, `नोंदणीच्या वेळी, ${dateTime(patient.timestamp, language)}`)}>
+                        <Readings vitals={patient.vitals} age={patient.age} />
+                        {complaint && <p className="mt-3 max-w-text"><strong className="font-semibold text-brand">{say('Chief complaint:', 'मुख्य शिकायत:', 'मुख्य तक्रार:')}</strong> {complaint}</p>}
+                    </Section>
                 </div>
-            </main>
-        </div>
+
+                <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-2 xl:grid-cols-1">
+                    <Section side title={say('Referrals', 'रेफरल', 'संदर्भ सेवा')}>
+                        {patientReferrals.length === 0 ? <Empty>{say('Nil', 'शून्य', 'नाहीत')}</Empty> : (
+                            <ul className="rows text-sm">
+                                {patientReferrals.map(r => ({ r, note: stateNote(r, Date.now(), say, language) })).map(({ r, note }) => (
+                                    <li key={r.id}>
+                                        <FromTo from={centreLabel(r.fromFacilityId, r.fromFacilityName, language)} to={centreLabel(r.toFacilityId, r.toFacilityName, language)} emergency={r.priority === 'EMERGENCY'} />
+                                        <p className="mt-1.5">
+                                            <Link href={`/referrals?id=${encodeURIComponent(r.id)}`} className="link font-medium">{statusWord(r.status, language)}</Link>
+                                            {note.text && <span className={`block ${note.urgent ? 'font-semibold text-red' : ''}`}>{note.text}</span>}
+                                            <span className="block text-ink-2">{say('Referred', 'रेफर', 'संदर्भित')}: {dateTime(r.referredAt, language)}</span>
+                                        </p>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </Section>
+
+                    {due.length > 0 && (
+                        <Section side title={say('Follow-up due', 'फॉलो-अप देय', 'पाठपुरावा देय')}>
+                            <dl className="rows text-sm">
+                                {due.map((flag, i) => (
+                                    <div key={i} className="flex items-baseline justify-between gap-4">
+                                        <dt>{riskName(flag.type, language)}</dt>
+                                        <dd className="tnum shrink-0 font-semibold">{fullDate(flag.nextFollowUpDate, language)}</dd>
+                                    </div>
+                                ))}
+                            </dl>
+                        </Section>
+                    )}
+                </div>
+            </div>
+
+            <Section
+                className="mt-5"
+                title={say('Case history', 'रोग इतिहास', 'रुग्ण इतिहास')}
+                aside={!patient.isSynced && say('Upload to the district service pending', 'जिला सेवा को भेजना बाक़ी', 'जिल्हा सेवेकडे पाठवणे बाकी')}
+            >
+                {timeline.length === 0 ? <Empty>{say('No entries.', 'कोई प्रविष्टि नहीं।', 'नोंदी नाहीत.')}</Empty> : (
+                    <table className="table">
+                        <thead>
+                            <tr>
+                                <th scope="col">{say('Time', 'समय', 'वेळ')}</th>
+                                <th scope="col">{say('Particulars', 'विवरण', 'तपशील')}</th>
+                                <th scope="col" className="max-sm:hidden">{say('Staff', 'कर्मचारी', 'कर्मचारी')}</th>
+                            </tr>
+                        </thead>
+                        {days.map(events => (
+                            <tbody key={events[0].at.toDateString()}>
+                                <tr><th scope="rowgroup" colSpan={3}>{fullDate(events[0].at, language)}</th></tr>
+                                {events.map((event, i) => (
+                                    <tr key={`${event.kind}-${event.at.getTime()}-${i}`}>
+                                        <td className="tnum w-24 whitespace-nowrap text-ink-2">{clockTime(event.at, language)}</td>
+                                        <td>
+                                            <span className={`block font-semibold ${event.alarm ? 'text-red' : ''}`}>{event.title}</span>
+                                            {event.detail && <span className="block text-ink-2">{event.detail}</span>}
+                                            {event.actor && <span className="block text-ink-2 sm:hidden">{event.actor}</span>}
+                                        </td>
+                                        <td className="w-48 text-ink-2 max-sm:hidden">{event.actor}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        ))}
+                    </table>
+                )}
+            </Section>
+
+            {dialog === 'wristband' && (
+                <Dialog title={say('Wristband', 'रिस्टबैंड', 'मनगटपट्टी')} onClose={() => setDialog(null)}>
+                    <QRWristband patient={patient} />
+                </Dialog>
+            )}
+            {dialog === 'export' && <ExportRecord patient={patient} onClose={() => setDialog(null)} />}
+            {dialog === 'consent' && session && <RecordConsent patient={patient} session={session} onSaved={setPatient} onClose={() => setDialog(null)} />}
+        </Page>
     );
 }

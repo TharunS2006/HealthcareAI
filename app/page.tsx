@@ -1,173 +1,207 @@
 /**
- * Landing Page - NalamMesh
- * Entry point for different roles: Triage, Command, Ambulance
+ * Home, set out as a department's portal is: a search for a health facility
+ * with the district's own beside it on a map, the schemes a patient can use,
+ * the links for staff and the documents, and down the side the notices, the
+ * clinic days and the health days.
+ *
+ * It shows no counts of patients or referrals. Those belong to the screens
+ * behind sign-in.
  */
 
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import Logo from '@/components/shared/Logo';
-import { motion } from 'framer-motion';
+import { useRouter } from 'next/navigation';
+import CareRoute from '@/components/public/CareRoute';
+import ClinicDays from '@/components/public/ClinicDays';
+import FacilityMap, { onMap } from '@/components/public/FacilityMap';
+import HealthCalendar from '@/components/public/HealthCalendar';
+import Notices from '@/components/public/Notices';
+import Icon from '@/components/ui/Icon';
+import { Section } from '@/components/ui/Page';
+import { ROLE_HOME } from '@/lib/auth/permissions';
+import { CARE_NEEDS } from '@/lib/data/careNeeds';
+import { DOCUMENTS } from '@/lib/data/documents';
+import { SCHEMES } from '@/lib/data/schemes';
+import { facilitiesInUse, useFacilities } from '@/lib/facilities/directory';
+import { useSay } from '@/lib/hooks/useSay';
+import { STAFF_SERVICES } from '@/lib/nav';
+import { useAuthStore } from '@/stores/authStore';
+import { useFacilityStore } from '@/stores/facilityStore';
+import { useLanguageStore } from '@/stores/languageStore';
+
+const OFTEN = ['delivery', 'vaccination', 'x-ray', 'dialysis', 'malaria'];
 
 export default function Home() {
+    const say = useSay();
+
     return (
-        <main className="min-h-screen bg-bg-page flex flex-col items-center justify-center p-4 sm:p-8 relative overflow-hidden">
-            {/* Subtle geometric background — not the standard radial blob */}
-            <div className="absolute inset-0 -z-10 overflow-hidden">
-                <div className="absolute top-[10%] left-[5%] w-[600px] h-[1px] bg-gradient-to-r from-transparent via-teal-accent/20 to-transparent rotate-[25deg]" />
-                <div className="absolute top-[30%] right-[10%] w-[400px] h-[1px] bg-gradient-to-r from-transparent via-emerald-500/15 to-transparent -rotate-[15deg]" />
-                <div className="absolute bottom-[20%] left-[15%] w-[500px] h-[1px] bg-gradient-to-r from-transparent via-teal-accent/10 to-transparent rotate-[35deg]" />
-            </div>
+        <main className="page space-y-6 lg:space-y-8">
+            {/* A phone reads these in order; a wide screen puts the aside beside the other three. */}
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_19rem] lg:grid-rows-[auto_auto_1fr] lg:gap-x-6 lg:gap-y-8">
+                <FindAFacility />
 
-            {/* Logo / Branding — tighter, less template-like */}
-            <motion.div
-                initial={{ opacity: 0, y: -10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.5 }}
-                className="text-center mb-14 relative z-10"
-            >
-                <Logo size="lg" className="mb-5" />
-                <p className="text-txt-secondary text-base max-w-md mx-auto leading-relaxed">
-                    Offline-first mesh networking for disaster medical coordination.
-                    AI triage, real-time tracking, zero-infrastructure deployment.
-                </p>
-            </motion.div>
+                <aside className="space-y-6 md:max-lg:columns-2 md:max-lg:gap-x-6 lg:col-start-2 lg:row-span-3 lg:row-start-1 [&>*]:break-inside-avoid">
+                    <Section main id="notices" title={say('Notices', 'सूचनाएँ', 'सूचना')}>
+                        <Notices />
+                    </Section>
+                    <Section side id="clinic-days" title={say('Clinic days at PHCs', 'PHC में क्लिनिक के दिन', 'PHC मधील तपासणीचे दिवस')}>
+                        <ClinicDays level="PHC" />
+                    </Section>
+                    <Section side id="health-calendar" title={say('Health calendar', 'स्वास्थ्य कैलेंडर', 'आरोग्य दिनदर्शिका')}>
+                        <HealthCalendar />
+                    </Section>
+                    <Section side id="free-services" title={say('Free of charge', 'नि:शुल्क सेवाएँ', 'मोफत सेवा')}>
+                        <ul className="list-disc space-y-1 pl-4 text-sm marker:text-brand">
+                            <li>{say('OPD consultation', 'ओपीडी परामर्श', 'ओपीडी सल्ला')}</li>
+                            <li>{say('Essential medicines (IPHS list)', 'आवश्यक दवाएँ (IPHS सूची)', 'अत्यावश्यक औषधे (IPHS यादी)')}</li>
+                            <li>{say('Antenatal care, delivery, vaccination', 'प्रसवपूर्व देखभाल, प्रसव, टीकाकरण', 'प्रसूतिपूर्व काळजी, प्रसूती, लसीकरण')}</li>
+                            <li>{say('108 and 102 ambulance', '108 व 102 एम्बुलेंस', '108 व 102 रुग्णवाहिका')}</li>
+                        </ul>
+                    </Section>
+                </aside>
 
-            {/* Asymmetric layout — featured card + two smaller cards */}
-            <div className="w-full max-w-5xl px-4">
-                <div className="grid md:grid-cols-5 gap-5">
-
-                    {/* Featured: Triage Station — spans 3 cols */}
-                    <motion.div
-                        initial={{ opacity: 0, y: 15 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: 0.1, duration: 0.45 }}
-                        className="md:col-span-3"
-                    >
-                        <Link href="/triage" className="group block h-full">
-                            <div className="surface-card h-full p-8 md:p-10 border-l-4 border-l-teal-accent hover:shadow-xl transition-all duration-300 relative overflow-hidden">
-                                {/* Subtle corner accent */}
-                                <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-bl from-teal-accent/5 to-transparent rounded-bl-[80px]" />
-
-                                <div className="relative z-10">
-                                    <div className="flex items-center gap-3 mb-4">
-                                        <div className="w-10 h-10 bg-teal-50 text-teal-600 rounded-xl flex items-center justify-center group-hover:scale-105 transition-transform">
-                                            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                                            </svg>
-                                        </div>
-                                        <span className="text-xs font-bold text-teal-600 uppercase tracking-wider">Primary Entry Point</span>
-                                    </div>
-
-                                    <h2 className="text-2xl font-bold text-emerald-deep mb-2 group-hover:text-teal-700 transition-colors">
-                                        Triage Station
-                                    </h2>
-                                    <p className="text-txt-secondary mb-6 leading-relaxed max-w-md">
-                                        Capture vitals, run on-device AI classification, and generate patient records.
-                                        Works fully offline with mesh sync.
-                                    </p>
-
-                                    <div className="flex items-center gap-4 flex-wrap">
-                                        <span className="inline-flex items-center gap-1.5 text-teal-600 font-semibold text-sm group-hover:gap-2.5 transition-all">
-                                            Open Interface <span className="text-lg">→</span>
-                                        </span>
-                                        <div className="hidden sm:flex items-center gap-3 text-xs text-txt-muted">
-                                            <span className="flex items-center gap-1.5 bg-gray-50 px-2.5 py-1 rounded-md border border-gray-100">
-                                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-                                                Edge AI
-                                            </span>
-                                            <span className="flex items-center gap-1.5 bg-gray-50 px-2.5 py-1 rounded-md border border-gray-100">
-                                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" /></svg>
-                                                Voice Input
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </Link>
-                    </motion.div>
-
-                    {/* Right column: stacked cards */}
-                    <div className="md:col-span-2 flex flex-col gap-5">
-                        {/* Command Center */}
-                        <motion.div
-                            initial={{ opacity: 0, y: 15 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            transition={{ delay: 0.2, duration: 0.45 }}
-                        >
-                            <Link href="/dashboard" className="group block">
-                                <div className="surface-card p-6 border-l-4 border-l-emerald-deep hover:shadow-xl transition-all duration-300">
-                                    <div className="flex items-start justify-between gap-4">
-                                        <div className="flex-1 min-w-0">
-                                            <div className="w-9 h-9 bg-emerald-50 text-emerald-700 rounded-lg flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
-                                                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
-                                                </svg>
-                                            </div>
-                                            <h2 className="text-lg font-bold text-emerald-deep mb-1 group-hover:text-emerald-700 transition-colors">
-                                                Command Center
-                                            </h2>
-                                            <p className="text-txt-secondary text-sm leading-relaxed">
-                                                Live patient map, hospital capacity, triage distribution.
-                                            </p>
-                                        </div>
-                                        <span className="text-emerald-deep/40 group-hover:text-emerald-deep group-hover:translate-x-1 transition-all mt-3 text-lg">→</span>
-                                    </div>
-                                </div>
-                            </Link>
-                        </motion.div>
-
-                        {/* Ambulance Crew */}
-                        <motion.div
-                            initial={{ opacity: 0, y: 15 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            transition={{ delay: 0.3, duration: 0.45 }}
-                        >
-                            <Link href="/ambulance" className="group block">
-                                <div className="surface-card p-6 border-l-4 border-l-amber-500 hover:shadow-xl transition-all duration-300">
-                                    <div className="flex items-start justify-between gap-4">
-                                        <div className="flex-1 min-w-0">
-                                            <div className="w-9 h-9 bg-amber-50 text-amber-600 rounded-lg flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
-                                                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10l2 2h6l2-2zm0 0l2 2h2a1 1 0 001-1v-5a1 1 0 00-.29-.71l-3-3A1 1 0 0014 9h-1m-6 8h.01M17 16h.01" />
-                                                </svg>
-                                            </div>
-                                            <h2 className="text-lg font-bold text-emerald-deep mb-1 group-hover:text-amber-700 transition-colors">
-                                                Ambulance Crew
-                                            </h2>
-                                            <p className="text-txt-secondary text-sm leading-relaxed">
-                                                Transport tasks, routing, hospital handover protocols.
-                                            </p>
-                                        </div>
-                                        <span className="text-amber-500/40 group-hover:text-amber-600 group-hover:translate-x-1 transition-all mt-3 text-lg">→</span>
-                                    </div>
-                                </div>
-                            </Link>
-                        </motion.div>
-
-                        {/* Mesh Network — subtle tertiary link */}
-                        <motion.div
-                            initial={{ opacity: 0, y: 15 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            transition={{ delay: 0.4, duration: 0.45 }}
-                        >
-                            <Link href="/mesh-demo" className="group block">
-                                <div className="px-6 py-4 rounded-xl border border-dashed border-border-active hover:border-teal-accent/40 hover:bg-white/60 transition-all duration-300">
-                                    <div className="flex items-center gap-3">
-                                        <svg className="w-4 h-4 text-txt-muted group-hover:text-teal-accent transition-colors" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-                                        </svg>
-                                        <span className="text-sm font-medium text-txt-secondary group-hover:text-emerald-deep transition-colors">
-                                            View Network Topology
-                                        </span>
-                                        <span className="ml-auto text-xs text-txt-muted group-hover:text-teal-accent transition-colors">→</span>
-                                    </div>
-                                </div>
-                            </Link>
-                        </motion.div>
-                    </div>
+                <Schemes />
+                <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                    <StaffServices />
+                    <Documents />
                 </div>
             </div>
         </main>
+    );
+}
+
+/** The search, under it how a patient moves from the village to the district hospital, and beside both the map. */
+function FindAFacility() {
+    const say = useSay();
+    const router = useRouter();
+    const language = useLanguageStore(s => s.language);
+    const loadAll = useFacilityStore(s => s.loadAll);
+    const network = facilitiesInUse(useFacilities());
+    const [query, setQuery] = useState('');
+
+    useEffect(() => {
+        void loadAll();
+    }, [loadAll]);
+
+    const search = (event: React.FormEvent) => {
+        event.preventDefault();
+        const q = query.trim();
+        router.push(q ? `/facilities?q=${encodeURIComponent(q)}` : '/facilities');
+    };
+
+    const mapped = onMap(network);
+    const all = <Link href="/facilities" className="link text-sm">{say('View all facilities', 'सभी केंद्र देखें', 'सर्व संस्था पाहा')}</Link>;
+
+    return (
+        <section aria-labelledby="find-title" className={`grid grid-cols-1 border border-brand-line bg-page ${mapped ? 'md:grid-cols-[minmax(0,1fr)_23rem] lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_26rem] xl:grid-rows-[auto_1fr]' : ''}`}>
+            <div className={`bg-brand-tint px-5 py-6 xl:px-6 ${mapped ? 'md:col-span-2 xl:col-span-1' : ''}`}>
+                <h1 id="find-title" className="lg:text-3xl">{say('Find a government health facility', 'सरकारी स्वास्थ्य केंद्र खोजें', 'शासकीय आरोग्य संस्था शोधा')}</h1>
+                <p className="mt-1.5 max-w-text">
+                    {say(
+                        'For common illness, first visit the nearest Sub-Centre or Primary Health Centre.',
+                        'सामान्य बीमारी में पहले नज़दीकी उप-केंद्र या प्राथमिक स्वास्थ्य केंद्र जाएँ।',
+                        'सामान्य आजारासाठी प्रथम जवळच्या उपकेंद्रात किंवा प्राथमिक आरोग्य केंद्रात जा.'
+                    )}
+                </p>
+
+                <form onSubmit={search} role="search" className="mt-5 max-w-[40rem]">
+                    <label htmlFor="find-care" className="label">
+                        {say('Village, facility or service', 'गाँव, केंद्र या सेवा', 'गाव, संस्था किंवा सेवा')}
+                    </label>
+                    <div className="flex">
+                        <input id="find-care" type="search" value={query} onChange={e => setQuery(e.target.value)} className="input min-h-[3rem] rounded-r-none border-r-0 border-brand" />
+                        <button type="submit" className="btn btn-primary btn-lg rounded-l-none">
+                            <Icon name="search" />
+                            {say('Search', 'खोजें', 'शोधा')}
+                        </button>
+                    </div>
+                </form>
+
+                <p className="mt-3 text-sm">
+                    {say('Frequently searched:', 'अक्सर खोजे गए:', 'वारंवार शोधलेले:')}{' '}
+                    {OFTEN.map((key, i) => {
+                        const need = CARE_NEEDS.find(n => n.key === key);
+                        return need && (
+                            <span key={key}>
+                                <Link href={`/facilities?need=${key}`} className="link whitespace-nowrap">{need.label[language]}</Link>
+                                {i < OFTEN.length - 1 ? ', ' : ''}
+                            </span>
+                        );
+                    })}
+                </p>
+            </div>
+            <div className="px-5 py-5 xl:px-6">
+                <CareRoute facilities={network} />
+                {!mapped && <p className="mt-4">{all}</p>}
+            </div>
+            {mapped && (
+                <FacilityMap facilities={network} className="border-line bg-brand-tint p-3 max-md:border-t md:border-l xl:col-start-2 xl:row-span-2 xl:row-start-1">{all}</FacilityMap>
+            )}
+        </section>
+    );
+}
+
+function Schemes() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    return (
+        <Section id="schemes" title={say('Health schemes and programmes', 'स्वास्थ्य योजनाएँ एवं कार्यक्रम', 'आरोग्य योजना व कार्यक्रम')}>
+            <table className="table table-stack">
+                <thead>
+                    <tr>
+                        <th scope="col" className="w-[36%]">{say('Scheme', 'योजना', 'योजना')}</th>
+                        <th scope="col" className="w-[26%]">{say('Beneficiaries', 'लाभार्थी', 'लाभार्थी')}</th>
+                        <th scope="col">{say('Benefits', 'लाभ', 'लाभ')}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {SCHEMES.map(scheme => (
+                        <tr key={scheme.name.en}>
+                            <th scope="row" className="text-brand">{scheme.name[language]}</th>
+                            <td className="max-sm:text-ink-2">{scheme.beneficiaries[language]}</td>
+                            <td>{scheme.benefits[language]}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </Section>
+    );
+}
+
+function StaffServices() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    const session = useAuthStore(s => s.session);
+    return (
+        <Section
+            id="staff-services"
+            title={say('Services for health staff', 'स्वास्थ्य कर्मियों के लिए सेवाएँ', 'आरोग्य कर्मचाऱ्यांसाठी सेवा')}
+            aside={session
+                ? <Link href={ROLE_HOME[session.role]} className="link">{say('My work', 'मेरा काम', 'माझे काम')}</Link>
+                : <Link href="/staff/login" className="link">{say('Staff login', 'कर्मचारी लॉगिन', 'कर्मचारी लॉगिन')}</Link>}
+        >
+            <ul className="flush quick-links grid grid-cols-1 text-sm sm:grid-flow-col sm:grid-cols-2 sm:grid-rows-5 [&>li]:border-line max-sm:[&>li:not(:last-child)]:border-b sm:[&>li:not(:nth-child(5n))]:border-b sm:[&>li:nth-child(n+6)]:border-l">
+                {STAFF_SERVICES.map(({ href, label }) => <li key={href}><Link href={href}>{label[language]}</Link></li>)}
+            </ul>
+        </Section>
+    );
+}
+
+function Documents() {
+    const say = useSay();
+    const language = useLanguageStore(s => s.language);
+    return (
+        <Section id="documents" title={say('Documents', 'दस्तावेज़', 'दस्तऐवज')}>
+            <ul className="rows text-sm">
+                {DOCUMENTS.map(doc => (
+                    <li key={doc.href}>
+                        <a href={doc.href} target="_blank" rel="noreferrer" className="link">{doc.title[language]}{doc.pdf && '\u00A0(PDF)'}</a>
+                        <span className="block text-xs text-ink-2">{doc.issued[language]}</span>
+                    </li>
+                ))}
+            </ul>
+        </Section>
     );
 }

@@ -1,80 +1,71 @@
 import type { Config } from "tailwindcss";
 
+/**
+ * Colours, type sizes and corners for the whole app.
+ *
+ * The look is an Indian government department's: navy, with the tricolour as
+ * a line at the top of the page, square boxes with a heading bar, and Noto
+ * Sans, the typeface the Government of India's Digital Brand Identity Manual
+ * (v3.0, 2025) asks for in every script. The type sizes are that manual's:
+ * 36, 24, 20, 16, 14 and 12px, with 28 and 18 between them.
+ *
+ * Each colour is a CSS variable set in app/globals.css, so high contrast mode
+ * changes all of them in one place. This list replaces Tailwind's own palette
+ * instead of extending it: a stock class such as `bg-slate-100` produces
+ * nothing here, which keeps stray colours out.
+ *
+ * Red, yellow and green mean triage priority, and red also means danger or a
+ * failure. Do not use them for decoration.
+ */
+const token = (name: string) => `rgb(var(--c-${name}) / <alpha-value>)`;
+
 const config: Config = {
     content: [
-        "./pages/**/*.{js,ts,jsx,tsx,mdx}",
         "./components/**/*.{js,ts,jsx,tsx,mdx}",
         "./app/**/*.{js,ts,jsx,tsx,mdx}",
+        "./lib/**/*.{ts,tsx}",
     ],
     theme: {
+        colors: {
+            transparent: 'transparent',
+            current: 'currentColor',
+            inherit: 'inherit',
+            ground: token('ground'),
+            page: token('page'),
+            wash: token('wash'),
+            ink: { DEFAULT: token('ink'), 2: token('ink-2'), 3: token('ink-3') },
+            line: { DEFAULT: token('line'), strong: token('line-strong') },
+            brand: { DEFAULT: token('brand'), dark: token('brand-dark'), tint: token('brand-tint'), line: token('brand-line') },
+            'on-brand': token('on-brand'),
+            bar: { DEFAULT: token('bar'), dark: token('bar-dark') },
+            'on-bar': token('on-bar'),
+            saffron: token('saffron'),
+            'flag-green': token('flag-green'),
+            red: { DEFAULT: token('red'), dark: token('red-dark'), tint: token('red-tint') },
+            'on-red': token('on-red'),
+            yellow: { DEFAULT: token('yellow'), tint: token('yellow-tint') },
+            'on-yellow': token('on-yellow'),
+            green: { DEFAULT: token('green'), tint: token('green-tint') },
+            'on-green': token('on-green'),
+        },
+        fontFamily: {
+            sans: ['Noto Sans', 'Noto Sans Devanagari', 'Nirmala UI', 'Kohinoor Devanagari', 'Arial', 'sans-serif'],
+        },
+        fontSize: {
+            xs: ['0.75rem', '1.125rem'],
+            sm: ['0.875rem', '1.3125rem'],
+            base: ['1rem', '1.5rem'],
+            lg: ['1.125rem', '1.625rem'],
+            xl: ['1.25rem', '1.75rem'],
+            '2xl': ['1.5rem', '2rem'],
+            '3xl': ['1.75rem', '2.25rem'],
+            '4xl': ['2.25rem', '2.875rem'],
+        },
+        fontWeight: { normal: '400', medium: '500', semibold: '600', bold: '700' },
+        borderRadius: { none: '0', sm: '2px', DEFAULT: '2px', full: '9999px' },
+        boxShadow: { none: 'none', pop: '0 8px 28px rgb(0 0 0 / 0.18)' },
         extend: {
-            colors: {
-                // Modern Medcare Palette
-                emerald: {
-                    deep: '#0E4D45',   // Sidebar / Primary
-                    dark: '#093630',
-                    light: '#146E63',
-                },
-                teal: {
-                    accent: '#2AA198', // Actions
-                    hover: '#258E86',
-                    soft: '#E6FFFA',   // Backgrounds
-                },
-                // Status - Professional
-                status: {
-                    red: '#E53E3E',
-                    'red-bg': '#FFF5F5',
-                    yellow: '#D69E2E',
-                    'yellow-bg': '#FFFFF0',
-                    green: '#38A169',
-                    'green-bg': '#F0FFF4',
-                },
-                // Surface
-                bg: {
-                    page: '#F7F9FB',  // Light Blue-Grey
-                    surface: '#FFFFFF',
-                    sidebar: '#0E4D45',
-                },
-                // Text
-                txt: {
-                    primary: '#1A202C',  // Slate-900
-                    secondary: '#718096', // Slate-500
-                    muted: '#A0AEC0',    // Slate-400
-                    onDark: '#FFFFFF',
-                    onDarkMuted: 'rgba(255, 255, 255, 0.7)',
-                },
-                border: {
-                    subtle: '#E2E8F0',
-                    active: '#CBD5E0',
-                },
-            },
-            fontFamily: {
-                sans: ['var(--font-jakarta)', 'Plus Jakarta Sans', 'system-ui', 'sans-serif'],
-                mono: ['var(--font-jetbrains)', 'JetBrains Mono', 'monospace'],
-            },
-            boxShadow: {
-                'soft': '0 2px 10px rgba(0, 0, 0, 0.03)',
-                'card': '0 4px 20px rgba(0, 0, 0, 0.05)',
-            },
-            animation: {
-                'fade-in': 'fadeIn 0.5s ease-out forwards',
-                'slide-up': 'slideUp 0.5s ease-out forwards',
-                'slide-right': 'slideRight 0.3s ease-out forwards',
-            },
-            keyframes: {
-                fadeIn: {
-                    '0%': { opacity: '0' },
-                    '100%': { opacity: '1' },
-                },
-                slideUp: {
-                    '0%': { opacity: '0', transform: 'translateY(10px)' },
-                    '100%': { opacity: '1', transform: 'translateY(0)' },
-                },
-                slideRight: {
-                    '0%': { opacity: '0', transform: 'translateX(-10px)' },
-                    '100%': { opacity: '1', transform: 'translateX(0)' },
-                },
-            },
+            maxWidth: { page: '84rem', text: '44rem' },
         },
     },
     plugins: [],
