@@ -7,11 +7,14 @@
  * earlier version still said records never left the device after they did.
  */
 
-import { DEPLOYMENT } from '@/lib/config/deployment';
+import { authorityAttribution, DEPLOYMENT } from '@/lib/config/deployment';
+
+/** Words in English only, or in the three languages. */
+export type PolicyText = string | { en: string; hi: string; mr: string };
 
 export interface PolicySection {
-    heading: string;
-    body: string[];
+    heading: PolicyText;
+    body: PolicyText[];
     /** Facts better set out side by side; the first column names the row. */
     table?: { head: [string, string, string]; rows: [string, string, string][] };
 }
@@ -19,12 +22,13 @@ export interface PolicySection {
 export interface PolicyDoc {
     slug: string;
     title: string;
-    intro: string;
+    /** In the three languages when the whole page is. */
+    intro: PolicyText;
     /** Numbered on the page, so that one clause can refer to another. */
     sections: PolicySection[];
 }
 
-const AUTHORITY = `${DEPLOYMENT.authority.en}, ${DEPLOYMENT.government.en}`;
+const AUTHORITY = authorityAttribution('en');
 const OFFICER = `Nodal officer for this portal: ${DEPLOYMENT.nodalOfficer.en}.`;
 const DHO = DEPLOYMENT.district.en ? `District Health Office, ${DEPLOYMENT.district.en}` : 'District Health Office';
 
@@ -135,7 +139,7 @@ export const POLICIES: Record<string, PolicyDoc> = {
             {
                 heading: 'Known limitations',
                 body: [
-                    'The Hindi and Marathi texts are drafts and have not yet been reviewed. The policy pages are in English only.',
+                    'The Hindi and Marathi texts are drafts and have not yet been reviewed. The policy pages, except the copyright policy, are in English only.',
                     'Some wide tables for staff scroll sideways on a small phone.',
                     'Difficulties in using this portal may be reported to the nodal officer. See Grievance redressal.',
                     OFFICER,
@@ -144,25 +148,78 @@ export const POLICIES: Record<string, PolicyDoc> = {
         ],
     },
 
+    /**
+     * Two things with different terms: the software, under the Apache License
+     * 2.0 (LICENSE), and what the department publishes with it. The conditions
+     * on the second must never read as conditions on the first.
+     */
     copyright: {
         slug: 'copyright',
         title: 'Copyright policy',
-        intro: 'Material on this portal may be reproduced on the following conditions.',
+        intro: {
+            en: 'The software of this portal is open source. Information that the department publishes on the portal may be reproduced on the conditions in clause 2.',
+            hi: 'इस पोर्टल का सॉफ़्टवेयर ओपन सोर्स है। विभाग द्वारा पोर्टल पर प्रकाशित जानकारी का पुनरुत्पादन खंड 2 की शर्तों पर किया जा सकता है।',
+            mr: 'या पोर्टलचे सॉफ्टवेअर ओपन सोर्स आहे. विभागाने पोर्टलवर प्रसिद्ध केलेल्या माहितीचे पुनरुत्पादन कलम 2 मधील अटींवर करता येईल.',
+        },
         sections: [
             {
-                heading: 'Reproduction of material',
+                heading: { en: 'Software', hi: 'सॉफ़्टवेयर', mr: 'सॉफ्टवेअर' },
                 body: [
-                    'Material may be reproduced free of charge in any form, provided that it is reproduced accurately and is not used in a derogatory manner or in a misleading context.',
-                    `Where the material is published or issued to others, the source shall be acknowledged: ${AUTHORITY}.`,
+                    {
+                        en: 'The NalamMesh software, including the wording of its screens, is copyright 2026 Team TechDevs_6 and is licensed under the Apache License, Version 2.0. The source code, the licence and the notices are at github.com/TharunS2006/HealthcareAI.',
+                        hi: 'NalamMesh सॉफ़्टवेयर का, उसकी स्क्रीनों के शब्दों सहित, कॉपीराइट 2026 टीम TechDevs_6 के पास है और इसका लाइसेंस Apache License, Version 2.0 है। सोर्स कोड, लाइसेंस और सूचनाएँ github.com/TharunS2006/HealthcareAI पर हैं।',
+                        mr: 'NalamMesh सॉफ्टवेअरचा, त्याच्या स्क्रीनवरील शब्दांसह, कॉपीराइट 2026 टीम TechDevs_6 यांच्याकडे आहे आणि त्याचा परवाना Apache License, Version 2.0 आहे. सोर्स कोड, परवाना आणि सूचना github.com/TharunS2006/HealthcareAI येथे आहेत.',
+                    },
+                    {
+                        en: 'Nothing on this page limits the rights given by that licence.',
+                        hi: 'इस पृष्ठ की कोई बात उस लाइसेंस से मिले अधिकारों को सीमित नहीं करती।',
+                        mr: 'या पानावरील कोणतीही बाब त्या परवान्याने दिलेल्या अधिकारांवर मर्यादा आणत नाही.',
+                    },
+                    {
+                        en: 'The licence does not give a right to use the NalamMesh name or logo, except to state the origin of the software.',
+                        hi: 'यह लाइसेंस NalamMesh नाम या लोगो के उपयोग का अधिकार नहीं देता, सिवाय सॉफ़्टवेयर का स्रोत बताने के लिए।',
+                        mr: 'हा परवाना NalamMesh नाव किंवा लोगो वापरण्याचा अधिकार देत नाही; सॉफ्टवेअरचा स्रोत सांगण्यापुरता त्याला अपवाद आहे.',
+                    },
                 ],
             },
             {
-                heading: 'Exceptions',
+                heading: { en: 'Information published by the department', hi: 'विभाग द्वारा प्रकाशित जानकारी', mr: 'विभागाने प्रसिद्ध केलेली माहिती' },
                 body: [
-                    'This permission does not extend to material identified as the copyright of a third party.',
-                    'The State Emblem of India is protected under the State Emblem of India (Prohibition of Improper Use) Act, 2005, and shall not be reused.',
-                    'The village, taluka and district boundaries on the map of health facilities contain information from Indian Village Boundaries by DataMeet, which is made available here under the Open Database License (ODbL).',
-                    OFFICER,
+                    {
+                        en: 'Information that the department publishes on this portal may be reproduced free of charge in any form, provided that it is reproduced accurately and is not used in a derogatory manner or in a misleading context.',
+                        hi: 'विभाग द्वारा इस पोर्टल पर प्रकाशित जानकारी का किसी भी रूप में निःशुल्क पुनरुत्पादन किया जा सकता है, बशर्ते वह सही-सही दी जाए और अपमानजनक ढंग से या भ्रामक संदर्भ में उपयोग न की जाए।',
+                        mr: 'विभागाने या पोर्टलवर प्रसिद्ध केलेल्या माहितीचे कोणत्याही स्वरूपात विनामूल्य पुनरुत्पादन करता येईल, मात्र ती अचूक दिलेली असावी आणि अपमानकारक रीतीने किंवा दिशाभूल करणाऱ्या संदर्भात वापरू नये.',
+                    },
+                    {
+                        en: `Where the information is published or issued to others, the source shall be acknowledged: ${authorityAttribution('en')}.`,
+                        hi: `जहाँ यह जानकारी प्रकाशित की जाए या दूसरों को दी जाए, वहाँ स्रोत का उल्लेख किया जाए: ${authorityAttribution('hi')}।`,
+                        mr: `ही माहिती प्रसिद्ध केल्यास किंवा इतरांना दिल्यास स्रोताचा उल्लेख करावा: ${authorityAttribution('mr')}.`,
+                    },
+                ],
+            },
+            {
+                heading: { en: 'Exceptions', hi: 'अपवाद', mr: 'अपवाद' },
+                body: [
+                    {
+                        en: 'Clauses 1 and 2 do not extend to material identified as the copyright of a third party.',
+                        hi: 'खंड 1 और 2 उस सामग्री पर लागू नहीं होते जिसका कॉपीराइट किसी तीसरे पक्ष का बताया गया है।',
+                        mr: 'ज्या साहित्याचा कॉपीराइट त्रयस्थ पक्षाचा असल्याचे नमूद आहे, त्याला कलम 1 आणि 2 लागू होत नाहीत.',
+                    },
+                    {
+                        en: 'The State Emblem of India is protected under the State Emblem of India (Prohibition of Improper Use) Act, 2005, and shall not be reused.',
+                        hi: 'भारत का राज्य प्रतीक, भारत का राज्य प्रतीक (अनुचित प्रयोग प्रतिषेध) अधिनियम, 2005 के अधीन संरक्षित है और उसका पुनः उपयोग नहीं किया जाएगा।',
+                        mr: 'भारताचे राज्य प्रतीक हे भारताचे राज्य प्रतीक (अनुचित वापरास प्रतिबंध) अधिनियम, 2005 अन्वये संरक्षित आहे आणि त्याचा पुन्हा वापर करू नये.',
+                    },
+                    {
+                        en: 'The village, taluka and district boundaries on the map of health facilities contain information from Indian Village Boundaries by DataMeet, which is made available here under the Open Database License (ODbL).',
+                        hi: 'स्वास्थ्य संस्थानों के मानचित्र पर गाँव, तालुका और जिले की सीमाओं में DataMeet के Indian Village Boundaries की जानकारी है, जो यहाँ Open Database License (ODbL) के अंतर्गत उपलब्ध कराई गई है।',
+                        mr: 'आरोग्य संस्थांच्या नकाशावरील गाव, तालुका आणि जिल्हा सीमांमध्ये DataMeet यांच्या Indian Village Boundaries मधील माहिती आहे, जी येथे Open Database License (ODbL) अंतर्गत उपलब्ध करून दिली आहे.',
+                    },
+                    {
+                        en: `Nodal officer for this portal: ${DEPLOYMENT.nodalOfficer.en}.`,
+                        hi: `इस पोर्टल के नोडल अधिकारी: ${DEPLOYMENT.nodalOfficer.hi}।`,
+                        mr: `या पोर्टलचे नोडल अधिकारी: ${DEPLOYMENT.nodalOfficer.mr}.`,
+                    },
                 ],
             },
         ],

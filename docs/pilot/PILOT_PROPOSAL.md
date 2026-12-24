@@ -8,7 +8,7 @@ Companion documents in this folder:
 |---|---|
 | [`VALIDATION_PROTOCOL.md`](./VALIDATION_PROTOCOL.md) | How the pilot measures triage safety and referral times, for the clinical committee and the ethics committee |
 | [`SPONSOR_AND_BUDGET_REQUEST.md`](./SPONSOR_AND_BUDGET_REQUEST.md) | The request to a named department sponsor, with the budget lines to price |
-| [`LICENCE_GRANT_DRAFT.md`](./LICENCE_GRANT_DRAFT.md) | A draft licence from the team to the department for the pilot — **not in force until signed** |
+| [`LICENCE_GRANT_DRAFT.md`](./LICENCE_GRANT_DRAFT.md) | **Superseded**, kept for the record: an earlier draft licence to the department. The software is now under the [Apache License 2.0](../../LICENSE) |
 
 ## 1. What we are asking for
 
@@ -52,7 +52,7 @@ The pilot does not start until each of these is done. Owners are proposed; the d
 
 | # | Gate | Owner |
 |---|---|---|
-| 1 | Licence to the department signed by the copyright holders (draft: `LICENCE_GRANT_DRAFT.md`) | The team |
+| 1 | Licence: **done.** The software is released under the Apache License 2.0 (`LICENSE`), so the department needs no separate licence | The team |
 | 2 | Named department sponsor and an approved budget (`SPONSOR_AND_BUDGET_REQUEST.md`) | Department |
 | 3 | Clinical committee reviews every danger-sign rule and threshold, and the validation protocol | Department, clinicians |
 | 4 | Institutional ethics committee approval of the protocol, including how research use of the data is consented or waived | Department, study team |
@@ -88,7 +88,7 @@ Set by the clinical committee **before** measurement starts, so the result canno
 | Sponsor | *(to be named by the department)* | Accountable for the pilot; approves budget and scope |
 | District nodal officer | The District Health Officer or a deputy | Day-to-day operation, escalations, the access log |
 | Clinical lead | A Medical Officer named by the department | Weekly safety review, stopping decisions, the clinical committee's link |
-| Technical owner | The NalamMesh team, under the signed licence | Fixes, releases, support to the operations lead; handover to the department's IT or NIC at the end |
+| Technical owner | The NalamMesh team | Fixes, releases, support to the operations lead; handover to the department's IT or NIC at the end |
 | Operations lead / helpdesk | A person funded in the budget | Devices, accounts, first-line support, backups and monitoring |
 | Data protection | The department's designated officer | Notice, consent, rights requests, incidents (CERT-In expects cyber incidents reported within 6 hours) |
 

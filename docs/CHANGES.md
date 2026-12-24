@@ -4,6 +4,19 @@ This lists everything changed on branch `claude/exciting-goodall-3vpqgq`, compar
 
 **Where this leaves the project.** The software side is done and tested end to end in production mode, but NalamMesh is **not yet cleared for real patients**. That needs approvals only the team and the health department can obtain: a licence, clinical validation, CDSCO, a CERT-In audit, government hosting and ABDM certification. See [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md). The licence file was **not** changed. It still reserves all rights, and changing it is the team's decision.
 
+## Update, 24 December 2026 — released under the Apache License 2.0
+
+NalamMesh was "All rights reserved" until today. With the agreement of all six copyright holders it is now open source under the Apache License 2.0. Where an older entry below, or the summary above, says that all rights are reserved or that a licence is still needed, this entry replaces it.
+
+- **`LICENSE`** is the official Apache 2.0 text, unmodified. **`NOTICE`** is new: the copyright holders, and the third-party material that keeps its own terms (the map boundaries under the ODbL, Leaflet's images, the Gradle wrapper, the State Emblem, the data.gov.in statistics, and the course reports in `docs/`, which have other authors as well).
+- **The name and the logo are not licensed.** The README and the copyright policy say so.
+- **The safety warning moved** from the old licence to a "Safety notice" in the README: not a certified medical device, and not for real patient care without the approvals in [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md). It is a notice, not a condition of the licence.
+- **No separate licence to the department is needed.** The readiness document and the pilot papers say so, and `pilot/LICENCE_GRANT_DRAFT.md` is marked superseded. **Every other approval is still required:** clinical validation, CDSCO, the CERT-In audit, government hosting, data protection and ABDM.
+- **The copyright policy in the app** (`/copyright`) asked for conditions that the Apache License does not. It now gives the software's licence first and keeps those conditions for information the department publishes. It is the first policy page in Hindi and Marathi as well as English; both are unreviewed drafts, and the page says that the English text prevails.
+- **`CONTRIBUTING.md`** is new. `package.json`, `package-lock.json`, `CITATION.cff` and `.zenodo.json` name the new licence.
+
+Nothing else in the app changed.
+
 ## Update, 23 December 2026 — three gaps in the emergency path closed
 
 A review of the project as a judge would see it found three places where an emergency could be missed. Each is fixed here, with a test that failed before the fix.

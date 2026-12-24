@@ -2,6 +2,7 @@ cff-version: 1.2.0
 message: "If you refer to this work, please cite it as below."
 title: "NalamMesh: Offline Triage and Tracked Referrals for Rural Public Health in Maharashtra"
 type: software
+license: Apache-2.0
 authors:
   - given-names: Tharun
     family-names: S

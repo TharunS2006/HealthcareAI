@@ -166,8 +166,8 @@ E.append(table([
               "IndexedDB · Socket.io relay · FastAPI district service"],
     ["Scale", "45 routes · 13 on-device stores · 6 staff roles · 7 modelled facilities · "
               "40 verify suites and 3 browser checks"],
-    ["Status", "Software ready for a supervised one-chain pilot (proposal, validation protocol, "
-               "sponsor request and draft licence in docs/pilot/); approvals still due before "
+    ["Status", "Software ready for a supervised one-chain pilot (proposal, validation protocol and "
+               "sponsor request in docs/pilot/); approvals still due before "
                "real patients — see docs/PRODUCTION_READINESS.md"],
     ["Languages", "English, Hindi and Marathi — every citizen-facing screen is trilingual"],
 ], [40 * mm, W - 40 * mm], header=False))
@@ -667,7 +667,7 @@ E.append(table([
 
 E.append(Paragraph("Known gaps — be honest about these", H2))
 E.append(bullets([
-    "<b>Not yet cleared for real patients.</b> The licence, clinical validation, the "
+    "<b>Not yet cleared for real patients.</b> Clinical validation, the "
     "CDSCO view of triage, a CERT-In-empanelled audit, government hosting and ABDM "
     "certification are all still due — docs/PRODUCTION_READINESS.md lists each, with "
     "who owns it.",

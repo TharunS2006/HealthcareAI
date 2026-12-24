@@ -2,6 +2,12 @@
 
 Offline-first digital public healthcare platform for rural Maharashtra — built for Smart India Hackathon 2026, Problem Statement #26133. The problem analysis and the original hackathon proposal are in [`SIH_PROJECT_CONTEXT.md`](./SIH_PROJECT_CONTEXT.md), with notes where the software differs.
 
+## Safety notice
+
+**NalamMesh is not a certified medical device. It must not be used for real patient care without the approvals listed in [`docs/PRODUCTION_READINESS.md`](./docs/PRODUCTION_READINESS.md).** Its triage is decision support that has not been clinically validated, and a clinician decides.
+
+This is a safety notice. It is not a condition of the [licence](#licence) and adds nothing to it.
+
 ## Live demo
 
 | | |
@@ -14,11 +20,11 @@ This is an evaluation build: every patient, referral and staff member is fiction
 
 The district record service holds identified patient records, so it runs only on a facility or district network and is not hosted; the pre-arrival board and the data verification page say so when it is out of reach.
 
-> **Before any real patient:** read [`docs/PRODUCTION_READINESS.md`](./docs/PRODUCTION_READINESS.md) — what the software already enforces, how to configure a production deployment, and the approvals (licence, clinical validation, CDSCO, CERT-In audit, hosting, ABDM) that only the department and the team can obtain.
+> **Before any real patient:** read [`docs/PRODUCTION_READINESS.md`](./docs/PRODUCTION_READINESS.md) — what the software already enforces, how to configure a production deployment, and the approvals (clinical validation, CDSCO, CERT-In audit, hosting, ABDM) that only the department and the team can obtain.
 >
 > Everything changed to get here — safety, privacy, reliability, tests — is listed, with the commit for each item, in [`docs/CHANGES.md`](./docs/CHANGES.md).
 >
-> **The next step is a supervised pilot on one referral chain**, not a district-wide rollout: the proposal, the validation protocol, the request to a department sponsor with the budget lines, and a draft licence for the team to sign are in [`docs/pilot/`](./docs/pilot/).
+> **The next step is a supervised pilot on one referral chain**, not a district-wide rollout: the proposal, the validation protocol and the request to a department sponsor with the budget lines are in [`docs/pilot/`](./docs/pilot/).
 
 ## Stack
 
@@ -514,7 +520,21 @@ npm run cap:open:ios    # open the iOS project in Xcode
 
 ## Licence
 
-Copyright © 2026 Team TechDevs_6 (SIH 2026 Team ID 178601), R M K College of Engineering and Technology. **All rights reserved.**
-The code is public so it can be read and evaluated; it may not be copied, used, deployed or modified without the team's written permission. See [LICENSE](./LICENSE).
+`SPDX-License-Identifier: Apache-2.0`
 
-One file is not the team's to reserve: `lib/data/talukaMap.ts` contains information from [Indian Village Boundaries](https://github.com/datameet/indian_village_boundaries) by DataMeet, which is made available here under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/1-0/).
+Copyright 2026 Team TechDevs_6 (SIH 2026 Team ID 178601), R M K College of Engineering and Technology: Tharun S, TamilMani B, Trilochan V, Jagasree K V, Surendar Hariprasad P and Yogesh S.
+
+NalamMesh is licensed under the [Apache License, Version 2.0](./LICENSE). You may use, modify, distribute and deploy it, commercially or not, on that licence's terms. If you pass it on, keep [`NOTICE`](./NOTICE) with it.
+
+**Name and logo.** The licence does not grant rights to the NalamMesh name or logo, except to say where the software came from (section 6 of the licence). Give a changed version, or a service of your own, another name.
+
+**Third-party material keeps its own terms** and is not relicensed:
+
+- `lib/data/talukaMap.ts` contains information from [Indian Village Boundaries](https://github.com/datameet/indian_village_boundaries) by DataMeet, which is made available here under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/1-0/).
+- `public/leaflet/` is from Leaflet, under the [BSD 2-Clause License](./public/leaflet/LICENSE.txt).
+- The Gradle wrapper in `android/` is under the Apache License 2.0 of its own authors.
+- `public/emblem.svg` is the State Emblem of India, protected under the State Emblem of India (Prohibition of Improper Use) Act, 2005. No right to use it is given here.
+- `lib/data/official/rhs.json` holds statistics from [data.gov.in](https://www.data.gov.in), under that platform's terms.
+- The course reports in `docs/` (`NalamMesh_PD_Lab_III_Report`, `NalamMesh_Project_Report` and `NalamMesh_Project_Report_Team2`) have other authors as well and contain college documents. They are not licensed here.
+
+To contribute, read [`CONTRIBUTING.md`](./CONTRIBUTING.md).
