@@ -1,6 +1,10 @@
 # NalamMesh (नलममेश)
 
-Offline-first digital public healthcare platform for rural Maharashtra — built for Smart India Hackathon 2026, Problem Statement #26133. The problem analysis and the original hackathon proposal are in [`SIH_PROJECT_CONTEXT.md`](./SIH_PROJECT_CONTEXT.md), with notes where the software differs.
+NalamMesh follows a referred patient until someone knows what became of them. A Sub-Centre writes the referral once, with or without a network. The patient carries a printed slip. The hospital can answer by scanning the slip with any phone that has internet, with no app and no account. If nobody answers, the health worker and the district see it.
+
+**No health worker has used it yet.** Whether it helps in practice is not known, and the next step is to ask them, not to add more to it.
+
+It opens as this small app. OPD registration, queue, appointments, stock, laboratory and the rest are still here, behind one setting ([Which screens a district uses](#which-screens-a-district-uses)). The original proposal is in [`SIH_PROJECT_CONTEXT.md`](./SIH_PROJECT_CONTEXT.md), with notes where the software differs.
 
 ## Safety notice
 
@@ -29,7 +33,7 @@ The district record service holds identified patient records, so it runs only on
 ## Stack
 
 - **Next.js 15** (App Router, static export) + React 19 + TypeScript
-- **Triage** — the IPHS danger-sign rules decide RED / YELLOW / GREEN (`lib/triage/model.ts`), from the vitals, danger signs ticked on the form, and danger signs reported in the complaint in English, Hindi or Marathi, with plain negations ("no bleeding", "रक्तस्त्राव नाही") ignored (`lib/triage/dangerSigns.ts`). Children are judged against limits for their age (IMNCI fast breathing, age pulse and blood-pressure ranges). A small **TensorFlow.js** network, trained on-device from rule-labelled synthetic data, gives an adult patient a second opinion that is shown beside the verdict and never changes it: measured against the rules it only ever over-triaged, so it can only ask the Medical Officer for a second look. No confidence percentage is shown — a rule is not a probability.
+- **Triage** — the IPHS danger-sign rules decide RED / YELLOW / GREEN (`lib/triage/rules.ts`), from the vitals, danger signs ticked on the form, and danger signs reported in the complaint in English, Hindi or Marathi, with plain negations ("no bleeding", "रक्तस्त्राव नाही") ignored (`lib/triage/dangerSigns.ts`). Children are judged against limits for their age (IMNCI fast breathing, age pulse and blood-pressure ranges). There is no AI in triage: a small neural network that used to run beside the rules was trained on made-up data and never changed a result, so it was removed. No confidence percentage is shown — a rule is not a probability.
 - **IndexedDB** (`idb`) — offline-first patient/queue/referral/inventory storage (`lib/db.ts`)
 - **Zustand** — app state (`stores/`)
 - **Socket.io** — optional real-time mesh relay between facilities (`server/mesh-server.ts`, `lib/socket.ts`); signs staff in and holds the staff directory; the app runs fully standalone without it
@@ -188,6 +192,20 @@ required on every record route), and each call is written to the service's
 access log — which the DHO reads on the audit trail, beneath the device's own
 trail. The service still belongs on a facility or district network, behind TLS.
 
+### Which screens a district uses
+
+`"scope"` in [`config/district.json`](./config/district.json) decides:
+
+| `scope` | Screens |
+|---|---|
+| `REFERRALS` (default) | Referrals and their slips, what became of each patient, the registers, the pre-arrival board, the district command centre, facilities, emergency numbers |
+| `FULL` | The above, and OPD registration and queue, appointments, follow-up visits, teleconsultation, beds and equipment, medicine stock, laboratory, the assistant |
+
+The small app is the default because health workers already enter the same
+patients in government apps. Choose `FULL` only where nothing else keeps those
+records. `NEXT_PUBLIC_APP_SCOPE` sets it for one build. A screen that is not in
+use is in no menu, and its address says so. Code: `lib/config/scope.ts`.
+
 ### Evaluation and production builds
 
 The same code builds two ways. **Evaluation** is the default: every device opens
@@ -212,6 +230,8 @@ tried at once, and a banner on every page says the data is fictional. A
 | `NALAMMESH_RELAY_URL` | district service | the relay's address, so a deactivated or moved account is refused at once rather than when its token expires |
 | `DATABASE_URL` | district service | PostgreSQL in production (`backend/requirements-postgres.txt`); migrated with Alembic on every start |
 | `NEXT_PUBLIC_SESSION_IDLE_MINUTES` | app build | minutes before an idle signed-in screen locks and asks for the PIN (default 15) |
+| `NEXT_PUBLIC_APP_SCOPE` | app build | `REFERRALS` or `FULL`, for one build; unset, `"scope"` in `config/district.json` decides |
+| `NEXT_PUBLIC_REPLY_URL` | app build | the HTTPS address of the app that a hospital's phone opens from the slip's QR code. Needed for the Android and iOS apps, whose own address no other phone can open; on the web it is the page's own address |
 | `NEXT_PUBLIC_MESH_URL`, `NEXT_PUBLIC_REPORTING_URL`, `NEXT_PUBLIC_CHAT_URL` | app build | relay, district service and assistant; also what the Content Security Policy allows the app to connect to |
 
 Setting up production: start the relay with the `NALAMMESH_*` settings above
@@ -361,6 +381,15 @@ build`), so a deploy installs afresh and caches its own files; unchanged files a
 copied from the previous cache, so an update costs a facility only what changed.
 `npm run check:offline` proves it in a browser with the server stopped.
 
+**A hospital that does not use the app.** Any phone's camera opens the slip's QR
+code at `/reply`, where the hospital says "Arrived", "Admitted", "Treated and
+sent home" and so on, with no account. The code carries what the page shows, so
+it is the paper that gives the right to answer: a reply is marked as given from
+the slip, and never counts as the hospital's own entry. The slip also has a part
+to fill in by hand and send back, and the sending centre can record what it was
+told by phone or by the family. Code: `server/relay/slipReply.ts`,
+`lib/referrals/replyLink.ts`, `components/referrals/ReportForm.tsx`.
+
 **A referral with no network at either end.** The referral slip carries the
 referral in a QR code. The patient takes it along, and the receiving facility
 opens it from there: Referrals, *Scan referral slip*, with the device's camera
@@ -399,6 +428,7 @@ npm run check:a11y     # axe-core WCAG 2.1 A/AA on every page and the records lo
 npm run check:offline  # install, publish a new version under an open tab, stop the server, open the ANM's screens from cache and the records with the PIN (after a build)
 npm run check:app-shell # the Android and iOS apps' web view, emulated: deep addresses, system bars, plugins (after a build)
 npm run check:ui       # every page in every role: every control clicked, hi/mr, 375px phone (after an evaluation build)
+npm run check:slip-reply # one referral to a hospital without the app and back, read from the slip's QR code (after a build with NEXT_PUBLIC_REPLY_URL)
 npm run check:production # production build + relay + district service: the first day's flow in a browser
 ```
 
@@ -413,7 +443,7 @@ production mode, so run it after the others.
 ```bash
 npm run build          # production static export (output: 'export', writes to out/)
 npm run lint            # eslint
-npm run verify:triage   # scripts/verify-triage.mts — sanity-checks the triage model's decisions
+npm run verify:triage   # scripts/verify-triage.mts — checks the triage rules' decisions
 npm run verify:danger-signs # danger signs found when ticked or reported in English, Hindi or Marathi; plain negations ignored
 npm run verify:metrics  # facility scorecards and travel burden avoided, against hand-computed values
 npm run verify:services # patient entitlements and service information
@@ -430,6 +460,9 @@ npm run verify:chat-provider   # cloud provider selection, attribution and failu
 npm run verify:records-api     # pre-arrival record sync: upload → receiving facility's board
 npm run verify:store-api       # the data verification page's totals, ordering and payload round-trip
 npm run verify:cloud-records   # the device → cloud wire, against a real FastAPI on a spare port
+npm run verify:referral-outcome # what became of a patient, told by phone or answered from the slip; what a slip may and may not do
+npm run verify:registers       # the month's registers and their spreadsheet file
+npm run verify:scope           # the small app and the full app: menus, addresses, roles, settings
 npm run verify:referral-slip   # a referral opens from the patient's QR slip with no network, and joins the sender's copy later
 npm run verify:escalation      # the relay escalates an unanswered Emergency with no app open, and texts the DHO where set up
 npm run verify:relay           # relay sign-in, tokens, authorship, sockets, hosted (Upstash-protocol) mode
@@ -487,11 +520,15 @@ npm run cap:open:ios    # open the iOS project in Xcode
 
 ## App map
 
+`/opd`, `/queue`, `/teleconsult`, `/medicine`, `/followup`, `/appointments`, `/diagnostics` and `/facility-resources` are in the full app only.
+
 | Route | Module |
 |---|---|
-| `/opd` | OPD registration — registration and triage (voice intake in English/Hindi/Marathi, danger-sign checklist, rule-based acuity with an on-device model's second opinion, OPD token) |
+| `/opd` | OPD registration — registration and triage (voice intake in English/Hindi/Marathi, danger-sign checklist, rule-based acuity, OPD token) |
 | `/dashboard` | District command centre — referrals that need action, bed position, the district's figures, high-risk patients, devices, state figures |
-| `/referrals` | Referral register — sent and received, with 108/102 ambulance details |
+| `/referrals` | Referral register — sent and received, what became of each patient, 108/102 ambulance details |
+| `/reply` | Where a hospital without the app answers a referral from its slip (no sign-in) |
+| `/registers` | The month's referrals, and OPD visits in the full app, to read, print or download |
 | `/queue` | OPD queue, with a screen to show in the waiting room |
 | `/teleconsult` | Structured teleconsult record beside an eSanjeevani call (no audio or video of its own) |
 | `/medicine` | Medicine stock — receipts and issues, low stock, near expiry, reorder list |
@@ -511,7 +548,7 @@ npm run cap:open:ios    # open the iOS project in Xcode
 
 ## Notes for contributors
 
-- The triage model (`lib/triage/model.ts`) is heavily commented on its own invariants (seeded determinism, clinical-override-outranks-network, timeout/fallback behavior) — read the file header before changing it.
+- Triage is fixed rules (`lib/triage/rules.ts`) — read the file header before changing it.
 - `lib/socket.ts` reports real connection state (`CONNECTING` / `ONLINE` / `STANDALONE`); never hardcode a "connected" badge in a new page — use `lib/hooks/useMeshStatus.ts`.
 - Colours, type sizes and spacing come from `tailwind.config.ts` and `app/globals.css`, which replace Tailwind's own: a stock class such as `bg-slate-100` does nothing. Red, yellow and green mean triage priority (red also danger), and nothing else. Use the parts in `components/ui/` before drawing a new one.
 - Every sentence on screen is written in English, Hindi and Marathi, side by side: `say('Save', 'सहेजें', 'जतन करा')` from `lib/hooks/useSay.ts`. Times, dates and facility names come from `lib/utils/time.ts` and `lib/data/levels.ts`.

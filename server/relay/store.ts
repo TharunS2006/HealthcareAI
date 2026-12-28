@@ -24,6 +24,7 @@ import type { NotificationRecord } from '../../types/referral';
 import type { FacilityResources, MaintenanceTicket } from '../../types/resources';
 import type { StaffUser } from '../../lib/auth/users';
 import type { Facility } from '../../types/facility';
+import type { HeldReply } from './slipReply';
 
 export interface CachedReferral {
     referral: ReferralRecord;
@@ -57,6 +58,15 @@ export interface CachedPatient {
     districtScopeAt?: number;
 }
 
+/** Replies from a slip for a referral that has not reached the relay yet (./slipReply.ts). */
+export interface HeldReplies {
+    id: string;
+    replies: HeldReply[];
+    ts: number;
+}
+/** Anyone may send one, so only so many wait. */
+const HELD_REPLIES_LIMIT = 1000;
+
 export interface RelayStore {
     readonly kind: 'memory' | 'file' | 'upstash';
     /** How much this store keeps (relayLimitsFromEnv). */
@@ -79,6 +89,9 @@ export interface RelayStore {
      */
     putFacility(facility: Facility): Promise<void>;
     listFacilities(): Promise<Facility[]>;
+    getHeldReplies(id: string): Promise<HeldReplies | undefined>;
+    putHeldReplies(entry: HeldReplies): Promise<void>;
+    dropHeldReplies(id: string): Promise<void>;
     /** Count one failed PIN; returns failures in the current window. */
     recordPinFailure(userId: string, windowSeconds: number): Promise<number>;
     pinFailures(userId: string): Promise<number>;
@@ -133,6 +146,7 @@ export class MemoryStore implements RelayStore {
     protected tickets = new Map<string, MaintenanceTicket>();
     protected users = new Map<string, StaffUser>();
     protected facilities = new Map<string, Facility>();
+    protected replies = new Map<string, HeldReplies>();
     private failures = new Map<string, { count: number; until: number }>();
     private locks = new Map<string, Promise<unknown>>();
 
@@ -153,6 +167,9 @@ export class MemoryStore implements RelayStore {
     async listUsers() { return [...this.users.values()]; }
     async putFacility(f: Facility) { this.facilities.set(f.id, f); }
     async listFacilities() { return [...this.facilities.values()]; }
+    async getHeldReplies(id: string) { return this.replies.get(id); }
+    async putHeldReplies(entry: HeldReplies) { this.replies.set(entry.id, entry); trim(this.replies, HELD_REPLIES_LIMIT); }
+    async dropHeldReplies(id: string) { this.replies.delete(id); }
 
     async recordPinFailure(userId: string, windowSeconds: number) {
         const now = Date.now();
@@ -180,7 +197,7 @@ export class MemoryStore implements RelayStore {
     }
 
     async reset() {
-        this.referrals.clear(); this.patients.clear(); this.resources.clear(); this.tickets.clear(); this.users.clear(); this.facilities.clear(); this.failures.clear();
+        this.referrals.clear(); this.patients.clear(); this.resources.clear(); this.tickets.clear(); this.users.clear(); this.facilities.clear(); this.replies.clear(); this.failures.clear();
     }
 }
 
@@ -194,6 +211,7 @@ interface Snapshot {
     users: StaffUser[];
     /** Absent in files written before the relay kept a facility directory: those load as having none. */
     facilities?: Facility[];
+    replies?: HeldReplies[];
 }
 
 /**
@@ -241,6 +259,7 @@ export class FileStore extends MemoryStore {
         for (const t of saved.tickets ?? []) this.tickets.set(t.id, t);
         for (const u of saved.users ?? []) this.users.set(u.id, u);
         for (const f of saved.facilities ?? []) this.facilities.set(f.id, f);
+        for (const r of saved.replies ?? []) this.replies.set(r.id, r);
     }
 
     override async putReferral(entry: CachedReferral) { await super.putReferral(entry); await this.save(); }
@@ -249,6 +268,8 @@ export class FileStore extends MemoryStore {
     override async putTicket(t: MaintenanceTicket) { await super.putTicket(t); await this.save(); }
     override async putUser(u: StaffUser) { await super.putUser(u); await this.save(); }
     override async putFacility(f: Facility) { await super.putFacility(f); await this.save(); }
+    override async putHeldReplies(entry: HeldReplies) { await super.putHeldReplies(entry); await this.save(); }
+    override async dropHeldReplies(id: string) { await super.dropHeldReplies(id); await this.save(); }
     override async deleteReferrals(ids: string[]) { const n = await super.deleteReferrals(ids); if (n) await this.save(); return n; }
     override async reset() { await super.reset(); await this.save(); }
 
@@ -267,6 +288,7 @@ export class FileStore extends MemoryStore {
                 tickets: [...this.tickets.values()],
                 users: [...this.users.values()],
                 facilities: [...this.facilities.values()],
+                replies: [...this.replies.values()],
             };
             await this.write(JSON.stringify(snapshot));
         });
@@ -296,6 +318,7 @@ const K = {
     tickets: 'nm:tickets',
     users: 'nm:users',
     facilities: 'nm:facilities',
+    replies: 'nm:slip-replies',
     failures: (userId: string) => `nm:pinfail:${userId}`,
     lock: (key: string) => `nm:lock:${key}`,
 };
@@ -356,6 +379,12 @@ export class UpstashStore implements RelayStore {
     listUsers() { return this.hall<StaffUser>(K.users); }
     putFacility(f: Facility) { return this.hput(K.facilities, f.id, f); }
     listFacilities() { return this.hall<Facility>(K.facilities); }
+    getHeldReplies(id: string) { return this.hget<HeldReplies>(K.replies, id); }
+    async putHeldReplies(entry: HeldReplies) {
+        await this.hput(K.replies, entry.id, entry, true);
+        await this.bound<HeldReplies>(K.replies, HELD_REPLIES_LIMIT, e => e.id);
+    }
+    async dropHeldReplies(id: string) { await this.redis.hdel(K.replies, id); }
 
     async recordPinFailure(userId: string, windowSeconds: number) {
         const key = K.failures(userId);
@@ -388,7 +417,7 @@ export class UpstashStore implements RelayStore {
     }
 
     async reset() {
-        await this.redis.del(K.referrals, K.patients, K.resources, K.tickets, K.users, K.facilities);
+        await this.redis.del(K.referrals, K.patients, K.resources, K.tickets, K.users, K.facilities, K.replies);
     }
 }
 

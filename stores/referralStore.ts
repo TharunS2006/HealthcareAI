@@ -18,7 +18,7 @@
  */
 
 import { create } from 'zustand';
-import { newReferralId } from '@/lib/ids';
+import { newReferralId, newReplyKey } from '@/lib/ids';
 import { VaultLockedError } from '@/lib/security/vault';
 import { v4 as uuidv4 } from 'uuid';
 import toast from 'react-hot-toast';
@@ -304,7 +304,7 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
 
         create: async (input, session) => {
             const result = wf.createReferral(
-                { ...input, id: newReferralId(), eventId: uuidv4(), at: new Date().toISOString() },
+                { ...input, id: newReferralId(), eventId: uuidv4(), at: new Date().toISOString(), replyKey: newReplyKey() },
                 actorOf(session)
             );
             if (!result.ok) return { ok: false, message: result.message };
@@ -497,7 +497,11 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
                     // Stored; but if the records locked meanwhile, memory stays empty.
                     if (epoch === lockEpoch) set(state => ({ referrals: [merged, ...state.referrals.filter(r => r.id !== merged.id)] }));
                     // Opened from the patient's slip, and complete now: the district may have it.
-                    if (local?.fromSlip && !merged.fromSlip) void queueReferral(merged);
+                    // Answered from the slip: the relay wrote that step, so no device has sent it to the district yet. The sender's does.
+                    const known = new Set(local?.timeline.map(e => e.id));
+                    const answered = merged.fromFacilityId === useAuthStore.getState().session?.facilityId
+                        && merged.timeline.some(e => e.actor.role === 'SLIP' && !known.has(e.id));
+                    if ((local?.fromSlip && !merged.fromSlip) || answered) void queueReferral(merged);
                 }
             } catch (error) {
                 // Locked: asked for again once this device's records open (the

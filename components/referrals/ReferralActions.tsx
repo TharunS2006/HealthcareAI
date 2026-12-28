@@ -18,6 +18,7 @@ import { actorOf } from '@/lib/auth/session';
 import { resolveWard, type AlternativeFacility, type CapacityCheck, type FacilityAvailability } from '@/lib/capacity/availability';
 import type { ResourceRequirements } from '@/lib/capacity/requirements';
 import { wardWord } from '@/lib/capacity/words';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { shortName } from '@/lib/data/levels';
 import { useSay } from '@/lib/hooks/useSay';
 import { REFERRAL_TIMING } from '@/lib/referrals/config';
@@ -30,8 +31,10 @@ import { useReferralStore, type StoreResult } from '@/stores/referralStore';
 import type { Facility } from '@/types/facility';
 import type { ReferralRecord, TriagePriority } from '@/types/patient';
 import type { RejectReasonCode } from '@/types/referral';
+import { SlipButton } from './ReferralSlip';
+import { EMPTY_REPORT, ReportFields, reportReady, saveReport } from './ReportForm';
 
-type Panel = null | 'ACCEPT' | 'REJECT' | 'REROUTE' | 'DISPATCH' | 'DISCHARGE' | 'ESCALATE_ONWARD' | 'TREATMENT_NOTE';
+type Panel = null | 'ACCEPT' | 'REJECT' | 'REROUTE' | 'DISPATCH' | 'DISCHARGE' | 'ESCALATE_ONWARD' | 'TREATMENT_NOTE' | 'REPORT';
 
 interface Props {
     referral: ReferralRecord;
@@ -78,14 +81,18 @@ export default function ReferralActions({ referral: ref, session, now, requireme
     const [onwardTarget, setOnwardTarget] = useState('');
     const [onwardReason, setOnwardReason] = useState('');
     const [onwardPriority, setOnwardPriority] = useState<TriagePriority>('URGENT');
+    const [report, setReport] = useState(EMPTY_REPORT);
 
     useEffect(() => {
         setPanel(null);
         setError(null);
+        setReport(EMPTY_REPORT);
     }, [ref.id]);
 
     const actions = wf.availableActions(actorOf(session), ref, now);
-    if (actions.length === 0) return null;
+    // The slip goes with the patient, whether or not the hospital uses the app.
+    const slip = session.facilityId === ref.fromFacilityId && wf.isOpenCase(ref);
+    if (actions.length === 0 && !slip) return null;
     const may = (a: (typeof actions)[number]) => actions.includes(a);
 
     const to = centreLabel(ref.toFacilityId, ref.toFacilityName, language);
@@ -143,12 +150,16 @@ export default function ReferralActions({ referral: ref, session, now, requireme
                 {may('DISPATCH') && (
                     <button type="button" disabled={busy} aria-expanded={panel === 'DISPATCH'} className="btn btn-primary" onClick={() => setPanel('DISPATCH')}>{say('Record departure', 'रवानगी दर्ज करें', 'प्रस्थान नोंदवा')}</button>
                 )}
+                {slip && <SlipButton referral={ref} className="btn" />}
+                {may('REPORT') && (
+                    <button type="button" disabled={busy} aria-expanded={panel === 'REPORT'} className="btn" onClick={() => setPanel('REPORT')}>{say('Record outcome', 'परिणाम दर्ज करें', 'परिणाम नोंदवा')}</button>
+                )}
                 {may('MARK_ARRIVED') && (
                     <button type="button" disabled={busy} className="btn btn-primary" onClick={() => void run(() => act(ref.id, { action: 'MARK_ARRIVED' }, session), say('Arrival recorded', 'आगमन दर्ज हुआ', 'आगमन नोंदवले'))}>{say('Record arrival', 'आगमन दर्ज करें', 'आगमन नोंदवा')}</button>
                 )}
                 {may('ADMIT') && (
-                    <button type="button" disabled={busy} className="btn btn-primary" onClick={() => void run(() => act(ref.id, { action: 'ADMIT', admitWard }, session), say('Admitted. Bed count updated.', 'भर्ती हुआ। बिस्तर गिनती अद्यतन।', 'दाखल केले. खाटांची मोजणी अद्ययावत.'))}>
-                        {say(`Admit to ${wardWord(admitWard, 'en')} ward`, `${wardWord(admitWard, 'hi')} वार्ड में भर्ती करें`, `${wardWord(admitWard, 'mr')} विभागात दाखल करा`)}
+                    <button type="button" disabled={busy} className="btn btn-primary" onClick={() => void run(() => act(ref.id, { action: 'ADMIT', admitWard }, session), REFERRALS_ONLY ? say('Admission recorded', 'भर्ती दर्ज हुई', 'दाखल केल्याची नोंद झाली') : say('Admitted. Bed count updated.', 'भर्ती हुआ। बिस्तर गिनती अद्यतन।', 'दाखल केले. खाटांची मोजणी अद्ययावत.'))}>
+                        {REFERRALS_ONLY ? say('Record admission', 'भर्ती दर्ज करें', 'दाखल केल्याची नोंद करा') : say(`Admit to ${wardWord(admitWard, 'en')} ward`, `${wardWord(admitWard, 'hi')} वार्ड में भर्ती करें`, `${wardWord(admitWard, 'mr')} विभागात दाखल करा`)}
                     </button>
                 )}
                 {may('ACKNOWLEDGE') && (
@@ -216,7 +227,9 @@ export default function ReferralActions({ referral: ref, session, now, requireme
                               )
                             : check.bedRequired
                               ? say('No suitable bed available. No bed will be reserved.', 'उपयुक्त बिस्तर उपलब्ध नहीं। बिस्तर आरक्षित नहीं होगा।', 'योग्य खाट उपलब्ध नाही. खाट राखीव राहणार नाही.')
-                              : say('OPD case. No bed required.', 'ओपीडी मामला। बिस्तर आवश्यक नहीं।', 'ओपीडी रुग्ण. खाट आवश्यक नाही.')}
+                              : REFERRALS_ONLY
+                                ? senderTold
+                                : say('OPD case. No bed required.', 'ओपीडी मामला। बिस्तर आवश्यक नहीं।', 'ओपीडी रुग्ण. खाट आवश्यक नाही.')}
                     </p>
                     {canReserve && (
                         <Field label={say('Instructions for the ambulance and family', 'एम्बुलेंस और परिवार के लिए निर्देश', 'रुग्णवाहिका व कुटुंबासाठी सूचना')} htmlFor={`handover-${ref.id}`}>
@@ -280,6 +293,33 @@ export default function ReferralActions({ referral: ref, session, now, requireme
                             void run(() => act(ref.id, { action: 'REROUTE', reroute: { id: f.id, name: f.name, type: f.type } }, session), say(`Sent to ${shortName(f, 'en')}`, `${shortName(f, 'hi')} को भेजा गया`, `${shortName(f, 'mr')}कडे पाठवले`));
                         }}
                     />
+                </StepForm>
+            )}
+
+            {panel === 'REPORT' && (
+                <StepForm
+                    onCancel={cancel}
+                    buttons={
+                        <button
+                            type="button"
+                            disabled={busy || !reportReady(report)}
+                            className="btn btn-primary"
+                            onClick={async () => {
+                                setBusy(true);
+                                const problem = await saveReport(ref.id, report, session);
+                                setBusy(false);
+                                setError(problem);
+                                if (problem) return;
+                                toast.success(say('Outcome recorded', 'परिणाम दर्ज हुआ', 'परिणाम नोंदवला'));
+                                setPanel(null);
+                                setReport(EMPTY_REPORT);
+                            }}
+                        >
+                            {say('Save outcome', 'परिणाम सहेजें', 'परिणाम जतन करा')}
+                        </button>
+                    }
+                >
+                    <ReportFields id={ref.id} draft={report} onChange={setReport} />
                 </StepForm>
             )}
 

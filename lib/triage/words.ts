@@ -1,8 +1,8 @@
 /**
  * Why a patient got their colour, and what to do about it, in the reader's
- * language. lib/triage/model.ts decides and lists its findings as flags; this
+ * language. lib/triage/rules.ts decides and lists its findings as flags; this
  * puts each flag beside the reading it came from. The English text is also
- * what the model stores as `reasoning` and `recommendedAction`.
+ * what the rules store as `reasoning` and `recommendedAction`.
  */
 
 import { unrecognisedComplaint } from '@/lib/triage/complaint';

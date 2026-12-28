@@ -13,7 +13,7 @@
  * @module server/relay/clock
  */
 
-import { lastEvent, markDelivered, normalizeReferral, sweepReferrals } from '../../lib/referrals/workflow';
+import { lastEvent, markDelivered, normalizeReferral, reportOf, sweepReferrals } from '../../lib/referrals/workflow';
 import { REFERRAL_TIMING } from '../../lib/referrals/config';
 import type { StaffUser } from '../../lib/auth/users';
 import type { NotificationRecord } from '../../types/referral';
@@ -80,7 +80,7 @@ function advance(entry: CachedReferral, now: number, directory: readonly StaffUs
 
 /** The text now due about this referral, claimed as being sent; null when none is. */
 function nextText({ referral: ref, alert }: CachedReferral, now: number): ReferralAlert | null {
-    if (ref.priority !== 'EMERGENCY' || (ref.status !== 'SENT' && ref.status !== 'DELIVERED')) return null;
+    if (ref.priority !== 'EMERGENCY' || (ref.status !== 'SENT' && ref.status !== 'DELIVERED') || reportOf(ref)) return null;
     const sent = lastEvent(ref, 'SEND');
     if (!sent) return null;
     const waited = now - Date.parse(sent.at);

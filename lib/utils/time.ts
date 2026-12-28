@@ -91,6 +91,9 @@ export const dayName = (moment: Moment, language: Language = 'en') => write(mome
 /** "22 December". */
 export const dayMonth = (moment: Moment, language: Language = 'en') => write(moment, d => `${d.getDate()} ${MONTHS[language][d.getMonth()]}`);
 
+/** "December 2026": the month of a register. */
+export const monthYear = (moment: Moment, language: Language = 'en') => write(moment, d => `${MONTHS[language][d.getMonth()]} ${d.getFullYear()}`);
+
 /** "Tuesday, 22 December". */
 export const weekday = (moment: Moment, language: Language = 'en') => write(moment, d => `${dayName(d, language)}, ${dayMonth(d, language)}`);
 

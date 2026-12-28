@@ -14,7 +14,7 @@ import { equipmentDown, type FacilityAvailability } from '@/lib/capacity/availab
 import { equipmentWord } from '@/lib/capacity/words';
 import { levelRank, shortName } from '@/lib/data/levels';
 import { useSay } from '@/lib/hooks/useSay';
-import { isOpenReferral } from '@/lib/referrals/workflow';
+import { isOpenCase } from '@/lib/referrals/workflow';
 import { useLanguageStore } from '@/stores/languageStore';
 import type { Facility } from '@/types/facility';
 import type { ReferralRecord } from '@/types/patient';
@@ -78,7 +78,7 @@ export default function CentresTable({ facilities, referrals, availabilityOf }: 
     const label = say('Bed position', 'बिस्तरों की स्थिति', 'खाटांची स्थिती');
 
     const rows = rowsOf(facilities).map(row => {
-        const coming = referrals.filter(r => r.toFacilityId === row.facility.id && isOpenReferral(r.status));
+        const coming = referrals.filter(r => r.toFacilityId === row.facility.id && isOpenCase(r));
         return { row, a: availabilityOf(row.facility.id), coming: coming.length, emergencies: coming.filter(r => r.priority === 'EMERGENCY').length };
     });
     type Line = (typeof rows)[number];

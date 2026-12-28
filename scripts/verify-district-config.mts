@@ -17,6 +17,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { districtConfigProblems } from '../lib/config/districtConfigProblems';
+import { scopeProblems } from '../lib/config/districtConfigProblems';
 import { demoSeedProblem } from '../lib/data/facilities';
 
 // The rules live in lib/config, where the relay and the Super Admin's form use
@@ -28,6 +29,8 @@ if (isMain) {
     const path = resolve(process.argv[2] ?? 'config/district.json');
     const config = JSON.parse(readFileSync(path, 'utf8'));
     const problems = districtConfigProblems(config);
+    // The build this runs before may set its own (lib/config/scope.ts).
+    if (process.env.NEXT_PUBLIC_APP_SCOPE) problems.push(...scopeProblems(process.env.NEXT_PUBLIC_APP_SCOPE, 'NEXT_PUBLIC_APP_SCOPE'));
     let failed = problems.length;
     const check = (name: string, ok: boolean) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`); if (!ok) failed += 1; };
     check(`${path} has no problems${problems.length ? `:\n  ${problems.join('\n  ')}` : ''}`, problems.length === 0);
@@ -45,6 +48,7 @@ if (isMain) {
             check(`catches ${name}`, districtConfigProblems(c).some(p => pattern.test(p)));
         };
         const child = config.facilities.findIndex((f: { parentFacilityId?: string }) => f.parentFacilityId);
+        expect('a misspelt scope', c => { c.scope = 'full'; }, /scope: must be one of REFERRALS, FULL/);
         expect('a duplicate id', c => { c.facilities[1].id = c.facilities[0].id; }, /used twice/);
         expect('a parent that does not exist', c => { c.facilities[child].parentFacilityId = 'nope-01'; }, /not a facility in this file/);
         expect('swapped latitude and longitude', c => { const l = c.facilities[0].location; [l.lat, l.lng] = [l.lng, l.lat]; }, /not a latitude in India/);

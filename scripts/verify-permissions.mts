@@ -14,6 +14,8 @@
  *                    every seeded user is posted at a facility of their tier.
  */
 
+import './full-scope.mts';
+
 const P = await import('../lib/auth/permissions');
 const { SEED_USERS } = await import('../lib/auth/users');
 const { FACILITY_NETWORK } = await import('../lib/data/facilities');

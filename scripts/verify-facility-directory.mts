@@ -25,6 +25,7 @@
  *                   demo where it does not fit cannot drift from the seed
  */
 
+import './full-scope.mts';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { readdirSync, readFileSync, statSync } from 'node:fs';

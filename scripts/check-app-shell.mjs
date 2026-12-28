@@ -134,7 +134,7 @@ async function goTo(page, path, expect = path) {
     await page.waitForTimeout(1500);
 }
 
-const SCREENS = ['/staff/login', '/facilities', '/emergency', '/services-info'];
+const SCREENS = ['/staff/login', '/facilities', '/emergency', '/reply'];
 
 try {
     console.log('\n1. OPEN AT');
@@ -153,10 +153,10 @@ try {
             check(where === path && title !== '' && title !== home, `${platform} ${path}: renders itself (${title || 'no heading'})`);
         }
         // Behind sign-in: the guard sends a signed-out visitor on to /403, and
-        // the home screen's HTML under /opd would not hydrate cleanly.
-        await goTo(page, '/opd', '/403');
+        // the home screen's HTML under /referrals would not hydrate cleanly.
+        await goTo(page, '/referrals', '/403');
         const refused = new URL(page.url());
-        check(refused.pathname === '/403' && refused.searchParams.get('from') === '/opd', `${platform} /opd: signed out, goes to ${refused.pathname}${refused.search}`);
+        check(refused.pathname === '/403' && refused.searchParams.get('from') === '/referrals', `${platform} /referrals: signed out, goes to ${refused.pathname}${refused.search}`);
         check(seen.fallback === 0, `${platform}: every screen opened by the script in <head>, none by the fallback (${seen.fallback} fallback request(s))`);
         check(errors.length === 0, `${platform}: no uncaught error, hydration included${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`);
         await context.close();

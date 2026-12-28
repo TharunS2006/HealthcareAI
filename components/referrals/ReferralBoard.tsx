@@ -73,7 +73,7 @@ export default function ReferralBoard({ session, selectedId, onOpen, compact = f
     };
     const visible = inScope[scope];
 
-    const open = (s: Scope) => inScope[s].filter(r => wf.phaseOf(r.status) !== 'CLOSED').length;
+    const open = (s: Scope) => inScope[s].filter(r => wf.stageOf(r) !== 'CLOSED').length;
     const tabs = [
         ...(receives && !districtWide ? [{ value: 'INCOMING' as const, label: say('Incoming', 'आने वाले', 'येणारे'), count: open('INCOMING') }] : []),
         ...(sends && !districtWide ? [{ value: 'OUTGOING' as const, label: say('Outgoing', 'भेजे गए', 'पाठवलेले'), count: open('OUTGOING') }] : []),
@@ -97,7 +97,7 @@ export default function ReferralBoard({ session, selectedId, onOpen, compact = f
         const note = stateNote(r, now, say, language);
         return (
             <>
-                <ReferralState status={r.status} />
+                <ReferralState referral={r} />
                 {note.text && <span className={`block ${note.urgent ? 'font-semibold text-red' : 'text-ink-2'}`}>{note.text}</span>}
             </>
         );
@@ -129,7 +129,7 @@ export default function ReferralBoard({ session, selectedId, onOpen, compact = f
         </ul>
     );
 
-    const groups = PHASES.map(phase => ({ phase, rows: visible.filter(r => wf.phaseOf(r.status) === phase) })).filter(group => group.rows.length > 0);
+    const groups = PHASES.map(phase => ({ phase, rows: visible.filter(r => wf.stageOf(r) === phase) })).filter(group => group.rows.length > 0);
     const closedToggle = (
         <button type="button" aria-expanded={showClosed} onClick={() => setShowClosed(!showClosed)} className="btn-text">
             {showClosed ? say('Hide', 'छिपाएँ', 'लपवा') : say('Show', 'दिखाएँ', 'दाखवा')}
@@ -158,7 +158,7 @@ export default function ReferralBoard({ session, selectedId, onOpen, compact = f
                         </th>
                     </tr>
                     {(phase !== 'CLOSED' || showClosed) && rows.map(r => {
-                        const alarm = stateNote(r, now, say, language).urgent && r.status !== 'REJECTED';
+                        const alarm = stateNote(r, now, say, language).urgent && !wf.needsAnotherFacility(r);
                         return (
                             // The name is the control; a click anywhere on the row is a convenience for a mouse or a thumb.
                             <tr key={r.id} onClick={() => onOpen(r.id)} className={`cursor-pointer ${alarm ? 'bg-red-tint' : 'bg-page hover:bg-wash'}`}>

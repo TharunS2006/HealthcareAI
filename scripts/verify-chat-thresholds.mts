@@ -2,7 +2,7 @@
  * Chat-assistant threshold check — `npm run verify:chat-thresholds`
  *
  * lib/chat/knowledgeBase.ts::CLINICAL_THRESHOLDS is a hand-copied mirror of the
- * boundaries enforced in assessClinically() (lib/triage/model.ts), because that
+ * boundaries enforced in assessClinically() (lib/triage/rules.ts), because that
  * function is private and exports nothing a second consumer can import. A copy
  * can silently drift from the engine it describes — a chatbot that tells a
  * health worker "SpO2 below 92 is critical" when the engine actually fires at
@@ -10,20 +10,16 @@
  *
  * This script does not re-derive the thresholds; it drives classifyTriage()
  * itself at and past each stated boundary and asserts the resulting status
- * escalates the way CLINICAL_THRESHOLDS claims. If lib/triage/model.ts changes
+ * escalates the way CLINICAL_THRESHOLDS claims. If lib/triage/rules.ts changes
  * a threshold, this fails until knowledgeBase.ts is updated to match.
  *
- * It deliberately does NOT assert GREEN just short of a boundary: the neural
- * network can independently flag an otherwise-normal reading (the escalate-only
- * design tolerates that — a false RED is safe, a false GREEN is not), so "not
- * yet triggered" is not a guarantee this system makes. Only the escalation
- * direction — that the stated number reliably produces the stated acuity — is
- * a safety-relevant claim, and that is what this script checks.
+ * What it checks is the escalation direction: that the stated number reliably
+ * produces the stated acuity.
  */
 import type { Vitals } from '../types/patient';
 
 // Dynamic import: lib/ is CJS under this package.json, so named ESM bindings aren't static.
-const { classifyTriage } = await import('../lib/triage/model');
+const { classifyTriage } = await import('../lib/triage/rules');
 const { CLINICAL_THRESHOLDS } = await import('../lib/chat/knowledgeBase');
 
 const healthy: Vitals = {
@@ -76,7 +72,7 @@ let pass = 0;
 const failures: string[] = [];
 
 for (const c of cases) {
-    const r = await classifyTriage(c.vitals);
+    const r = classifyTriage(c.vitals);
     const ok = r.status === c.expect;
     if (ok) pass++;
     else failures.push(`${c.name}: expected ${c.expect}, got ${r.status} (${r.reasoning})`);
@@ -88,7 +84,7 @@ for (const f of failures) console.log(` FAIL ${f}`);
 console.log(
     failures.length === 0
         ? '\nCLINICAL_THRESHOLDS in lib/chat/knowledgeBase.ts matches assessClinically() exactly.'
-        : '\nMISMATCH — update CLINICAL_THRESHOLDS in lib/chat/knowledgeBase.ts to match lib/triage/model.ts.'
+        : '\nMISMATCH — update CLINICAL_THRESHOLDS in lib/chat/knowledgeBase.ts to match lib/triage/rules.ts.'
 );
 
 process.exit(failures.length === 0 ? 0 : 1);

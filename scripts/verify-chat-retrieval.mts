@@ -25,6 +25,8 @@
  */
 
 // Dynamic import: lib/ is CJS under this package.json, so named ESM bindings aren't static.
+import './full-scope.mts';
+
 const { retrieveOffline } = await import('../lib/chat/retrieve');
 
 type Language = 'en' | 'mr' | 'hi';

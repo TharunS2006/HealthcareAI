@@ -100,6 +100,8 @@ const build = spawnSync('npm', ['run', 'build'], {
     env: {
         ...process.env,
         NEXT_PUBLIC_DEPLOYMENT_MODE: 'production',
+        // The first day's flow begins at the OPD desk, which only the full app has.
+        NEXT_PUBLIC_APP_SCOPE: 'FULL',
         NEXT_PUBLIC_MESH_URL: `http://localhost:${relayPort}`,
         NEXT_PUBLIC_MESH_TRANSPORT: '',
         NEXT_PUBLIC_REPORTING_URL: `http://localhost:${districtPort}`,

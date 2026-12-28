@@ -95,9 +95,12 @@ check('the simulation shows staff screens to anyone, so it mounts the notice for
     /\{!framed && <SessionProvider session=\{left\}><DraftTranslationNotice [^>]*\/><\/SessionProvider>\}/.test(read('app/demo/simulation/page.tsx')));
 
 const opd = read('app/opd/page.tsx');
-const start = opd.indexOf("say('Danger signs'");
-const signs = opd.slice(start, opd.indexOf('</FieldGroup>', start));
-check('registration: the danger signs carry the clinical notice above the list',
+const ticks = read('components/opd/DangerSignTicks.tsx');
+const start = ticks.indexOf("say('Danger signs'");
+const signs = ticks.slice(start, ticks.indexOf('</FieldGroup>', start));
+check('registration and the referral form ask for danger signs with the same ticks',
+    [opd, read('components/referrals/NewReferralForm.tsx')].every(form => /<DangerSignTicks\b/.test(form)));
+check('the danger signs carry the clinical notice above the list',
     start >= 0 && /<DraftTranslationNotice set="clinical"[^>]*\/>[\s\S]*signs\.map\(/.test(signs), signs.slice(0, 200));
 check('…and in Hindi or Marathi each sign has its English name under the draft one',
     /\{sign\.label\[language\]\}\s*\{language !== 'en' && <span lang="en"[^>]*>\{sign\.label\.en\}<\/span>\}/.test(signs), signs.slice(-400));

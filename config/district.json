@@ -1,4 +1,5 @@
 {
+  "scope": "REFERRALS",
   "deployment": {
     "authority": {
       "en": "Public Health Department",

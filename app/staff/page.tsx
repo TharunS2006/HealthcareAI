@@ -12,6 +12,7 @@ import { Figures, Page, PageHead, Section, type Figure } from '@/components/ui/P
 import { isDistrictWide } from '@/lib/auth/permissions';
 import { roleName } from '@/lib/auth/roleNames';
 import { useSession } from '@/lib/auth/session';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { useSay } from '@/lib/hooks/useSay';
 import { navFor } from '@/lib/nav';
 import * as wf from '@/lib/referrals/workflow';
@@ -38,7 +39,7 @@ export default function StaffHome() {
     const figures = useMemo<Figure[]>(() => {
         if (!session) return [];
         const all = isDistrictWide(session.role);
-        const waiting = referrals.filter(r => (all || r.toFacilityId === session.facilityId) && r.status !== 'CREATED' && wf.phaseOf(r.status) === 'AWAITING');
+        const waiting = referrals.filter(r => (all || r.toFacilityId === session.facilityId) && r.status !== 'CREATED' && wf.stageOf(r) === 'AWAITING');
         const emergencies = waiting.filter(r => r.priority === 'EMERGENCY').length;
         const unread = notifications.filter(n => n.recipient_user_id === session.userId && !n.is_read).length;
         const faults = tickets.filter(t => t.status !== 'RESOLVED' && (all || t.facilityId === session.facilityId)).length;
@@ -48,8 +49,10 @@ export default function StaffHome() {
             { label: say('Emergencies pending', 'लंबित आपातकालीन मामले', 'प्रलंबित आपत्कालीन'), value: emergencies, urgent: emergencies > 0 },
             { label: say('Referrals pending', 'लंबित रेफरल', 'प्रलंबित संदर्भ'), value: waiting.length },
             { label: say('Unread notifications', 'अनपढ़ सूचनाएँ', 'न वाचलेल्या सूचना'), value: unread },
-            { label: say('Equipment faults', 'उपकरण ख़राबियाँ', 'उपकरणांतील बिघाड'), value: faults },
-            { label: say('Patients registered today', 'आज पंजीकृत मरीज़', 'आज नोंदणी झालेले रुग्ण'), value: registered },
+            ...(REFERRALS_ONLY ? [] : [
+                { label: say('Equipment faults', 'उपकरण ख़राबियाँ', 'उपकरणांतील बिघाड'), value: faults },
+                { label: say('Patients registered today', 'आज पंजीकृत मरीज़', 'आज नोंदणी झालेले रुग्ण'), value: registered },
+            ]),
         ];
     }, [session, referrals, notifications, tickets, patients, say]);
 

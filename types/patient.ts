@@ -135,6 +135,12 @@ export interface ReferralRecord {
     treatmentNotes?: TreatmentNote[];
     sentVia?: 'RELAY' | 'LOCAL_PEER';
     /**
+     * Made with the referral and printed on its slip: whoever holds the slip
+     * may answer it without an account (lib/referrals/replyLink.ts). Absent on
+     * referrals raised before December 2026.
+     */
+    replyKey?: string;
+    /**
      * Read from the QR code on the patient's slip (lib/referrals/slip.ts), and
      * the sender's own copy has not arrived yet: long text may be cut short.
      */

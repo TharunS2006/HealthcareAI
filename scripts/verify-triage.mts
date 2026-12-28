@@ -1,34 +1,24 @@
 /**
  * Triage regression check — `npm run verify:triage`
  *
- * Guards the four properties the triage engine must never lose. Each was a real defect:
+ * Guards what triage must never lose. Each was a real defect:
  *
  *   1. ACUITY        every danger sign reaches its expected acuity. Substring-matched
- *                    overrides used to miss shock, hypoglycaemia, bradypnoea and altered
+ *                    findings used to miss shock, hypoglycaemia, bradypnoea and altered
  *                    sensorium entirely.
- *   2. DISCRIMINATION a healthy adult must classify GREEN. A degenerate training set once
- *                    made the network answer RED for every patient, which also made the
- *                    clinical override unreachable (an override may only escalate).
- *   3. DETERMINISM   identical vitals must yield an identical verdict. Run this twice in
- *                    separate processes and diff the output: the network is trained at
- *                    runtime, so reproducibility depends on the seeded dataset and
- *                    initialisers holding.
- *   4. RULES DECIDE  the colour is always the danger-sign rules' colour; the network's
- *                    opinion is reported beside it (modelCheck) and never changes it,
- *                    because measured against the rules it only ever over-triaged. (Earlier:
- *                    `confidence` must describe the class actually returned, never the
- *                    bare argmax of a softmax that a rule then overruled.
- *   5. FALLBACK      with the model unavailable — still training, timed out, or failed on
- *                    a low-end phone — the IPHS rules alone give every case the same
- *                    acuity, and the result says the rules decided.
+ *   2. DISCRIMINATION a healthy patient of any age classifies GREEN.
+ *   3. DETERMINISM   identical readings give an identical result.
+ *   4. NO AI CLAIMED the level comes from fixed rules and the result says so. A neural
+ *                    network used to run beside them, trained on made-up data and never
+ *                    able to change the result; nothing of it may come back unnoticed.
  *
  * Uses tsx (already a devDependency) rather than a test framework, so it adds no deps.
  */
-import type { TriageResult } from '../lib/triage/model';
+import type { TriageResult } from '../lib/triage/rules';
 import type { Vitals } from '../types/patient';
 
 // Dynamic import: lib/ is CJS under this package.json, so named ESM bindings aren't static.
-const { classifyTriage, classifyByRules, loadTriageModel } = await import('../lib/triage/model');
+const { classifyTriage } = await import('../lib/triage/rules');
 
 const healthy: Vitals = {
     spo2: 98, heartRate: 76, bloodPressure: { systolic: 118, diastolic: 76 },
@@ -87,59 +77,35 @@ const cases: Array<{ name: string; expect: 'RED' | 'YELLOW' | 'GREEN'; vitals: V
 
 let pass = 0;
 const failures: string[] = [];
-const sources = new Set<string>();
-
-// Trained first: the app gives the network four seconds and then goes on without
-// it, and a busy machine takes longer. What is checked here is not its speed.
-if (!(await loadTriageModel())) failures.push('the model did not load');
 
 for (const c of cases) {
-    const r: TriageResult = await classifyTriage(c.vitals);
-    const again: TriageResult = await classifyTriage(c.vitals);
+    const r: TriageResult = classifyTriage(c.vitals);
 
     const problems: string[] = [];
     if (r.status !== c.expect) problems.push(`expected ${c.expect}, got ${r.status}`);
-    if (r.status !== again.status || JSON.stringify(r.modelCheck) !== JSON.stringify(again.modelCheck)) problems.push('non-deterministic');
-    // The rules decide; the network's opinion may differ but never changes the colour.
-    const rules = classifyByRules(c.vitals);
-    if (r.status !== rules.status) problems.push(`status ${r.status} differs from the rules' ${rules.status}`);
+    if (JSON.stringify(r) !== JSON.stringify(classifyTriage(c.vitals))) problems.push('non-deterministic');
     if (r.decisionSource !== 'RULE_ENGINE') problems.push(`decision source ${r.decisionSource}`);
-    // The network is for complete adult records only.
-    const minor = c.vitals.childAgeMonths !== undefined || (c.vitals.ageYears !== undefined && c.vitals.ageYears < 18);
+    if (r.status !== 'GREEN' && r.flagsDetected.length === 0) problems.push('no finding given for the level');
     const incomplete = !(c.vitals.spo2 > 0) || !c.vitals.bloodPressure || !c.vitals.respiratoryRate;
-    const off = minor || incomplete;
-    if (off ? r.modelCheck.ran : !r.modelCheck.ran) problems.push(off ? 'model check ran for a minor or an incomplete record' : 'model check did not run');
     if (incomplete && !/Not measured/.test(r.reasoning)) problems.push('missing reading not reported');
     if (r.status === 'RED' && r.priority !== 'EMERGENCY') problems.push(`RED but priority ${r.priority}`);
 
-    sources.add(r.decisionSource);
-    const ok = problems.length === 0;
-    if (ok) pass++;
+    if (problems.length === 0) pass++;
     else failures.push(`${c.name}: ${problems.join('; ')}`);
 
     console.log(
-        `${ok ? 'PASS' : 'FAIL'} ${c.name.padEnd(28)} -> ${String(r.status).padEnd(6)} ` +
-        `${r.decisionSource.padEnd(12)} model ${r.modelCheck.ran ? `${r.modelCheck.status} (${r.modelCheck.agreement})` : 'off'} ` +
+        `${problems.length === 0 ? 'PASS' : 'FAIL'} ${c.name.padEnd(28)} -> ${String(r.status).padEnd(6)} ` +
         `${r.recommendedFacilityTier.padEnd(3)} ${r.flagsDetected.join(',') || '-'}`
     );
 }
 
-// The fallback: on some devices the only triage there is.
-let fallbackPass = 0;
-for (const c of cases) {
-    const r = classifyByRules(c.vitals);
-    const problems: string[] = [];
-    if (r.status !== c.expect) problems.push(`expected ${c.expect}, got ${r.status}`);
-    if (r.decisionSource !== 'RULE_ENGINE') problems.push(`decision source ${r.decisionSource}`);
-    if (r.status === 'RED' && r.priority !== 'EMERGENCY') problems.push(`RED but priority ${r.priority}`);
-    if (r.modelCheck.ran) problems.push('rules-only result claims a model check');
-    sources.add(r.decisionSource);
-    if (problems.length === 0) fallbackPass++;
-    else failures.push(`rules only — ${c.name}: ${problems.join('; ')}`);
-}
-console.log(`\nRules alone (model unavailable): ${fallbackPass}/${cases.length} cases at the expected acuity`);
+// No machine-learning library ships with the app.
+const { readFileSync } = await import('node:fs');
+const { dependencies } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const learned = Object.keys(dependencies).filter(name => /tensorflow|onnx|brain\.js|synaptic|ml5/i.test(name));
+if (learned.length) failures.push(`a machine-learning library is back in package.json: ${learned.join(', ')}`);
 
-console.log(`\n${pass}/${cases.length} passed · decision paths exercised: ${[...sources].sort().join(', ')}`);
+console.log(`\n${pass}/${cases.length} passed`);
 for (const f of failures) console.log(` FAIL ${f}`);
 
 process.exit(failures.length === 0 ? 0 : 1);

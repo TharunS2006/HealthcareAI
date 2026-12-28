@@ -17,11 +17,13 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
+import DangerSignTicks from '@/components/opd/DangerSignTicks';
 import TriageSlip from '@/components/opd/TriageSlip';
 import VitalInput, { NotMeasured, SeverityNote } from '@/components/opd/VitalInput';
 import WaitingNow, { WaitingCount } from '@/components/opd/WaitingNow';
+import AlikePatients, { sexWord, whichPatient } from '@/components/patients/AlikePatients';
+import ScanAbha from '@/components/patients/ScanAbha';
 import DataConsentFields, { ConsentOnRecord } from '@/components/shared/DataConsentFields';
-import DraftTranslationNotice from '@/components/shared/DraftTranslationNotice';
 import RestoreRecords from '@/components/shared/RestoreRecords';
 import { Segmented } from '@/components/ui/Choice';
 import Field, { FieldGroup } from '@/components/ui/Field';
@@ -37,15 +39,16 @@ import { PRODUCTION } from '@/lib/config/mode';
 import { buildConsent, consentProblems, consentStatus, EMPTY_CONSENT, type ConsentDraft } from '@/lib/consent/dataConsent';
 import { shortName } from '@/lib/data/levels';
 import { referralChoices, useFacilities } from '@/lib/facilities/directory';
-import { useSay, type Say } from '@/lib/hooks/useSay';
+import { useSay } from '@/lib/hooks/useSay';
 import { useVoiceInput } from '@/lib/hooks/useVoiceInput';
 import { newPatientId, newQueueEntryId } from '@/lib/ids';
-import { likelyDuplicates, normalisePhone, searchPatients, type DuplicateMatch, type DuplicateReason } from '@/lib/patients/duplicates';
+import type { AbhaCard } from '@/lib/patients/abhaCard';
+import { likelyDuplicates, normalisePhone, searchPatients, type DuplicateMatch } from '@/lib/patients/duplicates';
 import { applyReview, type TriageReview } from '@/lib/pilot/triageReview';
 import { nextTokenNumber } from '@/lib/queue/token';
 import { dangerSignsFor } from '@/lib/triage/dangerSigns';
 import { EMPTY_INTAKE, readIntake, type Avpu, type IntakeDraft, type Unmeasurable } from '@/lib/triage/intake';
-import { classifyTriage, type TriageResult } from '@/lib/triage/model';
+import { classifyTriage, type TriageResult } from '@/lib/triage/rules';
 import { consciousnessSeverity, pressureSeverity, severityOf } from '@/lib/triage/readings';
 import { recordNumber } from '@/lib/utils/recordNumber';
 import { useLanguageStore } from '@/stores/languageStore';
@@ -59,13 +62,6 @@ const num = (text: string) => (text.trim() === '' ? undefined : Number(text));
 
 /** As many records as the search lists. */
 const FOUND = 8;
-
-const matched = (why: DuplicateReason, say: Say): string => ({
-    ABHA: say('Same ABHA number', 'ABHA नंबर समान', 'ABHA क्रमांक सारखा'),
-    PHONE_AND_NAME: say('Same phone number, similar name', 'फ़ोन नंबर समान, नाम मिलता-जुलता', 'फोन क्रमांक सारखा, नाव मिळतेजुळते'),
-    PHONE_AND_AGE: say('Same phone number, sex and age', 'फ़ोन नंबर, लिंग और आयु समान', 'फोन क्रमांक, लिंग व वय सारखे'),
-    NAME_AND_VILLAGE: say('Similar name; same sex, age and village', 'नाम मिलता-जुलता; लिंग, आयु और गाँव समान', 'नाव मिळतेजुळते; लिंग, वय व गाव सारखे'),
-})[why];
 
 /** Evaluation builds only: "Fill the form" in the demo tools opens this page with ?demo=1. */
 function FilledForDemo({ fill }: { fill: () => void }) {
@@ -178,6 +174,15 @@ export default function OPDPage() {
         toast.success(say(`Record opened: ${p.name}. Run triage again.`, `रिकॉर्ड खोला गया: ${p.name}। ट्राइएज फिर करें।`, `नोंद उघडली: ${p.name}. ट्राइएज पुन्हा करा.`));
     };
 
+    /** What the card has goes in over what was typed; what it lacks is left alone. */
+    const fillFromCard = (card: AbhaCard) => {
+        if (card.name) setName(card.name);
+        if (card.age !== undefined) setAgeText(String(card.age));
+        if (card.gender) setGender(card.gender);
+        if (card.abhaNumber) setAbhaId(card.abhaNumber);
+        if (card.phone) setPhone(card.phone);
+    };
+
     // A scanned wristband types the record's id and presses Enter. Two people
     // can share a name, so more than one match is shown to choose from.
     const find = (e: React.FormEvent) => {
@@ -220,9 +225,9 @@ export default function OPDPage() {
         setReview(null);
         setBusy(true);
 
-        // A moment for the button to say so: classifying can hold the page.
+        // A moment for the button to say so: saving can hold the page.
         setTimeout(async () => {
-            const result = await classifyTriage(vitals);
+            const result = classifyTriage(vitals);
             const prefix = result.status === 'RED' ? 'EMG' : result.status === 'YELLOW' ? 'URG' : 'GEN';
             const queue = useQueueStore.getState().queue;
             const token = nextTokenNumber(queue, facility.id, prefix);
@@ -380,8 +385,6 @@ export default function OPDPage() {
     const signs = dangerSignsFor({ pregnant: draft.pregnant, child: draft.child, postpartum: draft.recentDelivery });
     // The marks beside the readings use the limits triage will use for this age.
     const who = { ageYears: num(ageText), childAgeMonths: draft.child ? num(draft.childAgeMonths) : undefined };
-    const sexOf = (p: Patient) => (p.gender === 'F' ? say('female', 'महिला', 'स्त्री') : p.gender === 'M' ? say('male', 'पुरुष', 'पुरुष') : say('other', 'अन्य', 'इतर'));
-    const numberOf = (p: Patient) => say(`Registration no. ${recordNumber(p.id)}`, `पंजीकरण सं. ${recordNumber(p.id)}`, `नोंदणी क्र. ${recordNumber(p.id)}`);
 
     return (
         <Page>
@@ -423,9 +426,9 @@ export default function OPDPage() {
                                                     <button type="button" onClick={() => pick(p)} className="w-full px-3 py-2 text-left hover:bg-brand-tint">
                                                         <span className="flex items-baseline justify-between gap-4">
                                                             <span className="link font-semibold">{p.name}</span>
-                                                            <span className="shrink-0 text-sm">{p.age}, {sexOf(p)}</span>
+                                                            <span className="shrink-0 text-sm">{p.age}, {sexWord(p.gender, say)}</span>
                                                         </span>
-                                                        <span className="block text-sm text-ink-2">{[p.village, p.phone, numberOf(p)].filter(Boolean).join(', ')}</span>
+                                                        <span className="block text-sm text-ink-2">{whichPatient(p, say)}</span>
                                                     </button>
                                                 </li>
                                             ))}
@@ -440,6 +443,7 @@ export default function OPDPage() {
                     <Section main title={say('Registration form', 'पंजीकरण फ़ॉर्म', 'नोंदणी फॉर्म')}>
                         <form onSubmit={e => { e.preventDefault(); register(); }} noValidate className="form-parts flush">
                             <FieldGroup title={say('Patient details', 'मरीज़ का विवरण', 'रुग्णाचा तपशील')}>
+                                {!existingPatient && <ScanAbha onCard={fillFromCard} className="btn mb-4" />}
                                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
                                     <Field className="sm:col-span-12 lg:col-span-5" label={say('Full name', 'पूरा नाम', 'पूर्ण नाव')} htmlFor="opd-name">
                                         <input id="opd-name" type="text" autoComplete="off" value={name} onChange={e => setName(e.target.value)} className="input" />
@@ -536,27 +540,11 @@ export default function OPDPage() {
                                 </div>
                             </FieldGroup>
 
-                            {/* Ticked, so triage never depends on how a complaint is worded. */}
-                            <FieldGroup legend title={say('Danger signs', 'ख़तरे के संकेत', 'धोक्याची लक्षणे')} note={say('Select all that apply', 'जो लागू हों, सभी चुनें', 'लागू असलेली सर्व निवडा')}>
-                                <DraftTranslationNotice set="clinical" className="mb-2" />
-                                <div className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
-                                    {signs.map(sign => (
-                                        <label key={sign.id} className="flex cursor-pointer items-baseline gap-2.5 py-1.5 leading-snug">
-                                            <input
-                                                type="checkbox"
-                                                className="h-[1.125rem] w-[1.125rem] shrink-0 translate-y-0.5"
-                                                checked={draft.dangerSigns.includes(sign.id)}
-                                                onChange={e => setField('dangerSigns', e.target.checked ? [...draft.dangerSigns, sign.id] : draft.dangerSigns.filter(id => id !== sign.id))}
-                                            />
-                                            {/* A sign's Hindi or Marathi name is a draft, so the English stands under it. */}
-                                            <span className="min-w-0">
-                                                {sign.label[language]}
-                                                {language !== 'en' && <span lang="en" className="block text-xs text-ink-2">{sign.label.en}</span>}
-                                            </span>
-                                        </label>
-                                    ))}
-                                </div>
-                            </FieldGroup>
+                            <DangerSignTicks
+                                signs={signs}
+                                ticked={draft.dangerSigns}
+                                onChange={(sign, on) => setField('dangerSigns', on ? [...draft.dangerSigns, sign.id] : draft.dangerSigns.filter(id => id !== sign.id))}
+                            />
 
                             <FieldGroup title={say('Chief complaint', 'मुख्य शिकायत', 'मुख्य तक्रार')}>
                                 <label htmlFor="opd-complaint" className="label">{say('As stated by the patient', 'मरीज़ के बताए अनुसार', 'रुग्णाने सांगितल्यानुसार')}</label>
@@ -591,24 +579,7 @@ export default function OPDPage() {
                                         <ul className="list-disc pl-5">{problems.map(problem => <li key={problem}>{problem}</li>)}</ul>
                                     </Notice>
                                 )}
-                                {alike.length > 0 && (
-                                    <Notice tone="attention" role="alert" className="mb-4">
-                                        <p className="font-semibold">{say('This patient may already be registered. Nothing has been saved yet.', 'यह मरीज़ पहले से पंजीकृत हो सकता है। अभी कुछ सहेजा नहीं गया है।', 'हा रुग्ण आधीच नोंदणीकृत असू शकतो. अजून काहीही जतन केलेले नाही.')}</p>
-                                        <ul className="my-2 divide-y divide-line border border-line-strong bg-page text-ink">
-                                            {alike.map(({ patient: p, why }) => (
-                                                <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-3 py-2">
-                                                    <span className="min-w-0">
-                                                        <span className="block"><strong className="font-semibold">{p.name}</strong>, {p.age}, {sexOf(p)}</span>
-                                                        <span className="block text-sm text-ink-2">{[p.village, p.phone, numberOf(p)].filter(Boolean).join(', ')}</span>
-                                                        <span className="block text-sm">{matched(why, say)}</span>
-                                                    </span>
-                                                    <button type="button" onClick={() => samePerson(p)} className="btn btn-sm">{say('Same person, use this record', 'वही व्यक्ति, यही रिकॉर्ड लें', 'तीच व्यक्ती, हीच नोंद वापरा')}</button>
-                                                </li>
-                                            ))}
-                                        </ul>
-                                        <button type="button" disabled={busy} onClick={() => register(alike.map(match => match.patient.id))} className="btn">{say('Different person, register as new', 'अलग व्यक्ति, नया पंजीकरण करें', 'वेगळी व्यक्ती, नवीन नोंदणी करा')}</button>
-                                    </Notice>
-                                )}
+                                <AlikePatients matches={alike} busy={busy} onSame={samePerson} onDifferent={() => register(alike.map(match => match.patient.id))} />
                                 <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
                                     <button type="submit" disabled={busy} className="btn btn-primary btn-lg max-sm:w-full">
                                         {busy ? say('Processing', 'प्रक्रिया जारी है', 'प्रक्रिया सुरू आहे') : say('Run triage', 'ट्राइएज करें', 'ट्राइएज करा')}

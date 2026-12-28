@@ -4,10 +4,11 @@
  * writes into notes and refusals; these are only for reading.
  */
 
+import { tellingReport } from '@/lib/referrals/workflow';
 import { remarks } from '@/lib/utils/sentences';
 import type { Language } from '@/stores/languageStore';
-import type { ReferralRecord } from '@/types/patient';
-import { REJECT_REASON_LABELS, type ReferralAction, type ReferralEvent, type ReferralStatus, type RejectReasonCode } from '@/types/referral';
+import type { ReferralRecord, Vitals } from '@/types/patient';
+import { REJECT_REASON_LABELS, type ReferralAction, type ReferralEvent, type ReferralReport, type ReferralStatus, type RejectReasonCode, type ReportCode, type ReportSource } from '@/types/referral';
 import { WARD_LABELS, type WardType } from '@/types/resources';
 
 type Words = Record<Language, string>;
@@ -39,6 +40,7 @@ const ACTION: Record<ReferralAction, Words> = {
     DISCHARGE: { en: 'Discharged', hi: 'छुट्टी दी', mr: 'डिस्चार्ज दिला' },
     ESCALATE_ONWARD: { en: 'Referred onward', hi: 'आगे रेफर किया', mr: 'पुढे संदर्भित केले' },
     TREATMENT_NOTE: { en: 'Treatment note', hi: 'उपचार नोट', mr: 'उपचाराची नोंद' },
+    REPORT: { en: 'Outcome recorded', hi: 'परिणाम दर्ज', mr: 'परिणाम नोंदवला' },
     EMERGENCY_ESCALATION: { en: 'Not acknowledged, escalated', hi: 'पावती नहीं मिली, उच्च स्तर को भेजा', mr: 'पोच नाही, वरिष्ठ स्तराकडे वर्ग' },
     RESERVATION_EXPIRED: { en: 'Bed reservation expired', hi: 'बिस्तर आरक्षण समाप्त', mr: 'खाटेची राखीव मुदत संपली' },
 };
@@ -48,6 +50,25 @@ const REASON: Record<RejectReasonCode, Words> = {
     EQUIPMENT_MAINTENANCE: { en: 'Equipment out of order', hi: 'उपकरण ख़राब है', mr: 'उपकरण बंद आहे' },
     SPECIALIST_UNAVAILABLE: { en: 'No specialist available', hi: 'विशेषज्ञ उपलब्ध नहीं', mr: 'तज्ज्ञ उपलब्ध नाहीत' },
     OTHER: { en: 'Other', hi: 'अन्य', mr: 'इतर' },
+};
+
+const REPORT: Record<ReportCode, Words> = {
+    WILL_TAKE: { en: 'Will take the patient', hi: 'मरीज़ को लेंगे', mr: 'रुग्णाला घेणार' },
+    CANNOT_TAKE: { en: 'Cannot take the patient', hi: 'मरीज़ को नहीं ले सकते', mr: 'रुग्णाला घेता येणार नाही' },
+    ARRIVED: { en: 'Reached the hospital', hi: 'अस्पताल पहुँचे', mr: 'रुग्णालयात पोहोचले' },
+    ADMITTED: { en: 'Admitted', hi: 'भर्ती हुए', mr: 'दाखल झाले' },
+    TREATED: { en: 'Treated and sent home', hi: 'इलाज के बाद घर भेजे गए', mr: 'उपचारानंतर घरी पाठवले' },
+    ELSEWHERE: { en: 'Went to another hospital', hi: 'दूसरे अस्पताल गए', mr: 'दुसऱ्या रुग्णालयात गेले' },
+    NOT_GONE: { en: 'Did not go', hi: 'नहीं गए', mr: 'गेले नाहीत' },
+    DIED: { en: 'Died', hi: 'मृत्यु', mr: 'मृत्यू' },
+};
+
+const SOURCE: Record<ReportSource, Words> = {
+    HOSPITAL_PHONE: { en: 'By phone from the hospital', hi: 'अस्पताल से फ़ोन पर', mr: 'रुग्णालयाकडून फोनवर' },
+    FAMILY: { en: 'From the patient or family', hi: 'मरीज़ या परिवार से', mr: 'रुग्ण किंवा कुटुंबाकडून' },
+    RETURNED_SLIP: { en: 'From the returned slip', hi: 'वापस आई पर्ची से', mr: 'परत आलेल्या चिठ्ठीवरून' },
+    VISIT: { en: 'On a home visit', hi: 'घर की मुलाक़ात में', mr: 'गृहभेटीत' },
+    SLIP_REPLY: { en: 'Answered from the slip', hi: 'पर्ची से उत्तर', mr: 'चिठ्ठीवरून उत्तर' },
 };
 
 const TRANSPORT: Record<ReferralRecord['transportMode'], Words> = {
@@ -64,7 +85,31 @@ export const transportWord = (mode: ReferralRecord['transportMode'], language: L
 /** A referral's number as people read it out. The sample referrals have short ids of their own. */
 export const referralNumber = (id: string) => id.replace(/^ref-seed-/, 'REF-DEMO-');
 export const TRANSPORT_MODES = Object.keys(TRANSPORT) as ReferralRecord['transportMode'][];
+export const reportWord = (code: ReportCode, language: Language) => REPORT[code]?.[language] ?? code;
+export const reportSourceWord = (source: ReportSource, language: Language) => SOURCE[source]?.[language] ?? source;
+/** What was reported, with the reason where there is one: "Cannot take the patient: No bed available". */
+export const reportLine = (r: Pick<ReferralReport, 'code' | 'reason'>, language: Language) =>
+    `${reportWord(r.code, language)}${r.reason ? `: ${reasonWord(r.reason, language)}` : ''}`;
+/** What the sender may be told, by phone, by the family or on a visit. */
+export const REPORT_CODES = Object.keys(REPORT) as ReportCode[];
+export const REPORT_SOURCES = (Object.keys(SOURCE) as ReportSource[]).filter(s => s !== 'SLIP_REPLY');
 export const REJECT_REASONS = Object.keys(REASON) as RejectReasonCode[];
+
+/** The readings taken before the referral, on one line. */
+export function vitalsLine(v: Vitals | undefined, language: Language): string {
+    if (!v) return '';
+    const say = (en: string, hi: string, mr: string) => ({ en, hi, mr })[language];
+    const bp = v.bloodPressure && `${v.bloodPressure.systolic}/${v.bloodPressure.diastolic}`;
+    return [
+        bp && say(`BP ${bp}`, `बीपी ${bp}`, `बीपी ${bp}`),
+        v.spo2 && `SpO2 ${v.spo2}%`,
+        v.heartRate && say(`pulse ${v.heartRate}`, `नाड़ी ${v.heartRate}`, `नाडी ${v.heartRate}`),
+        v.respiratoryRate && say(`RR ${v.respiratoryRate}/min`, `श्वसन दर ${v.respiratoryRate}/मि.`, `श्वसन दर ${v.respiratoryRate}/मि.`),
+        v.temperature && say(`temp. ${v.temperature}°F`, `तापमान ${v.temperature}°F`, `तापमान ${v.temperature}°F`),
+        v.isPregnant && (v.gestationalWeeks ? say(`${v.gestationalWeeks} weeks pregnant`, `${v.gestationalWeeks} सप्ताह गर्भवती`, `${v.gestationalWeeks} आठवडे गरोदर`) : say('pregnant', 'गर्भवती', 'गरोदर')),
+        v.recentDelivery && say('delivered in the last 42 days', 'पिछले 42 दिनों में प्रसव', 'गेल्या 42 दिवसांत प्रसूती'),
+    ].filter(Boolean).join(', ');
+}
 
 const WARD: Record<WardType, Omit<Words, 'en'>> = {
     GENERAL: { hi: 'सामान्य', mr: 'सामान्य' },
@@ -123,7 +168,11 @@ function sentence(text: string, language: 'hi' | 'mr'): string {
  * as they typed it. What the app wrote itself is put in the reader's language,
  * and left out where it only repeats the step.
  */
-export function noteText(event: Pick<ReferralEvent, 'action' | 'note'>, language: Language): string {
+export function noteText(event: Pick<ReferralEvent, 'action' | 'note' | 'report'>, language: Language): string {
+    if (event.report) {
+        const { source, text } = event.report;
+        return remarks([reportLine(event.report, language), reportSourceWord(source, language), ...(text ? [text] : [])], language);
+    }
     const note = event.note?.trim() ?? '';
     if (event.action === 'CREATE' && /^(Emergency|Urgent|Semi-urgent|Routine) referral to /.test(note)) {
         if (!/ambulance already on the way$/.test(note)) return '';
@@ -132,4 +181,10 @@ export function noteText(event: Pick<ReferralEvent, 'action' | 'note'>, language
     if (language === 'en' || !note) return note;
     if (sentence(note, language) !== note) return sentence(note, language);
     return remarks(note.split('. ').map(part => sentence(part, language)), language);
+}
+
+/** "Accepted", or what the sender was told where the facility keeps no record in the app. */
+export function standingWord(referral: ReferralRecord, language: Language): string {
+    const told = tellingReport(referral);
+    return told ? reportWord(told.report.code, language) : statusWord(referral.status, language);
 }

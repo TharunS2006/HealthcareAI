@@ -46,12 +46,23 @@ const extraPatients: Patient[] = [
     { ...base, id: 'px-red', triageStatus: 'RED', highRiskFlags: [] },
 ];
 const ref0 = SEED_REFERRALS[0];
+const told = (id: string, code: string, when: string, about: string = ref0.toFacilityId) => ({ id, action: 'REPORT', at: at(when), report: { code, source: 'HOSPITAL_PHONE', about } });
 const extraReferrals: ReferralRecord[] = [
     { ...ref0, id: 'rx-created', patientId: 'px-red', status: 'CREATED', inTransitAt: undefined },
     { ...ref0, id: 'rx-transit', patientId: 'px-maternal-late', status: 'ACCEPTED', inTransitAt: at('2026-12-20T10:00:00Z') },
     { ...ref0, id: 'rx-accepted', patientId: 'px-none', status: 'ACCEPTED', inTransitAt: undefined },
     { ...ref0, id: 'rx-rejected', patientId: 'px-maternal-due', status: 'REJECTED' },
     { ...ref0, id: 'rx-discharged', patientId: 'px-maternal-due', status: 'DISCHARGED' },
+    // Hospitals that keep no record in the app: the outcome is a report.
+    ...(['WILL_TAKE', 'CANNOT_TAKE', 'ARRIVED', 'ADMITTED', 'TREATED', 'ELSEWHERE', 'NOT_GONE', 'DIED'] as const).map((code, i) => ({
+        ...ref0, id: `rx-told-${code}`, patientId: i % 2 ? 'px-red' : 'px-maternal-late', status: 'SENT', inTransitAt: undefined,
+        timeline: [told('a', 'WILL_TAKE', '2026-12-20T09:00:00Z'), told('b', code, '2026-12-20T10:00:00.250Z')],
+    })),
+    // The hospital's own record outweighs a report; a report from before a re-routing is about the other hospital.
+    { ...ref0, id: 'rx-told-late', patientId: 'px-red', status: 'ADMITTED', timeline: [told('a', 'NOT_GONE', '2026-12-20T09:00:00Z')] },
+    { ...ref0, id: 'rx-told-accepted', patientId: 'px-red', status: 'ACCEPTED', inTransitAt: at('2026-12-20T10:00:00Z'), timeline: [told('a', 'CANNOT_TAKE', '2026-12-20T09:00:00Z')] },
+    { ...ref0, id: 'rx-told-rerouted', patientId: 'px-none', status: 'SENT', timeline: [{ id: 'r', action: 'REROUTE', at: at('2026-12-20T08:30:00Z') }, told('a', 'CANNOT_TAKE', '2026-12-20T09:00:00Z', 'phc-elsewhere')] },
+    { ...ref0, id: 'rx-told-back', patientId: 'px-none', status: 'SENT', routeHistory: [{ facilityId: ref0.toFacilityId } as never], timeline: [told('a', 'CANNOT_TAKE', '2026-12-20T09:00:00Z'), { id: 'r', action: 'REROUTE', at: at('2026-12-20T09:30:00Z') }] },
 ] as ReferralRecord[];
 const q0 = SEED_QUEUE[0];
 const extraQueue: QueueEntry[] = [

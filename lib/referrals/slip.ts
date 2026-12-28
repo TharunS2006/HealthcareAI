@@ -13,9 +13,12 @@
  * that travels with a patient.
  *
  * How it is written: JSON, one byte a letter for English and Devanagari, a
- * checksum, then Base45 (RFC 9285), the alphabet of a QR code's own compact
- * mode. A handheld scanner can therefore type it into a box like a keyboard,
- * which it cannot do with Marathi letters.
+ * checksum, then one of two forms. Where the site has an address to print
+ * (replyLink.ts), that address and the bytes as digits: the camera of any
+ * phone opens it, so a hospital without the app reads the referral and answers
+ * it. Otherwise Base45 (RFC 9285), the alphabet of a QR code's own compact
+ * mode, which only the app opens. A handheld scanner types either into a box
+ * like a keyboard, which it cannot do with Marathi letters.
  *
  * A copy read from a slip is marked `fromSlip`. Long text may have been cut,
  * so it never overrules the sender's copy, and never starts a referral on the
@@ -27,6 +30,7 @@ import { assessDangerSigns, cohortOf, dangerSign } from '../triage/dangerSigns';
 import { shortFacilityName } from '../utils/shortFacilityName';
 import type { ReferralRecord, TriagePriority, Vitals } from '../../types/patient';
 import type { ReferralActor, ReferralEvent } from '../../types/referral';
+import { slipAddress } from './replyLink';
 import { requirementInputOf, type FacilityRef } from './workflow';
 
 const PREFIX = 'NMR1:';
@@ -35,6 +39,14 @@ const END = ':';
 
 /** Content that still fits a QR code of 97 modules a side at error correction M: readable from paper with a phone. */
 const MAX_BYTES = 636;
+/** The bits such a code (version 20) holds. */
+const MAX_BITS = 5352;
+
+/** The same limit behind an address: what is left after its letters and the two segments' headers, as digits. */
+function maxBytesAfter(address: string): number {
+    const digits = Math.floor((MAX_BITS - 20 - 14 - 8 * address.length) / 10) * 3 - 1;
+    return Math.floor(digits / 17) * 7 - 4;
+}
 
 // ── bytes ────────────────────────────────────────────────────────────────────
 
@@ -104,6 +116,38 @@ function fromBase45(text: string): number[] | null {
     return out;
 }
 
+/** Seven bytes as seventeen digits; fewer at the end, by this many. */
+const DIGITS_FOR = [0, 3, 5, 8, 10, 13, 15, 17];
+
+function toDigits(bytes: number[]): string {
+    let out = '1';
+    for (let i = 0; i < bytes.length; i += 7) {
+        const chunk = bytes.slice(i, i + 7);
+        const n = chunk.reduce((sum, b) => sum * BigInt(256) + BigInt(b), BigInt(0));
+        out += n.toString().padStart(DIGITS_FOR[chunk.length], '0');
+    }
+    return out;
+}
+
+/** The first digit is the version. */
+function fromDigits(text: string): number[] | null {
+    const out: number[] = [];
+    for (let i = 1; i < text.length; i += 17) {
+        const digits = text.slice(i, i + 17);
+        const size = DIGITS_FOR.indexOf(digits.length);
+        if (size < 1) return null;
+        let n = BigInt(digits);
+        const chunk: number[] = [];
+        for (let k = 0; k < size; k++) {
+            chunk.unshift(Number(n % BigInt(256)));
+            n /= BigInt(256);
+        }
+        if (n > BigInt(0)) return null;
+        out.push(...chunk);
+    }
+    return out;
+}
+
 // ── fields ───────────────────────────────────────────────────────────────────
 
 const PRIORITY: Record<string, TriagePriority> = { E: 'EMERGENCY', U: 'URGENT', S: 'SEMI_URGENT', R: 'ROUTINE' };
@@ -134,6 +178,8 @@ export interface SlipFields {
     s?: string;
     v?: Record<string, unknown>;
     o?: string;
+    /** The key to answer with. */
+    y?: string;
 }
 
 const stepOf = (e: ReferralEvent): Step => [e.id, Date.parse(e.at), e.actor.userId, e.actor.name, e.actor.role];
@@ -178,6 +224,7 @@ export function slipFields(ref: ReferralRecord): SlipFields {
         s: ref.clinicalSummary || undefined,
         v: ref.vitalsAtReferral && packVitals(ref.vitalsAtReferral),
         o: ref.parentReferralId,
+        y: ref.replyKey,
     };
 }
 
@@ -196,21 +243,23 @@ function cut(text: string, fits: (shorter: string) => boolean): string {
     return `${letters.slice(0, low).join('')}…`;
 }
 
-export function packSlip(fields: SlipFields | Record<string, unknown>): string {
+export function packSlip(fields: SlipFields | Record<string, unknown>, address: string | null = null): string {
     const bytes = toBytes(JSON.stringify(fields));
-    return `${PREFIX}${toBase45([...bytes, ...checksum(bytes)])}${END}`;
+    const whole = [...bytes, ...checksum(bytes)];
+    return address ? `${address}${toDigits(whole)}` : `${PREFIX}${toBase45(whole)}${END}`;
 }
 
 /** The text of the slip's QR code. The summary is cut before the reason. */
-export function slipCode(ref: ReferralRecord): string {
+export function slipCode(ref: ReferralRecord, address = slipAddress(ref)): string {
+    const max = address ? maxBytesAfter(address) : MAX_BYTES;
     const fields = slipFields(ref);
     fields.n = cut(fields.n, n => n.length <= 60);
-    if (sizeOf(fields) > MAX_BYTES && fields.s) {
-        const summary = cut(fields.s, s => sizeOf({ ...fields, s }) <= MAX_BYTES);
+    if (sizeOf(fields) > max && fields.s) {
+        const summary = cut(fields.s, s => sizeOf({ ...fields, s }) <= max);
         fields.s = summary === '…' ? undefined : summary;
     }
-    fields.r = cut(fields.r, r => sizeOf({ ...fields, r }) <= MAX_BYTES);
-    return packSlip(fields);
+    fields.r = cut(fields.r, r => sizeOf({ ...fields, r }) <= max);
+    return packSlip(fields, address);
 }
 
 // ── reading ──────────────────────────────────────────────────────────────────
@@ -219,7 +268,9 @@ export type SlipProblem = 'NOT_A_SLIP' | 'DAMAGED' | 'NEWER_VERSION';
 export type SlipReading = { ok: true; referral: ReferralRecord } | { ok: false; problem: SlipProblem };
 
 /** Whether text typed or scanned into some other box is a referral slip. */
-export const looksLikeSlip = (text: string) => /^\s*NMR\d+:/.test(text);
+export const looksLikeSlip = (text: string) => /^\s*NMR\d+:/.test(text) || ADDRESSED.test(text.trim());
+/** A slip's address, from whichever site printed it: what counts is the digits. */
+const ADDRESSED = /^https:\/\/[^\s#]+\/reply#(\d{40,})$/;
 
 const isId = (v: unknown): v is string => typeof v === 'string' && /^[\w:.-]{1,120}$/.test(v);
 const isText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
@@ -270,9 +321,10 @@ export function readSlipCode(text: string, facilityOf: (id: string) => FacilityR
     const failed = (problem: SlipProblem): SlipReading => ({ ok: false, problem });
     const code = text.trim();
     if (!looksLikeSlip(code)) return failed('NOT_A_SLIP');
-    if (!code.startsWith(PREFIX)) return failed('NEWER_VERSION');
-    if (code.length <= PREFIX.length || !code.endsWith(END)) return failed('DAMAGED');
-    const bytes = fromBase45(code.slice(PREFIX.length, -END.length));
+    const digits = ADDRESSED.exec(code)?.[1];
+    if (digits ? !digits.startsWith('1') : !code.startsWith(PREFIX)) return failed('NEWER_VERSION');
+    if (!digits && (code.length <= PREFIX.length || !code.endsWith(END))) return failed('DAMAGED');
+    const bytes = digits ? fromDigits(digits) : fromBase45(code.slice(PREFIX.length, -END.length));
     if (!bytes || bytes.length < 5) return failed('DAMAGED');
     const content = bytes.slice(0, -4);
     if (checksum(content).join() !== bytes.slice(-4).join()) return failed('DAMAGED');
@@ -290,6 +342,7 @@ export function readSlipCode(text: string, facilityOf: (id: string) => FacilityR
     const transportMode = TRANSPORT[String(f?.w)];
     if (!created || rerouted === null || vitals === null || !priority || !transportMode
         || !isId(f.i) || !isId(f.p) || !isId(f.f) || !isId(f.t) || f.f === f.t || (f.o !== undefined && !isId(f.o))
+        || (f.y !== undefined && !(typeof f.y === 'string' && /^[0-9A-Z]{8,24}$/.test(f.y)))
         || !isText(f.n, 200) || !f.n || !isNumber(f.a) || !['M', 'F', 'O'].includes(String(f.g))
         || !isText(f.r, 4000) || !f.r || (f.s !== undefined && !isText(f.s, 4000))) return failed('DAMAGED');
 
@@ -329,6 +382,7 @@ export function readSlipCode(text: string, facilityOf: (id: string) => FacilityR
             clinicalSummary: f.s as string | undefined,
             vitalsAtReferral: vitals,
             parentReferralId: f.o as string | undefined,
+            ...(f.y ? { replyKey: f.y as string } : {}),
             timeline,
             comments: [],
             fromSlip: true,
@@ -347,8 +401,11 @@ const SMS_TRANSPORT: Record<ReferralRecord['transportMode'], string> = { AMBULAN
  * in plain English letters, so it goes as a single SMS on any phone. It never
  * names the patient and leaves out the typed reason, which might: an SMS is
  * not private. The number on the slip says who it is about.
+ *
+ * `link` (smsReplyLink) goes after it, for the facility to read more and
+ * answer: a second SMS, which phones join to the first.
  */
-export function slipSms(ref: ReferralRecord): string {
+export function slipSms(ref: ReferralRecord, link: string | null = null): string {
     const v = ref.vitalsAtReferral;
     const { reason, clinicalSummary } = requirementInputOf(ref);
     const complaint = [reason, clinicalSummary].filter(Boolean).join('. ');
@@ -370,5 +427,6 @@ export function slipSms(ref: ReferralRecord): string {
     for (const part of [readings, ...signs].filter(Boolean)) {
         if (`${text} ${part}. ${tail}`.length <= SMS_LENGTH) text += ` ${part}.`;
     }
-    return `${text} ${tail}`.slice(0, SMS_LENGTH);
+    const first = `${text} ${tail}`.slice(0, SMS_LENGTH);
+    return link ? `${first} Details and reply: ${link}` : first;
 }

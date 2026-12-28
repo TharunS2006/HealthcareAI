@@ -22,6 +22,7 @@
 
 import type { TriagePriority, Vitals } from '../../types/patient';
 import type { EquipmentKind, Specialty, WardType } from '../../types/resources';
+import { REFERRALS_ONLY } from '../config/scope';
 import { assessDangerSigns, cohortOf, type DangerSignId } from '../triage/dangerSigns';
 
 export interface BedRequirement {
@@ -78,6 +79,10 @@ const OUTPATIENT = /cbnaat|genexpert|sputum|\btest\b|investigation|review|follow
  * ends at the Emergency ward for any Emergency with nothing more specific.
  */
 export function requirementsFor(input: RequirementInput): ResourceRequirements {
+    // No facility reports its beds and equipment where that screen is not in
+    // use (lib/config/scope.ts): a check against them would only ask the
+    // receiving officer to explain, every time, why the answer is not known.
+    if (REFERRALS_ONLY) return { bed: null, equipment: [], specialists: [] };
     const text = `${input.reason} ${input.clinicalSummary ?? ''}`;
     const v = input.vitals;
     const equipment = new Map<EquipmentKind, string>();

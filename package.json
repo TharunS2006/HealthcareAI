@@ -18,6 +18,7 @@
     "check:offline": "node scripts/check-offline.mjs",
     "check:app-shell": "node scripts/check-app-shell.mjs",
     "check:production": "node scripts/check-production-flow.mjs",
+    "check:slip-reply": "node scripts/check-slip-reply.mjs",
     "server": "tsx server/mesh-server.ts",
     "auth:keygen": "node scripts/generate-auth-keys.mjs",
     "verify:triage": "tsx scripts/verify-triage.mts",
@@ -47,6 +48,8 @@
     "verify:permissions": "tsx scripts/verify-permissions.mts",
     "verify:referral-flow": "tsx scripts/verify-referral-flow.mts",
     "verify:capacity": "tsx scripts/verify-capacity.mts",
+    "verify:scope": "tsx scripts/verify-scope.mts",
+    "verify:registers": "tsx scripts/verify-registers.mts",
     "verify:relay": "tsx scripts/verify-relay-rbac.mts",
     "verify:relay-hardening": "tsx scripts/verify-relay-hardening.mts",
     "verify:sync-merge": "tsx scripts/verify-sync-merge.mts",
@@ -82,6 +85,7 @@
     "verify:draft-notice": "tsx scripts/verify-draft-notice.mts",
     "verify:honest-copy": "tsx scripts/verify-honest-copy.mts",
     "verify:referral-slip": "tsx scripts/verify-referral-slip.mts",
+    "verify:referral-outcome": "tsx scripts/verify-referral-outcome.mts",
     "verify:escalation": "tsx scripts/verify-escalation.mts",
     "verify:referral-ingest": "tsx scripts/verify-referral-ingest.mts",
     "verify:sync-cursors": "tsx scripts/verify-sync-cursors.mts",
@@ -107,7 +111,6 @@
     "@capacitor/share": "^8.0.3",
     "@fontsource/noto-sans": "^5.3.0",
     "@fontsource/noto-sans-devanagari": "^5.3.0",
-    "@tensorflow/tfjs": "^4.10.0",
     "@upstash/redis": "^1.39.0",
     "express": "^4.18.0",
     "idb": "^7.1.1",
@@ -143,9 +146,6 @@
   "overrides": {
     "next": {
       "postcss": "^8.5.26"
-    },
-    "@tensorflow/tfjs": {
-      "argparse": "^2.0.1"
     },
     "xcode": {
       "uuid": "^11.1.1"

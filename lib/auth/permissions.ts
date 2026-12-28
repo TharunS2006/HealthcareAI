@@ -27,6 +27,7 @@
 
 import type { FacilityType } from '@/types/patient';
 import { PRODUCTION } from '../config/mode';
+import { inScope, REFERRALS_ONLY } from '../config/scope';
 
 /** The six roles of the referral hierarchy, HSC → PHC → CHC/DH → District. */
 export type StaffRole =
@@ -282,6 +283,7 @@ export const ROUTE_PERMISSIONS: Record<string, Permission> = {
 
     // Referrals
     '/referrals': 'referral:view',
+    '/registers': 'referral:view',
     '/incoming': 'referral:receive',
 
     // Facility resources
@@ -315,7 +317,7 @@ export const PUBLIC_ROUTES: readonly string[] = ['/staff/login', '/login', '/403
 export const ROLE_HOME: Record<StaffRole, string> = {
     ANM: '/my-dashboard',
     MO: '/referrals',
-    HOSPITAL_ADMIN: '/facility-resources',
+    HOSPITAL_ADMIN: REFERRALS_ONLY ? '/referrals' : '/facility-resources',
     SPECIALIST: '/referrals',
     DHO: '/dashboard',
     SUPER_ADMIN: '/admin',
@@ -375,6 +377,11 @@ export function canAccessRoute(role: StaffRole | null | undefined, pathname: str
     // The demonstrations run on the evaluation build's demo accounts; a
     // production build has none, so the pages are closed and the links hidden.
     if (PRODUCTION && (pathname === '/demo' || pathname.startsWith('/demo/'))) return false;
+    // A screen this deployment does not use (lib/config/scope.ts).
+    const path = normalisePath(pathname);
+    if (!inScope(path)) return false;
+    // Without beds, a hospital's command centre is its referral list again.
+    if (REFERRALS_ONLY && path === '/dashboard' && !isDistrictWide(role)) return false;
     const required = requiredPermissionForRoute(pathname);
     return required === null || can(role, required);
 }

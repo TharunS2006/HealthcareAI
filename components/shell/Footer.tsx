@@ -35,9 +35,9 @@ export default function Footer() {
     const owner = PRODUCTION
         ? `© ${BUILD_YEAR} ${dep('authority', language)}, ${dep('government', language)}`
         : say(
-            `© ${BUILD_YEAR} Team TechDevs_6, for Smart India Hackathon 2026. A prototype, not an official ${dep('government', 'en')} website.`,
-            `© ${BUILD_YEAR} टीम TechDevs_6, स्मार्ट इंडिया हैकाथॉन 2026 के लिए। यह प्रोटोटाइप है, ${dep('government', 'hi')} की आधिकारिक वेबसाइट नहीं।`,
-            `© ${BUILD_YEAR} टीम TechDevs_6, स्मार्ट इंडिया हॅकॅथॉन 2026 साठी. हा नमुना आहे, ${dep('government', 'mr')} यांचे अधिकृत संकेतस्थळ नाही.`
+            `© ${BUILD_YEAR} Team TechDevs_6. A prototype, not an official ${dep('government', 'en')} website.`,
+            `© ${BUILD_YEAR} टीम TechDevs_6। यह प्रोटोटाइप है, ${dep('government', 'hi')} की आधिकारिक वेबसाइट नहीं।`,
+            `© ${BUILD_YEAR} टीम TechDevs_6. हा नमुना आहे, ${dep('government', 'mr')} यांचे अधिकृत संकेतस्थळ नाही.`
         );
     const closing = (
         <div className="wrap flex flex-wrap items-baseline justify-between gap-x-8 gap-y-1 py-3 text-xs">

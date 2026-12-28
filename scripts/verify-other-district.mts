@@ -28,6 +28,7 @@
  *                   demo referrals, a production relay says nothing about them
  */
 
+import './full-scope.mts';
 // Used only by the child probe; harmless in the parent.
 import 'fake-indexeddb/auto';
 import { spawnSync } from 'node:child_process';

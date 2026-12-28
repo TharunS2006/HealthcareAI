@@ -8,6 +8,7 @@
  */
 
 import { canAccessRoute, type StaffRole } from '@/lib/auth/permissions';
+import { inScope, REFERRALS_ONLY } from '@/lib/config/scope';
 import type { Language } from '@/stores/languageStore';
 
 type Words = Record<Language, string>;
@@ -33,6 +34,7 @@ const SCREENS = {
     teleconsult: { href: '/teleconsult', label: { en: 'Teleconsultation', hi: 'टेलीकंसल्टेशन', mr: 'टेलिकन्सल्टेशन' }, short: { en: 'Teleconsult', hi: 'टेलीकंसल्ट', mr: 'टेलिकन्सल्ट' } },
     referrals: { href: '/referrals', label: { en: 'Referrals', hi: 'रेफरल', mr: 'संदर्भ सेवा' }, short: { en: 'Referrals', hi: 'रेफरल', mr: 'संदर्भ' } },
     incoming: { href: '/incoming', label: { en: 'Pre-arrival board', hi: 'आगमन-पूर्व बोर्ड', mr: 'आगमनपूर्व फलक' }, short: { en: 'Arriving', hi: 'आने वाले', mr: 'येणारे' } },
+    registers: { href: '/registers', label: { en: 'Registers', hi: 'रजिस्टर', mr: 'नोंदवह्या' } },
     beds: { href: '/facility-resources', label: { en: 'Beds and equipment', hi: 'बिस्तर व उपकरण', mr: 'खाटा व उपकरणे' }, short: { en: 'Beds', hi: 'बिस्तर', mr: 'खाटा' } },
     medicine: { href: '/medicine', label: { en: 'Medicine stock', hi: 'दवा स्टॉक', mr: 'औषध साठा' } },
     lab: { href: '/diagnostics', label: { en: 'Laboratory', hi: 'प्रयोगशाला', mr: 'प्रयोगशाळा' }, short: { en: 'Lab', hi: 'लैब', mr: 'लॅब' } },
@@ -50,7 +52,7 @@ const SCREENS = {
 const GROUPS: NavGroup[] = [
     { title: null, items: [SCREENS.today] },
     { title: { en: 'Patients', hi: 'मरीज़', mr: 'रुग्ण' }, items: [SCREENS.opd, SCREENS.queue, SCREENS.appointments, SCREENS.followup, SCREENS.teleconsult] },
-    { title: { en: 'Referrals', hi: 'रेफरल', mr: 'संदर्भ' }, items: [SCREENS.referrals, SCREENS.incoming, SCREENS.beds] },
+    { title: { en: 'Referrals', hi: 'रेफरल', mr: 'संदर्भ' }, items: [SCREENS.referrals, SCREENS.incoming, SCREENS.registers, SCREENS.beds] },
     { title: { en: 'Stores and lab', hi: 'दवा व लैब', mr: 'औषधे व प्रयोगशाळा' }, items: [SCREENS.medicine, SCREENS.lab] },
     { title: { en: 'District', hi: 'जिला', mr: 'जिल्हा' }, items: [SCREENS.command, SCREENS.audit, SCREENS.data] },
     { title: { en: 'Administration', hi: 'प्रशासन', mr: 'प्रशासन' }, items: [SCREENS.admin] },
@@ -59,8 +61,8 @@ const GROUPS: NavGroup[] = [
 /** What the home page lists for staff. Each opens its screen, by way of the login for a visitor. */
 export const STAFF_SERVICES: NavItem[] = [
     SCREENS.opd, SCREENS.queue, SCREENS.appointments, SCREENS.followup, SCREENS.referrals,
-    SCREENS.incoming, SCREENS.beds, SCREENS.medicine, SCREENS.lab, SCREENS.command,
-];
+    SCREENS.incoming, SCREENS.beds, SCREENS.medicine, SCREENS.lab, SCREENS.registers,
+].filter(item => inScope(item.href));
 
 /** The pages a government site has to publish about itself (GIGW 3.0). The footer lists them. */
 export const POLICIES: NavItem[] = [
@@ -89,7 +91,7 @@ const UNLISTED: NavItem[] = [
 export const HOME: NavItem = { href: '/', label: { en: 'Home', hi: 'मुख्य पृष्ठ', mr: 'मुख्य पान' } };
 
 /** The menu bar across the top, the same for visitors and staff. */
-export const PUBLIC_NAV: NavItem[] = [SCREENS.facilities, SCREENS.services, SCREENS.abha, SCREENS.feedback];
+export const PUBLIC_NAV: NavItem[] = [SCREENS.facilities, SCREENS.services, SCREENS.abha, SCREENS.feedback].filter(item => inScope(item.href));
 
 export const FEEDBACK: NavItem = SCREENS.feedback;
 
@@ -97,7 +99,14 @@ export const FEEDBACK: NavItem = SCREENS.feedback;
 export const EMERGENCY: NavItem = SCREENS.emergency;
 
 /** The four screens each role opens most: the phone's tab bar. */
-const TABS: Record<StaffRole, NavItem[]> = {
+const TABS: Record<StaffRole, NavItem[]> = REFERRALS_ONLY ? {
+    ANM: [SCREENS.today, SCREENS.referrals, SCREENS.registers],
+    MO: [SCREENS.referrals, SCREENS.incoming, SCREENS.registers],
+    HOSPITAL_ADMIN: [SCREENS.referrals, SCREENS.incoming, SCREENS.registers],
+    SPECIALIST: [SCREENS.referrals, SCREENS.incoming, SCREENS.registers],
+    DHO: [SCREENS.command, SCREENS.referrals, SCREENS.registers, SCREENS.audit],
+    SUPER_ADMIN: [SCREENS.admin, SCREENS.command, SCREENS.referrals, SCREENS.data],
+} : {
     ANM: [SCREENS.today, SCREENS.opd, SCREENS.referrals, SCREENS.followup],
     MO: [SCREENS.referrals, SCREENS.opd, SCREENS.queue, SCREENS.incoming],
     HOSPITAL_ADMIN: [SCREENS.beds, SCREENS.referrals, SCREENS.incoming, SCREENS.command],

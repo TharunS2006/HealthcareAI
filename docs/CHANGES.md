@@ -4,6 +4,41 @@ This lists everything changed on branch `claude/exciting-goodall-3vpqgq`, compar
 
 **Where this leaves the project.** The software side is done and tested end to end in production mode, but NalamMesh is **not yet cleared for real patients**. That needs approvals only the team and the health department can obtain: a licence, clinical validation, CDSCO, a CERT-In audit, government hosting and ABDM certification. See [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md). The licence file was **not** changed. It still reserves all rights, and changing it is the team's decision.
 
+## Update, 28 December 2026 — only what a referral needs
+
+The team asked whether anyone could use NalamMesh in real life. The honest answer was that it had five problems: no health worker had asked for it, it made them enter a patient twice, it needed the hospital to use it too, nobody can roll it out alone, and its AI did nothing. This update deals with the ones that code can.
+
+**The hospital does not need the app**
+
+- **It answers from the slip.** Any phone's camera opens the slip's QR code at `/reply`: "Can take the patient", "Arrived", "Admitted", "Treated and sent home" and so on, with no app and no account. The same page opens from the link in the text message. Code: `lib/referrals/replyLink.ts`, `app/reply/page.tsx`, `server/relay/slipReply.ts`.
+- **Or on paper.** The printed slip has a part for the hospital to fill in and send back.
+- **Or not at all.** The sending centre records what it was told by phone, by the family, on a visit or from the returned slip. Earlier a referral stayed "sent" for ever unless the hospital signed in and opened it.
+- **What the hospital says itself and what someone was told stay apart.** A report never changes the hospital's own status or its beds, and every screen says where it came from. The lists, the district figures and the escalation clock go by both.
+- **Who can answer.** Whoever holds the slip. The relay gives that person no name, phone number or address of the patient, and takes a limited number of replies. A reply that arrives before the referral waits at the relay.
+
+**A patient is written down once**
+
+- **Registers** (`/registers`): a month's referrals sent, received or in the district, with what became of each patient, to print for the file or save for a spreadsheet. Whether a printed register is accepted is for the Medical Officer to say.
+- **The ABHA card.** The referral form takes the name, age, sex, phone and ABHA number from the card's QR code, and warns when the patient is already on the device.
+- **Fewer boxes.** The referral form has the danger signs to tick, and asks for no reading that was not taken.
+
+**The app is smaller**
+
+- **`"scope": "REFERRALS"`** in `config/district.json` is the new default: referrals, their outcomes, the registers, the pre-arrival board, the command centre, facilities and emergency numbers. OPD, queue, appointments, follow-up, teleconsultation, beds, stock, laboratory and the assistant need `"FULL"`. Nothing was deleted, and records made in those screens are kept. Code: `lib/config/scope.ts`.
+- **It claims nothing that nobody keeps a list of.** With no bed or staff list in use, the small app does not say that a bed is free, pick the hospital for the worker, name a ward or mark equipment as missing.
+
+**There is no AI in triage**
+
+- The neural network is gone (`lib/triage/model.ts`, TensorFlow.js). It had been trained on made-up samples labelled by the danger-sign rules, so it knew nothing that they did not, and it was never able to change a result. The rules decide alone, as they did before. Code: `lib/triage/rules.ts`.
+
+**Fixed on the way:** the district service's pre-arrival board left out referrals sent by an older version of the app.
+
+**Publish the relay and the app together.** An older relay refuses the new entry about what became of a patient.
+
+**What code cannot fix, and this does not:** no health worker has used it, no clinician has reviewed its rules or its Hindi and Marathi, the health department has not approved it, and it cannot supply a doctor, a bed or an ambulance. The next step is to ask five health workers, before adding anything.
+
+**Tests.** `npm run verify` has 68 suites; `verify:referral-outcome`, `verify:registers` and `verify:scope` are new. `check:slip-reply` is new: a nurse refers a patient, a phone with no account answers from the slip's QR code, and the nurse sees the answer, in real browsers with a relay. The browser checks run on the small app and on the full one.
+
 ## Update, 24 December 2026 — released under the Apache License 2.0
 
 NalamMesh was "All rights reserved" until today. With the agreement of all six copyright holders it is now open source under the Apache License 2.0. Where an older entry below, or the summary above, says that all rights are reserved or that a licence is still needed, this entry replaces it.

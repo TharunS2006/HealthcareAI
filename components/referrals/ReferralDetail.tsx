@@ -22,9 +22,10 @@ import { capacityCheck, suggestAlternatives } from '@/lib/capacity/availability'
 import { requirementsFor } from '@/lib/capacity/requirements';
 import { useAvailability, useNow } from '@/lib/capacity/useAvailability';
 import { wardWord } from '@/lib/capacity/words';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { facilityById, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
-import { actionWord, noteText, reasonWord, referralNumber, transportWord } from '@/lib/referrals/words';
+import { actionWord, noteText, reasonWord, referralNumber, reportLine, reportSourceWord, transportWord, vitalsLine } from '@/lib/referrals/words';
 import * as wf from '@/lib/referrals/workflow';
 import { centreFullName, centreLabel } from '@/lib/utils/facilityName';
 import { clockTime, dateTime, duration, durationAgo } from '@/lib/utils/time';
@@ -32,7 +33,7 @@ import type { StaffSession } from '@/stores/authStore';
 import { useLanguageStore } from '@/stores/languageStore';
 import { useReferralStore } from '@/stores/referralStore';
 import ReferralActions from './ReferralActions';
-import { NotSentNotice, SlipButton } from './ReferralSlip';
+import { NoAccountNotice, NotSentNotice, ReachButtons } from './ReferralSlip';
 import { RouteLine } from './ReferralState';
 
 function Fact({ label, children }: { label: ReactNode; children: ReactNode }) {
@@ -106,6 +107,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
     const from = centreLabel(ref.fromFacilityId, ref.fromFacilityName, language);
     const to = centreLabel(ref.toFacilityId, ref.toFacilityName, language);
     const toFacility = facilities.find(f => f.id === ref.toFacilityId);
+    const told = wf.tellingReport(ref);
     const receiverSide = session.facilityId === ref.toFacilityId;
     const senderSide = session.facilityId === ref.fromFacilityId;
     const canReroute = can(session.role, 'referral:create');
@@ -114,16 +116,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
     const departed = ref.inTransitAt ? durationAgo(now - Date.parse(String(ref.inTransitAt)), language) : '';
     const tel = (phone: string) => <a href={`tel:${phone.replace(/[^\d+]/g, '')}`} className="link tnum">{phone}</a>;
 
-    const v = ref.vitalsAtReferral;
-    const vitals = v && [
-        v.spo2 ? `SpO2 ${v.spo2}%` : '',
-        v.heartRate ? say(`pulse ${v.heartRate}`, `नाड़ी ${v.heartRate}`, `नाडी ${v.heartRate}`) : '',
-        v.bloodPressure ? say(`BP ${v.bloodPressure.systolic}/${v.bloodPressure.diastolic}`, `बीपी ${v.bloodPressure.systolic}/${v.bloodPressure.diastolic}`, `बीपी ${v.bloodPressure.systolic}/${v.bloodPressure.diastolic}`) : '',
-        v.respiratoryRate ? say(`RR ${v.respiratoryRate}/min`, `श्वसन दर ${v.respiratoryRate}/मि.`, `श्वसन दर ${v.respiratoryRate}/मि.`) : '',
-        v.temperature ? say(`temp. ${v.temperature}°F`, `तापमान ${v.temperature}°F`, `तापमान ${v.temperature}°F`) : '',
-        v.isPregnant ? (v.gestationalWeeks ? say(`${v.gestationalWeeks} weeks pregnant`, `${v.gestationalWeeks} सप्ताह गर्भवती`, `${v.gestationalWeeks} आठवडे गरोदर`) : say('pregnant', 'गर्भवती', 'गरोदर')) : '',
-        v.recentDelivery ? say('delivered in the last 42 days', 'पिछले 42 दिनों में प्रसव', 'गेल्या 42 दिवसांत प्रसूती') : '',
-    ].filter(Boolean).join(', ');
+    const vitals = vitalsLine(ref.vitalsAtReferral, language);
 
     const bed = ref.reservation;
     const bedName = bed && say(`${wardWord(bed.ward, 'en')} bed`, `${wardWord(bed.ward, 'hi')} बिस्तर`, `${wardWord(bed.ward, 'mr')} खाट`);
@@ -158,7 +151,15 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
 
                     <RouteLine referral={ref} />
 
-                    {ref.status === 'CREATED' && <NotSentNotice referral={ref} />}
+                    {told && (
+                        <Notice tone={wf.needsAnotherFacility(ref) ? 'danger' : 'plain'}>
+                            <p className="font-semibold">{reportLine(told.report, language)}</p>
+                            {told.report.text && <TranslatableText text={told.report.text} />}
+                            <p>{reportSourceWord(told.report.source, language)}. {told.event.actor.name}, {dateTime(told.event.at, language)}</p>
+                        </Notice>
+                    )}
+                    {ref.status === 'CREATED' && !told && <NotSentNotice referral={ref} />}
+                    {senderSide && ref.status !== 'CREATED' && <NoAccountNotice referral={ref} />}
                     {ref.fromSlip && (
                         <Notice tone="attention">
                             {say(
@@ -168,11 +169,12 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                             )}
                         </Notice>
                     )}
-                    {ref.escalation && (ref.status === 'SENT' || ref.status === 'DELIVERED') && (
+                    {ref.escalation && (ref.status === 'SENT' || ref.status === 'DELIVERED') && !wf.reportOf(ref) && (
                         <Notice tone="danger" role="alert">
                             <p className="font-semibold">
                                 {say(`Emergency not acknowledged. Escalated to the District Health Officer at ${clockTime(ref.escalation.firstAt, language)}.`, `आपातकालीन रेफरल की पावती नहीं मिली। ${clockTime(ref.escalation.firstAt, language)} बजे जिला स्वास्थ्य अधिकारी को भेजा गया।`, `आपत्कालीन संदर्भाची पोच नाही. ${clockTime(ref.escalation.firstAt, language)} वाजता जिल्हा आरोग्य अधिकाऱ्यांकडे वर्ग.`)}
                             </p>
+                            {senderSide && <ReachButtons referral={ref} />}
                         </Notice>
                     )}
                     {ref.rejection && ref.status === 'REJECTED' && (
@@ -239,13 +241,12 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                         )}
                         <Fact label={say('Referral No.', 'रेफरल क्र.', 'संदर्भ क्र.')}>
                             <span className="tnum">{referralNumber(ref.id)}</span>
-                            {senderSide && ref.status !== 'CREATED' && wf.isOpenReferral(ref.status) && <>, <SlipButton referral={ref} className="btn-text" /></>}
                         </Fact>
                     </dl>
                 </div>
             </section>
 
-            {(wf.phaseOf(ref.status) === 'AWAITING' || (ref.status === 'ACCEPTED' && !held)) && ref.status !== 'CREATED' && (
+            {!REFERRALS_ONLY && (wf.stageOf(ref) === 'AWAITING' || (wf.standingOf(ref) === 'ACCEPTED' && !held)) && ref.status !== 'CREATED' && (
                 <CapacityCheckPanel check={check} at={target} facilityName={to} level={level} />
             )}
 
@@ -311,7 +312,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                     <tbody>
                         {ref.timeline.map(e => {
                             const alarm = e.action === 'EMERGENCY_ESCALATION' || e.action === 'REJECT';
-                            const by = e.actor.role === 'SYSTEM' ? '' : `${e.actor.name}, ${roleName(e.actor.role, language)}${e.actor.facilityName ? `, ${centreLabel(e.actor.facilityId, e.actor.facilityName, language)}` : ''}`;
+                            const by = e.actor.role === 'SYSTEM' ? '' : `${e.actor.name}${e.actor.role === 'SLIP' ? '' : `, ${roleName(e.actor.role, language)}`}${e.actor.facilityName ? `, ${centreLabel(e.actor.facilityId, e.actor.facilityName, language)}` : ''}`;
                             return (
                                 <tr key={e.id}>
                                     <td className="tnum">{dateTime(e.at, language)}</td>

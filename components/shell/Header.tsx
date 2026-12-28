@@ -28,6 +28,7 @@ import { ROLE_HOME } from '@/lib/auth/permissions';
 import { roleName } from '@/lib/auth/roleNames';
 import { DEPLOYMENT, dep } from '@/lib/config/deployment';
 import { PRODUCTION } from '@/lib/config/mode';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { HELPLINES } from '@/lib/data/helplines';
 import { ABOUT, EMERGENCY, HOME, POLICIES, PUBLIC_NAV, isCurrent } from '@/lib/nav';
 
@@ -247,11 +248,13 @@ function MenuBar({ session }: { session: StaffSession | null }) {
                         </li>
                     ))}
                 </ul>
-                <button type="button" onClick={() => setAssistantOpen(!assistantOpen)} aria-expanded={assistantOpen} className={`${item} ml-auto gap-2 border-transparent hover:bg-bar-dark`}>
-                    <Icon name="chat" className="h-[1.125rem] w-[1.125rem]" />
-                    {say('Help', 'सहायता', 'मदत')}
-                </button>
-                <Link href={EMERGENCY.href} aria-current={isCurrent(pathname, EMERGENCY.href) ? 'page' : undefined} className={`${item} bg-red text-on-red hover:bg-red-dark ${isCurrent(pathname, EMERGENCY.href) ? 'border-saffron' : 'border-transparent'}`}>
+                {!REFERRALS_ONLY && (
+                    <button type="button" onClick={() => setAssistantOpen(!assistantOpen)} aria-expanded={assistantOpen} className={`${item} ml-auto gap-2 border-transparent hover:bg-bar-dark`}>
+                        <Icon name="chat" className="h-[1.125rem] w-[1.125rem]" />
+                        {say('Help', 'सहायता', 'मदत')}
+                    </button>
+                )}
+                <Link href={EMERGENCY.href} aria-current={isCurrent(pathname, EMERGENCY.href) ? 'page' : undefined} className={`${item} ${REFERRALS_ONLY ? 'ml-auto' : ''} bg-red text-on-red hover:bg-red-dark ${isCurrent(pathname, EMERGENCY.href) ? 'border-saffron' : 'border-transparent'}`}>
                     {EMERGENCY.label[language]}
                 </Link>
             </div>

@@ -11,7 +11,8 @@ Each rule mirrors the app's own, so the two cannot drift apart unnoticed:
   triage, high-risk, open/in-transit, completion  app/dashboard/page.tsx
   danger-sign cascade                             computeDangerSignTelemetry,
                                                   lib/analytics/facilityMetrics.ts
-  open referral                                   isOpenReferral, lib/referrals/workflow.ts
+  open referral, and what the sender was told     isOpenCase and standingOf,
+                                                  lib/referrals/workflow.ts
   queue wait                                      registration to call, consulted tokens
 
 scripts/verify-district-overview.mts runs the app's functions and these on the
@@ -25,8 +26,25 @@ import math
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
+# The facility's own record of the patient: a report changes nothing after it.
+RECORDED = frozenset({"PATIENT_ARRIVED", "ADMITTED", "DISCHARGED"})
+# What a report says of a patient the facility has not recorded (standingOf).
+STANDING_FROM_REPORT = {
+    "ARRIVED": "PATIENT_ARRIVED",
+    "ADMITTED": "ADMITTED",
+    "TREATED": "DISCHARGED",
+    "ELSEWHERE": "ENDED",
+    "NOT_GONE": "ENDED",
+    "DIED": "ENDED",
+}
+# ... and these only while the facility has not answered in the app.
+ANSWER_FROM_REPORT = {"WILL_TAKE": "ACCEPTED", "CANNOT_TAKE": "REJECTED"}
+UNANSWERED = frozenset({"CREATED", "SENT", "DELIVERED", "ACKNOWLEDGED"})
 # lib/referrals/workflow.ts: phaseOf() AWAITING, plus ACCEPTED.
 OPEN_STATUSES = frozenset({"CREATED", "SENT", "DELIVERED", "ACKNOWLEDGED", "ACCEPTED"})
+# Arrived, or not coming: off the pre-arrival board. Named one by one because an
+# older app sends statuses that OPEN_STATUSES does not have (INITIATED, IN_TRANSIT).
+NOT_EN_ROUTE = frozenset({"PATIENT_ARRIVED", "ADMITTED", "DISCHARGED", "REJECTED", "ENDED"})
 # lib/analytics/facilityMetrics.ts IN_PIPELINE.
 IN_PIPELINE = frozenset({"CREATED", "SENT", "DELIVERED", "ACKNOWLEDGED", "ACCEPTED", "PATIENT_ARRIVED"})
 COMPLETED = frozenset({"PATIENT_ARRIVED", "ADMITTED", "DISCHARGED"})
@@ -57,6 +75,39 @@ def parse_time(value) -> Optional[datetime]:
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def standing(referral: dict):
+    """
+    standingOf(): the facility's status or, where it keeps no record in the
+    app, what the sender was told last (a REPORT about the facility the patient
+    is referred to now; since the last REROUTE, if they are back at one that
+    declined before).
+    """
+    status = referral.get("status")
+    if status in RECORDED:
+        return status
+    timeline = referral.get("timeline")
+    steps = [(parse_time(e.get("at")), e) for e in timeline if isinstance(e, dict)] if isinstance(timeline, list) else []
+    steps = [(at, e) for at, e in steps if at is not None]
+    here = referral.get("toFacilityId")
+    declined = referral.get("routeHistory") or []
+    back = any(isinstance(h, dict) and h.get("facilityId") == here for h in declined)
+    since = max((at for at, e in steps if e.get("action") == "REROUTE"), default=None) if back else None
+    latest = None
+    for at, e in steps:
+        if e.get("action") != "REPORT" or not isinstance(e.get("report"), dict) or e["report"].get("about") != here:
+            continue
+        if since is not None and at < since:
+            continue
+        if latest is None or at >= latest[0]:
+            latest = (at, e["report"].get("code"))
+    code = latest[1] if latest else None
+    if code in STANDING_FROM_REPORT:
+        return STANDING_FROM_REPORT[code]
+    if code in ANSWER_FROM_REPORT and status in UNANSWERED:
+        return ANSWER_FROM_REPORT[code]
+    return status
 
 
 def is_high_risk(patient: dict) -> bool:
@@ -90,9 +141,10 @@ def danger_signs(patients: list, referrals: list) -> dict:
         if not refs:
             continue
         escalated += 1
-        if any(r.get("status") in DEFINITIVE_CARE for r in refs):
+        standings = [standing(r) for r in refs]
+        if any(s in DEFINITIVE_CARE for s in standings):
             reached += 1
-        elif any(r.get("status") in IN_PIPELINE for r in refs):
+        elif any(s in IN_PIPELINE for s in standings):
             in_transit += 1
     detected = len(flagged)
     return {
@@ -108,8 +160,8 @@ def danger_signs(patients: list, referrals: list) -> dict:
 
 def referral_completion(referrals: list) -> dict:
     """Of referrals that reached a decision, how many ended with the patient at the facility."""
-    decided = [r for r in referrals if r.get("status") not in OPEN_STATUSES and r.get("status") != "CREATED"]
-    completed = sum(1 for r in decided if r.get("status") in COMPLETED)
+    decided = [s for s in map(standing, referrals) if s not in OPEN_STATUSES]
+    completed = sum(1 for s in decided if s in COMPLETED)
     return {"decided": len(decided), "completed": completed, "pct": pct(completed, len(decided))}
 
 
@@ -157,8 +209,8 @@ def figures(patients: list, referrals: list, tokens: list, lines: list) -> dict:
         "patients": len(patients),
         "triage": triage_counts(patients),
         "high_risk_patients": sum(1 for p in patients if is_high_risk(p)),
-        "open_referrals": sum(1 for r in referrals if r.get("status") in OPEN_STATUSES),
-        "in_transit": sum(1 for r in referrals if r.get("status") == "ACCEPTED" and r.get("inTransitAt")),
+        "open_referrals": sum(1 for r in referrals if standing(r) in OPEN_STATUSES),
+        "in_transit": sum(1 for r in referrals if standing(r) == "ACCEPTED" and r.get("inTransitAt")),
         "completion": referral_completion(referrals),
         "danger_signs": danger_signs(patients, referrals),
         "queue": queue_stats(tokens),
@@ -250,7 +302,7 @@ def facility_rows(patients: list, patient_facility: dict, referrals: list, token
             "high_risk": sum(1 for p in own if is_high_risk(p)),
             "referrals_out": sum(1 for r in referrals if r.get("fromFacilityId") == fid),
             "referrals_in": len(inbound),
-            "open_referrals_in": sum(1 for r in inbound if r.get("status") in OPEN_STATUSES),
+            "open_referrals_in": sum(1 for r in inbound if standing(r) in OPEN_STATUSES),
             "queue_waiting": stats["waiting"],
             "avg_wait_minutes": stats["avg_wait_minutes"],
             "essential_medicines_pct": meds["availability_pct"],

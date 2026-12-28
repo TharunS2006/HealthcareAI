@@ -18,7 +18,7 @@
  */
 
 import { computeDangerSignTelemetry } from '@/lib/analytics/facilityMetrics';
-import { isOpenReferral } from '@/lib/referrals/workflow';
+import { isOpenCase, reachedFacility, standingOf } from '@/lib/referrals/workflow';
 import type { DistrictOverview } from '@/lib/sync/cloudRecords';
 import type { MedicineStockItem, QueueEntry } from '@/types/facility';
 import type { Patient, ReferralRecord } from '@/types/patient';
@@ -73,8 +73,8 @@ export function districtFigures(
     // Completion: of referrals that have reached a decision, the share whose
     // patient got there. Still-open referrals are left out of the denominator
     // rather than counted as failures.
-    const decided = referrals.filter(r => !isOpenReferral(r.status) && r.status !== 'CREATED');
-    const completed = decided.filter(r => r.status === 'PATIENT_ARRIVED' || r.status === 'ADMITTED' || r.status === 'DISCHARGED').length;
+    const decided = referrals.filter(r => !isOpenCase(r));
+    const completed = decided.filter(reachedFacility).length;
 
     // Measured from the clock — registration to call — over tokens that were seen.
     const waits = queue
@@ -94,8 +94,8 @@ export function districtFigures(
         patients: patients.length,
         triage,
         highRiskPatients: patients.filter(isHighRisk).length,
-        openReferrals: referrals.filter(r => isOpenReferral(r.status)).length,
-        inTransit: referrals.filter(r => r.status === 'ACCEPTED' && Boolean(r.inTransitAt)).length,
+        openReferrals: referrals.filter(isOpenCase).length,
+        inTransit: referrals.filter(r => standingOf(r) === 'ACCEPTED' && Boolean(r.inTransitAt)).length,
         referralsDecided: decided.length,
         referralsCompleted: completed,
         referralCompletionPct: pct(completed, decided.length),

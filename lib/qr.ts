@@ -20,10 +20,17 @@ import qrcode from 'qrcode-generator';
 /** The characters of a QR code's compact mode, which takes a third less room. */
 const COMPACT = /^[0-9A-Z $%*+\-./:]+$/;
 
+/** A web address that ends in a long run of digits, which have a mode of their own: 3.3 bits each instead of 8. */
+const ADDRESS_AND_DIGITS = /^(https:\/\/[^#\s]+#)(\d{20,})$/;
+
 /** The modules of a QR code for `text`: true is dark. Error correction M (~15%). */
 export function qrMatrix(text: string): boolean[][] {
     const qr = qrcode(0, 'M');
-    qr.addData(text, COMPACT.test(text) ? 'Alphanumeric' : 'Byte');
+    const parts = ADDRESS_AND_DIGITS.exec(text);
+    if (parts) {
+        qr.addData(parts[1], 'Byte');
+        qr.addData(parts[2], 'Numeric');
+    } else qr.addData(text, COMPACT.test(text) ? 'Alphanumeric' : 'Byte');
     qr.make();
     const n = qr.getModuleCount();
     return Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => qr.isDark(r, c)));

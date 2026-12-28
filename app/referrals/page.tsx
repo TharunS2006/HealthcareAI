@@ -95,23 +95,21 @@ function Referrals() {
         </PageHead>
     );
 
-    if (openId && !wide) {
-        return (
-            <>
-                <button type="button" onClick={close} className="btn btn-sm mb-4">{say('All referrals', 'सभी रेफरल', 'सर्व संदर्भ')}</button>
-                <ReferralDetail referralId={openId} session={session} onOpenReferral={openReferral} heading="h1" />
-            </>
-        );
-    }
+    // On a narrow screen the open referral takes the whole page. It keeps its place
+    // in the tree either way: turning a tablet must not close the slip being
+    // scanned, or lose what is being typed.
+    const alone = Boolean(openId) && !wide;
 
     return (
         <>
-            {head}
-            {scanning && canScan && <ScanSlip session={session} onOpened={id => { setScanning(false); openReferral(id); }} onClose={stopScanning} />}
+            {alone
+                ? <button type="button" onClick={close} className="btn btn-sm mb-4">{say('All referrals', 'सभी रेफरल', 'सर्व संदर्भ')}</button>
+                : head}
+            {!alone && scanning && canScan && <ScanSlip session={session} onOpened={id => { setScanning(false); openReferral(id); }} onClose={stopScanning} />}
             {openId ? (
-                <div className="grid grid-cols-[minmax(0,21rem)_minmax(0,1fr)] items-start gap-x-5">
-                    <ReferralBoard session={session} selectedId={openId} onOpen={openReferral} compact />
-                    <ReferralDetail referralId={openId} session={session} onClose={close} onOpenReferral={openReferral} />
+                <div className={alone ? undefined : 'grid grid-cols-[minmax(0,21rem)_minmax(0,1fr)] items-start gap-x-5'}>
+                    {!alone && <ReferralBoard session={session} selectedId={openId} onOpen={openReferral} compact />}
+                    <ReferralDetail referralId={openId} session={session} onClose={alone ? undefined : close} onOpenReferral={openReferral} heading={alone ? 'h1' : 'h2'} />
                 </div>
             ) : (
                 <ReferralBoard session={session} onOpen={openReferral} />

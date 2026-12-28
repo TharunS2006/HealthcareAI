@@ -8,7 +8,7 @@
  * rather than hand-written prose that can drift from the seed data.
  *
  * The one exception is CLINICAL_THRESHOLDS below: those numbers are a literal
- * copy of the boundaries enforced in assessClinically() (lib/triage/model.ts),
+ * copy of the boundaries enforced in assessClinically() (lib/triage/rules.ts),
  * because that function does not export them. A copy can drift, so
  * scripts/verify-chat-thresholds.ts asserts these against classifyTriage()
  * directly — run it after touching either file.
@@ -23,7 +23,7 @@ import type { FacilityType } from '@/types/facility';
 import type { Language } from '@/stores/languageStore';
 
 /**
- * Mirrors assessClinically() in lib/triage/model.ts exactly. Keep in sync —
+ * Mirrors assessClinically() in lib/triage/rules.ts exactly. Keep in sync —
  * verified by scripts/verify-chat-thresholds.ts.
  */
 export const CLINICAL_THRESHOLDS = {

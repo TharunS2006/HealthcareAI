@@ -1,7 +1,8 @@
 /**
  * Where a referral stands, drawn as its five steps joined by a line: sent,
- * seen, accepted, arrived, admitted. The line is filled as far as the
- * referral has got; a rejected one stops at a red point.
+ * seen, accepted, arrived, admitted. A step is filled once it is recorded, by
+ * the receiving facility or by what the sender was told; a rejected referral
+ * stops at a red point.
  *
  * ReferralState is the small form for lists, with the word beside it, and
  * StageKey names the five points once under such a list.
@@ -11,46 +12,63 @@
 'use client';
 
 import { useSay, type Say } from '@/lib/hooks/useSay';
-import { reasonWord, statusWord } from '@/lib/referrals/words';
+import { reasonWord, reportSourceWord, reportWord, standingWord, statusWord } from '@/lib/referrals/words';
 import * as wf from '@/lib/referrals/workflow';
 import { clockTime, dateTime, duration } from '@/lib/utils/time';
 import { useLanguageStore, type Language } from '@/stores/languageStore';
 import type { ReferralRecord } from '@/types/patient';
-import type { ReferralStatus } from '@/types/referral';
+import type { ReferralStatus, ReportCode } from '@/types/referral';
 
-/** How many of the five steps are done. */
+const STEPS = 5;
+const GAP = 15;
+/** The step where the facility says yes or no. */
+const DECISION = 2;
+
+/** How many of the five steps the facility's own record shows done. */
 const REACHED: Record<ReferralStatus, number> = {
     CREATED: 0, SENT: 1, DELIVERED: 2, ACKNOWLEDGED: 2, ACCEPTED: 3, REJECTED: 2, PATIENT_ARRIVED: 4, ADMITTED: 5, DISCHARGED: 5,
 };
-const STEPS = 5;
-const GAP = 15;
+/** The steps a report settles. One nobody recorded stays open. */
+const TOLD: Partial<Record<ReportCode, number[]>> = {
+    WILL_TAKE: [2], ARRIVED: [3], ADMITTED: [3, 4], TREATED: [3, 4],
+};
 
-function Progress({ status }: { status: ReferralStatus }) {
-    const reached = REACHED[status];
-    const rejected = status === 'REJECTED';
+function stepsOf(referral: ReferralRecord): { done: boolean[]; stopped: boolean } {
+    const told = wf.tellingReport(referral)?.report.code;
+    return {
+        done: Array.from({ length: STEPS }, (_, i) => i < REACHED[referral.status] || Boolean(told && TOLD[told]?.includes(i))),
+        stopped: wf.needsAnotherFacility(referral),
+    };
+}
+
+function Progress({ referral }: { referral: ReferralRecord }) {
+    const { done, stopped } = stepsOf(referral);
     return (
         <svg width={(STEPS - 1) * GAP + 10} height="10" viewBox={`-5 -5 ${(STEPS - 1) * GAP + 10} 10`} aria-hidden="true" className="shrink-0">
             <path d={`M0 0H${(STEPS - 1) * GAP}`} className="stroke-line-strong" strokeWidth="1.25" />
-            {reached > 1 && <path d={`M0 0H${(reached - 1) * GAP}`} className="stroke-brand" strokeWidth="2" />}
-            {Array.from({ length: STEPS }, (_, i) => (
-                <circle
-                    key={i}
-                    cx={i * GAP}
-                    r={rejected && i === reached ? 4 : 3.25}
-                    strokeWidth="1.25"
-                    className={rejected && i === reached ? 'fill-red stroke-red' : i < reached ? 'fill-brand stroke-brand' : 'fill-page stroke-line-strong'}
-                />
-            ))}
+            {done.map((d, i) => d && done[i + 1] && <path key={i} d={`M${i * GAP} 0h${GAP}`} className="stroke-brand" strokeWidth="2" />)}
+            {done.map((d, i) => {
+                const stop = stopped && i === DECISION;
+                return (
+                    <circle
+                        key={i}
+                        cx={i * GAP}
+                        r={stop ? 4 : 3.25}
+                        strokeWidth="1.25"
+                        className={stop ? 'fill-red stroke-red' : d ? 'fill-brand stroke-brand' : 'fill-page stroke-line-strong'}
+                    />
+                );
+            })}
         </svg>
     );
 }
 
-export function ReferralState({ status, className = '' }: { status: ReferralStatus; className?: string }) {
+export function ReferralState({ referral, className = '' }: { referral: ReferralRecord; className?: string }) {
     const language = useLanguageStore(s => s.language);
     return (
         <span className={`inline-flex flex-wrap items-center gap-x-2 ${className}`}>
-            <Progress status={status} />
-            <span className={`font-medium ${status === 'REJECTED' ? 'text-red' : ''}`}>{statusWord(status, language)}</span>
+            <Progress referral={referral} />
+            <span className={`font-medium ${wf.needsAnotherFacility(referral) ? 'text-red' : ''}`}>{standingWord(referral, language)}</span>
         </span>
     );
 }
@@ -72,33 +90,38 @@ export function StageKey() {
 export function RouteLine({ referral }: { referral: ReferralRecord }) {
     const say = useSay();
     const language = useLanguageStore(s => s.language);
-    const reached = REACHED[referral.status];
-    const rejected = referral.status === 'REJECTED';
+    const { done, stopped } = stepsOf(referral);
+    const told = wf.tellingReport(referral);
+    const toldAt = (i: number, recorded: string | undefined) => recorded ?? (told && TOLD[told.report.code]?.includes(i) ? told.event.at : undefined);
     const today = new Date().toDateString();
     const when = (at: string | undefined) => (at ? (new Date(at).toDateString() === today ? clockTime(at, language) : dateTime(at, language)) : '');
 
-    const steps: { status: ReferralStatus; at: string | undefined }[] = [
-        { status: 'SENT', at: wf.lastEvent(referral, 'SEND')?.at },
-        { status: 'DELIVERED', at: referral.deliveredAt },
-        rejected ? { status: 'REJECTED', at: referral.rejection?.at } : { status: 'ACCEPTED', at: referral.acceptedAt },
-        { status: 'PATIENT_ARRIVED', at: referral.arrivedAt },
-        referral.status === 'DISCHARGED' ? { status: 'DISCHARGED', at: referral.dischargedAt } : { status: 'ADMITTED', at: referral.admittedAt },
+    const steps: { name: string; at: string | undefined }[] = [
+        { name: statusWord('SENT', language), at: wf.lastEvent(referral, 'SEND')?.at },
+        { name: statusWord('DELIVERED', language), at: referral.deliveredAt },
+        stopped
+            ? { name: statusWord('REJECTED', language), at: referral.status === 'REJECTED' ? referral.rejection?.at : told?.event.at }
+            : { name: statusWord('ACCEPTED', language), at: toldAt(2, referral.acceptedAt) },
+        { name: statusWord('PATIENT_ARRIVED', language), at: toldAt(3, referral.arrivedAt) },
+        wf.standingOf(referral) === 'DISCHARGED'
+            ? { name: told ? reportWord('TREATED', language) : statusWord('DISCHARGED', language), at: toldAt(4, referral.dischargedAt) }
+            : { name: statusWord('ADMITTED', language), at: toldAt(4, referral.admittedAt) },
     ];
 
     return (
         <ol className="grid grid-cols-5">
             {steps.map((step, i) => {
-                const done = i < reached || (rejected && i === reached);
-                const stopped = rejected && i === reached;
+                const stop = stopped && i === DECISION;
+                const here = done[i] || stop;
                 return (
-                    <li key={step.status} className="relative min-w-0 pr-2 pt-5">
-                        {i < STEPS - 1 && <span aria-hidden="true" className={`absolute left-1 right-0 top-[5px] ${i + 1 < reached || (rejected && i + 1 === reached) ? 'h-0.5 bg-brand' : 'mt-px h-px bg-line-strong'}`} />}
-                        <span aria-hidden="true" className={`absolute left-0 top-0 h-3 w-3 rounded-full border-2 ${stopped ? 'border-red bg-red' : done ? 'border-brand bg-brand' : 'border-line-strong bg-page'}`} />
-                        <span className={`block text-sm leading-tight ${stopped ? 'font-semibold text-red' : done ? 'font-semibold' : 'text-ink-2'}`}>
-                            {statusWord(step.status, language)}
-                            {!done && <span className="sr-only">{say(', not yet', ', अभी नहीं', ', अजून नाही')}</span>}
+                    <li key={i} className="relative min-w-0 pr-2 pt-5">
+                        {i < STEPS - 1 && <span aria-hidden="true" className={`absolute left-1 right-0 top-[5px] ${here && (done[i + 1] || (stopped && i + 1 === DECISION)) ? 'h-0.5 bg-brand' : 'mt-px h-px bg-line-strong'}`} />}
+                        <span aria-hidden="true" className={`absolute left-0 top-0 h-3 w-3 rounded-full border-2 ${stop ? 'border-red bg-red' : here ? 'border-brand bg-brand' : 'border-line-strong bg-page'}`} />
+                        <span className={`block text-sm leading-tight ${stop ? 'font-semibold text-red' : here ? 'font-semibold' : 'text-ink-2'}`}>
+                            {step.name}
+                            {!here && <span className="sr-only">{say(', not recorded', ', दर्ज नहीं', ', नोंद नाही')}</span>}
                         </span>
-                        {done && <span className="tnum mt-0.5 block text-xs leading-tight text-ink-2">{when(step.at)}</span>}
+                        {here && <span className="tnum mt-0.5 block text-xs leading-tight text-ink-2">{when(step.at)}</span>}
                     </li>
                 );
             })}
@@ -108,6 +131,11 @@ export function RouteLine({ referral }: { referral: ReferralRecord }) {
 
 /** The one fact about a referral's state that a list has room for. */
 export function stateNote(r: ReferralRecord, now: number, say: Say, language: Language): { text: string; urgent?: boolean } {
+    const told = wf.tellingReport(r);
+    if (told) {
+        const { source, reason, text } = told.report;
+        return { text: [reason && reasonWord(reason, language), text, `${reportSourceWord(source, language)}, ${dateTime(told.event.at, language)}`].filter(Boolean).join(language === 'hi' ? '। ' : '. '), urgent: wf.needsAnotherFacility(r) };
+    }
     if (r.escalation && (r.status === 'SENT' || r.status === 'DELIVERED')) {
         return { text: say('Not acknowledged. Escalated to the District Health Officer.', 'पावती नहीं मिली। जिला स्वास्थ्य अधिकारी को भेजा गया।', 'पोच नाही. जिल्हा आरोग्य अधिकाऱ्यांकडे वर्ग.'), urgent: true };
     }

@@ -41,6 +41,7 @@ const DRAWINGS = {
     '/followup': <path d="M5 12a7 7 0 1 1 2.4 5.3M5 19.5v-4.25h4.25M12 8.25V12l2.5 1.75" />,
     '/teleconsult': <path d="M3.5 6.5h11v11h-11zM14.5 10.75l6-3v8.5l-6-3" />,
     '/referrals': <><circle cx="5.75" cy="17.5" r="2.5" /><circle cx="18.25" cy="6.5" r="2.5" /><path d="M8.25 17.25c6 0 1.5-10 7.5-10.5" /></>,
+    '/registers': <path d="M5 3.5h14v17H5zM9 3.5v17M12 8h4M12 11.5h4M12 15h4" />,
     '/incoming': <><path d="M5 17H2.75V6.5h10.75V17H9M13.5 10h4l3.75 3.75V17H19M14.75 17H13.5M7.5 9v4M5.5 11h4" /><circle cx="7" cy="17.25" r="2" /><circle cx="17" cy="17.25" r="2" /></>,
     '/facility-resources': <><path d="M3 5.5V19M3 16h18M21 19v-5.5a2.5 2.5 0 0 0-2.5-2.5H11v5" /><circle cx="7" cy="12" r="1.75" /></>,
     '/diagnostics': <path d="M9 3.5h6M10 3.5v6L5.2 18.2a1.6 1.6 0 0 0 1.4 2.3h10.8a1.6 1.6 0 0 0 1.4-2.3L14 9.5v-6M7.5 15h9" />,

@@ -53,7 +53,7 @@ const SCREENS = [
     { name: 'staff-login', path: 'staff/login' },
     { name: 'emergency', path: 'emergency' },
     { name: 'facilities', path: 'facilities' },
-    { name: 'opd-signed-out', path: 'opd', lands: '/403' },
+    { name: 'referrals-signed-out', path: 'referrals', lands: '/403' },
     { name: 'no-such-screen', path: 'no-such-screen', missing: true },
 ];
 

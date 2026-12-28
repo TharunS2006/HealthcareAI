@@ -25,12 +25,13 @@ import { useSession } from '@/lib/auth/session';
 import { requirementsFor } from '@/lib/capacity/requirements';
 import { useAvailability } from '@/lib/capacity/useAvailability';
 import { needLine } from '@/lib/capacity/words';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { emergencyConsent } from '@/lib/consent/dataConsent';
 import { levelOf, levelRank, placeOf, shortName } from '@/lib/data/levels';
 import { facilitiesInUse, facilityById, referralChoices, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { newPatientId } from '@/lib/ids';
-import { referralNumber, statusWord } from '@/lib/referrals/words';
+import { referralNumber, standingWord } from '@/lib/referrals/words';
 import { flushOutbox, uploadStatusOf, type UploadStatus } from '@/lib/sync/outbox';
 import { centreLabel } from '@/lib/utils/facilityName';
 import { dateTime } from '@/lib/utils/time';
@@ -229,7 +230,7 @@ function EmergencyReferral() {
         .join(', ');
 
     const raise = async () => {
-        if (!origin || !session || !target) return;
+        if (!origin || !session || options.length === 0) return;
         const problems: string[] = [];
         if (!selectedPatientId) problems.push(say('patient', 'मरीज़', 'रुग्ण'));
         if (unidentified) {
@@ -237,7 +238,8 @@ function EmergencyReferral() {
             if (unknownAge.trim() === '' || !Number.isInteger(a) || a < 0 || a > 120) problems.push(say('approximate age', 'लगभग आयु', 'अंदाजे वय'));
             if (!unknownGender) problems.push(say('sex', 'लिंग', 'लिंग'));
         }
-        if (problems.length > 0) {
+        if (!target) problems.push(say('receiving facility', 'प्राप्तकर्ता केंद्र', 'स्वीकारणारी संस्था'));
+        if (problems.length > 0 || !target) {
             toast.error(say(`Required: ${problems.join(', ')}.`, `आवश्यक: ${problems.join(', ')}।`, `आवश्यक: ${problems.join(', ')}.`));
             return;
         }
@@ -420,10 +422,11 @@ function EmergencyReferral() {
                         )}
                     </FieldGroup>
 
-                    {target && (
+                    {options.length > 0 && (
                         <FieldGroup title={say('Receiving facility', 'प्राप्तकर्ता केंद्र', 'स्वीकारणारी संस्था')} split>
                             <Field label={say('Name of facility', 'केंद्र का नाम', 'संस्थेचे नाव')} htmlFor="emg-target" className="max-xl:sm:max-w-[32rem]">
-                                <select id="emg-target" value={target.facility.id} onChange={e => setTargetId(e.target.value)} className="input">
+                                <select id="emg-target" value={target?.facility.id ?? ''} onChange={e => setTargetId(e.target.value)} className="input">
+                                    {!target && <option value="">{say('Select', 'चुनें', 'निवडा')}</option>}
                                     {options.map(o => (
                                         <option key={o.facility.id} value={o.facility.id}>
                                             {shortName(o.facility, language)} ({o.distanceKm.toFixed(0)} km)
@@ -432,19 +435,20 @@ function EmergencyReferral() {
                                     ))}
                                 </select>
                             </Field>
-                            <Facts
+                            {target && <Facts
                                 className="border border-line max-xl:sm:max-w-[32rem] sm:[--facts:13rem]"
                                 items={[
                                     [say('Distance', 'दूरी', 'अंतर'), say(`About ${target.distanceKm.toFixed(0)} km by road`, `सड़क से लगभग ${target.distanceKm.toFixed(0)} किमी`, `रस्त्याने सुमारे ${target.distanceKm.toFixed(0)} किमी`)],
                                     [say('Travel time', 'यात्रा समय', 'प्रवासाची वेळ'), say(`About ${Math.round(travelMinutes(target.distanceKm))} minutes by ambulance`, `एम्बुलेंस से लगभग ${Math.round(travelMinutes(target.distanceKm))} मिनट`, `रुग्णवाहिकेने सुमारे ${Math.round(travelMinutes(target.distanceKm))} मिनिटे`)],
-                                    [say('Beds, equipment and staff', 'बिस्तर, उपकरण और कर्मचारी', 'खाटा, उपकरणे आणि कर्मचारी'),
+                                    REFERRALS_ONLY ? [say('Phone number', 'फ़ोन नंबर', 'फोन क्रमांक'),
+                                        <a key="phone" href={`tel:${target.facility.contact.replace(/[^\d+]/g, '')}`} className="link tnum">{target.facility.contact}</a>] : [say('Beds, equipment and staff', 'बिस्तर, उपकरण और कर्मचारी', 'खाटा, उपकरणे आणि कर्मचारी'),
                                         target.check.overall === 'OK'
                                             ? say('Available', 'उपलब्ध', 'उपलब्ध')
                                             : target.check.overall === 'SHORT'
                                               ? <><strong className="font-semibold text-red">{say('Not available:', 'उपलब्ध नहीं:', 'उपलब्ध नाही:')}</strong> {short}</>
                                               : say('Not reported', 'सूचना प्राप्त नहीं', 'माहिती प्राप्त नाही')],
                                 ]}
-                            />
+                            />}
                         </FieldGroup>
                     )}
 
@@ -493,7 +497,7 @@ function Raised({ referral, call, onAnother }: { referral: ReferralRecord; call:
                         [say('Referral number', 'रेफरल संख्या', 'संदर्भ क्रमांक'), referralNumber(referral.id)],
                         [say('Patient', 'मरीज़', 'रुग्ण'), referral.patientName],
                         [say('Referred to', 'जहाँ रेफर किया गया', 'संदर्भित संस्था'), centre],
-                        [say('Status', 'स्थिति', 'स्थिती'), statusWord(live.status, language)],
+                        [say('Status', 'स्थिति', 'स्थिती'), standingWord(live, language)],
                     ]}
                 />
 

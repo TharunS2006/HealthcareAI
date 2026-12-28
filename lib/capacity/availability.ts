@@ -32,6 +32,7 @@ import type {
 import { EQUIPMENT_LABELS, SPECIALTY_LABELS, WARD_LABELS } from '../../types/resources';
 import type { ResourceRequirements } from './requirements';
 import { roadDistanceKm } from '../analytics/facilityMetrics';
+import { REFERRALS_ONLY } from '../config/scope';
 
 export interface WardAvailability {
     ward: WardType;
@@ -320,8 +321,13 @@ export function referralTargets(req: ResourceRequirements, origin: Facility, fac
  * reported beds, equipment or specialists show it cannot take this patient —
  * then the nearest that can, then the nearest at all. The OPD's automatic RED
  * referral and the referral form both use this, so the two never disagree.
+ *
+ * Where nobody keeps a list of beds and staff (lib/config/scope.ts) there is no
+ * default: the app knows nothing of what each one can treat, and a facility
+ * already picked is one that nobody may have thought about.
  */
 export function defaultReferralTarget(options: readonly AlternativeFacility[], origin: Facility): AlternativeFacility | undefined {
+    if (REFERRALS_ONLY) return undefined;
     return options.find(o => o.facility.id === origin.parentFacilityId && o.check.overall !== 'SHORT')
         ?? options.find(o => o.check.overall === 'OK')
         ?? options[0];

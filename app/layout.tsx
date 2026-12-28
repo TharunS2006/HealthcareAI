@@ -22,6 +22,7 @@ import UnsentWarning from "@/components/shared/UnsentWarning";
 import SocketInit from "@/components/shared/SocketInit";
 import PWAInstall from "@/components/shared/PWAInstall";
 import ChatAssistant from "@/components/shared/ChatAssistant";
+import { REFERRALS_ONLY } from "@/lib/config/scope";
 import RouteGuard from "@/components/auth/RouteGuard";
 import NetworkSignIn from "@/components/auth/NetworkSignIn";
 import SessionLock from "@/components/auth/SessionLock";
@@ -46,14 +47,18 @@ export const viewport: Viewport = {
     themeColor: "#11223F",
 };
 
+const WHAT = REFERRALS_ONLY
+    ? 'Referral of patients between rural health facilities, and what became of them, for health staff, with or without a network. Directory of government health facilities.'
+    : 'Directory of government health facilities, services and clinic days. OPD registration, triage, referral and follow-up for health staff, with or without a network.';
+
 export const metadata: Metadata = {
     // Only a build the department deploys may carry its name in the title.
     title: PRODUCTION
         ? `NalamMesh, ${authorityAttribution('en')}`
         : `NalamMesh: rural health services portal${hasDistrict() ? `, ${DEPLOYMENT.district.en} district` : ''} (prototype)`,
     description: PRODUCTION
-        ? `Directory of government health facilities, services and clinic days. OPD registration, triage, referral and follow-up for health staff, with or without a network. ${authorityAttribution('en')}.`
-        : `A Smart India Hackathon 2026 prototype (PS 26133). Directory of government health facilities, services and clinic days; OPD registration, triage, referral and follow-up for health staff, with or without a network. Not an official ${DEPLOYMENT.government.en} website.`,
+        ? `${WHAT} ${authorityAttribution('en')}.`
+        : `${WHAT} A prototype, not an official ${DEPLOYMENT.government.en} website.`,
     manifest: "/manifest.json",
     // Declared, so browsers use it instead of asking for a /favicon.ico that does not exist.
     icons: { icon: "/icon-192.png", apple: "/icon-192.png" },
@@ -112,7 +117,7 @@ export default function RootLayout({
                     {/* Registers the service worker (offline app shell) and offers to install. */}
                     <PWAInstall />
                     {/* Opened from the header or the menu; open to staff and public alike. */}
-                    <ChatAssistant />
+                    {!REFERRALS_ONLY && <ChatAssistant />}
                 </ErrorBoundary>
 
                 <Footer />

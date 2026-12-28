@@ -36,6 +36,7 @@ import { relaySignIn } from '@/lib/auth/signIn';
 import { DEMO_PIN } from '@/lib/auth/users';
 import { availabilityFor, capacityCheck } from '@/lib/capacity/availability';
 import { requirementsFor } from '@/lib/capacity/requirements';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { facilityById, useFacilities } from '@/lib/facilities/directory';
 import { useFramed } from '@/lib/hooks/useFramed';
 import { useSay, type Say } from '@/lib/hooks/useSay';
@@ -61,11 +62,11 @@ const stepsIn = (say: Say): { word: string; line: string }[] => [
     { word: say('Sent', 'भेजा गया', 'पाठवले'), line: say('Referral sent. The PHC is notified.', 'रेफरल भेजा गया। PHC को सूचना।', 'संदर्भ पाठवला. PHC ला सूचना.') },
     { word: say('Opened', 'खोला गया', 'उघडले'), line: say('Referral opened by the Medical Officer.', 'चिकित्सा अधिकारी ने रेफरल खोला।', 'वैद्यकीय अधिकाऱ्यांनी संदर्भ उघडला.') },
     { word: say('Acknowledged', 'पावती', 'पोच'), line: say('Referral acknowledged. The ANM is notified.', 'रेफरल की पावती दी गई। ANM को सूचना।', 'संदर्भाची पोच दिली. ANM ला सूचना.') },
-    { word: say('Accepted', 'स्वीकृत', 'स्वीकारले'), line: say('Bed reserved and referral accepted.', 'बिस्तर आरक्षित और रेफरल स्वीकृत।', 'खाट राखीव आणि संदर्भ स्वीकारला.') },
+    { word: say('Accepted', 'स्वीकृत', 'स्वीकारले'), line: REFERRALS_ONLY ? say('Referral accepted. The ANM is notified.', 'रेफरल स्वीकृत। ANM को सूचना।', 'संदर्भ स्वीकारला. ANM ला सूचना.') : say('Bed reserved and referral accepted.', 'बिस्तर आरक्षित और रेफरल स्वीकृत।', 'खाट राखीव आणि संदर्भ स्वीकारला.') },
     { word: say('Messages', 'संदेश', 'संदेश'), line: say('Messages between the two facilities.', 'दोनों केंद्रों के बीच संदेश।', 'दोन्ही संस्थांमधील संदेश.') },
     { word: say('Departed', 'रवाना', 'रवाना'), line: say('Patient departed by 108 ambulance.', 'मरीज़ 108 एम्बुलेंस से रवाना।', 'रुग्ण 108 रुग्णवाहिकेने रवाना.') },
-    { word: say('Admitted', 'भर्ती', 'दाखल'), line: say('Patient arrived and admitted. Bed position updated.', 'मरीज़ पहुँचे और भर्ती हुए। बिस्तरों की स्थिति अद्यतन।', 'रुग्ण पोहोचले आणि दाखल झाले. खाटांची स्थिती अद्ययावत.') },
-    { word: say('Discharged', 'छुट्टी', 'डिस्चार्ज'), line: say('Treatment recorded, patient discharged, bed released.', 'उपचार दर्ज, मरीज़ को छुट्टी, बिस्तर ख़ाली।', 'उपचार नोंदवले, रुग्णाला डिस्चार्ज, खाट मोकळी.') },
+    { word: say('Admitted', 'भर्ती', 'दाखल'), line: REFERRALS_ONLY ? say('Patient arrived and admitted.', 'मरीज़ पहुँचे और भर्ती हुए।', 'रुग्ण पोहोचले आणि दाखल झाले.') : say('Patient arrived and admitted. Bed position updated.', 'मरीज़ पहुँचे और भर्ती हुए। बिस्तरों की स्थिति अद्यतन।', 'रुग्ण पोहोचले आणि दाखल झाले. खाटांची स्थिती अद्ययावत.') },
+    { word: say('Discharged', 'छुट्टी', 'डिस्चार्ज'), line: REFERRALS_ONLY ? say('Treatment recorded and patient discharged.', 'उपचार दर्ज, मरीज़ को छुट्टी।', 'उपचार नोंदवले, रुग्णाला डिस्चार्ज.') : say('Treatment recorded, patient discharged, bed released.', 'उपचार दर्ज, मरीज़ को छुट्टी, बिस्तर ख़ाली।', 'उपचार नोंदवले, रुग्णाला डिस्चार्ज, खाट मोकळी.') },
 ];
 
 type PaneToken = { token: string; expiresAt: number };
@@ -282,7 +283,7 @@ export default function TwoUserDemoPage() {
             await must(
                 store.act(id, {
                     action: 'ACCEPT',
-                    reservation: check.bedAvailable && check.bedWard
+                    reservation: !REFERRALS_ONLY && check.bedAvailable && check.bedWard
                         ? { ward: check.bedWard, label: `${WARD_LABELS[check.bedWard]} ward bed`, handoverInstructions: 'Keep the IV fluids running, and call us when you leave.' }
                         : undefined,
                     override: check.overall !== 'OK' ? { reason: 'Short of what this patient needs, accepting to stabilise before sending on' } : undefined,
@@ -291,7 +292,7 @@ export default function TwoUserDemoPage() {
             await pause(3000);
 
             setStep(5);
-            await must(store.comment(id, 'The bed is held. Start ORS, and if you can get a line in, begin IV Ringer lactate before you leave.', right));
+            await must(store.comment(id, `${REFERRALS_ONLY ? '' : 'The bed is held. '}Start ORS, and if you can get a line in, begin IV Ringer lactate before you leave.`, right));
             await pause(1800);
             await must(store.comment(id, 'IV line is in, Ringer lactate running. Leaving with the 108 now.', left));
             await pause(2200);
