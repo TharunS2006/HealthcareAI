@@ -441,7 +441,7 @@ export default function NewReferralForm({ session, onCreated, onCancel, prefill,
                 )}
             </FieldGroup>
 
-            <FieldGroup title={say('Refer to', 'कहाँ रेफर करें', 'कोठे संदर्भित')} note={say('Availability as per the patient’s requirement', 'मरीज़ की ज़रूरत के अनुसार उपलब्धता', 'रुग्णाच्या गरजेनुसार उपलब्धता')}>
+            <FieldGroup title={say('Refer to', 'कहाँ रेफर करें', 'कोठे संदर्भित')} note={REFERRALS_ONLY ? undefined : say('Availability as per the patient’s requirement', 'मरीज़ की ज़रूरत के अनुसार उपलब्धता', 'रुग्णाच्या गरजेनुसार उपलब्धता')}>
                 <FacilityAvailabilityList
                     options={options}
                     availabilityOf={availabilityOf}

@@ -11,6 +11,7 @@
  * quietly showing a state the app forbids.
  */
 
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { FACILITY_NETWORK, seedPatients } from '@/lib/data/facilities';
 import { SEED_USERS } from '@/lib/auth/users';
 import {
@@ -305,7 +306,7 @@ function build(s: Scenario, now: number): { referral: ReferralRecord; notificati
         const input: ActionInput = { action: step.do, actor: actor(step.by), at, eventId };
         if (step.do === 'SEND') input.sentVia = 'RELAY';
         if ('note' in step && step.note) input.note = step.note;
-        if (step.do === 'ACCEPT' && step.ward) {
+        if (step.do === 'ACCEPT' && step.ward && !REFERRALS_ONLY) {
             input.reservation = {
                 ward: step.ward,
                 label: `${WARD_NAME[step.ward]} ward bed`,

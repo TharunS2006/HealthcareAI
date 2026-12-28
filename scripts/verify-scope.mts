@@ -25,6 +25,8 @@ const { FACILITY_NETWORK } = await import('../lib/data/facilities');
 const { availabilityFor, capacityCheck } = await import('../lib/capacity/availability');
 const { requirementsFor } = await import('../lib/capacity/requirements');
 const wf = await import('../lib/referrals/workflow');
+const { referralChoices } = await import('../lib/facilities/directory');
+const { seedReferrals } = await import('../lib/data/referralSeed');
 
 let failures = 0;
 function check(label: string, ok: boolean, detail = ''): void {
@@ -82,6 +84,9 @@ console.log('\n3. ACCEPT');
     const needs = requirementsFor(wf.requirementInputOf(ref));
     const fit = capacityCheck(needs, availabilityFor(ref.toFacilityId, undefined, [], [ref], Date.now()));
     check('an emergency at a facility with no bed list is no shortage', fit.overall === 'OK', fit.overall);
+    const choice = referralChoices(needs, place('sc-kothi'), id => availabilityFor(id, undefined, [], [], Date.now()));
+    check('the app offers the facilities, nearest first, and picks none', choice.options.length > 1 && choice.suggested === undefined && choice.options.every((o, i, all) => i === 0 || all[i - 1].distanceKm <= o.distanceKm));
+    check('the sample referrals hold no bed', seedReferrals().every(r => !r.reservation));
     const accept = { action: 'ACCEPT' as const, actor: user('u-mo-bhamragad'), at, eventId: 'e4' };
     for (const [i, action] of (['SEND', 'OPEN'] as const).entries()) {
         const done = wf.applyAction(ref, { action, actor: user(action === 'SEND' ? 'u-anm-kothi' : 'u-mo-bhamragad'), at, eventId: `e${i + 2}`, ...(action === 'SEND' ? { sentVia: 'RELAY' as const } : {}) });
@@ -91,6 +96,13 @@ console.log('\n3. ACCEPT');
     const taken = wf.applyAction(ref, accept);
     check('accepting asks no reason', taken.ok, JSON.stringify(taken).slice(0, 200));
     check('and says nothing about a bed', taken.ok && !taken.referral.reservation && !/bed/i.test(JSON.stringify(taken.referral.timeline.at(-1))), taken.ok ? JSON.stringify(taken.referral.timeline.at(-1)) : '');
+}
+
+{
+    const seen = seedReferrals().find(r => r.status === 'ADMITTED' || r.status === 'DISCHARGED')!;
+    check('an admission names no ward', !seen.admittedWard && !/ward/i.test(JSON.stringify(seen.timeline.filter(e => e.action === 'ADMIT'))), JSON.stringify(seen.timeline.filter(e => e.action === 'ADMIT')));
+    const told = wf.notificationsFor(seen, seen.timeline.find(e => e.action === 'ADMIT')!, SEED_USERS);
+    check('nor does the message to the sender', told.length > 0 && told.every(n => !/ward/i.test(n.message)), JSON.stringify(told[0]));
 }
 
 console.log(failures ? `\nscope: ${failures} failed` : '\nscope: all checks passed');

@@ -619,11 +619,13 @@ export function applyAction(ref: ReferralRecord, input: ActionInput): WorkflowRe
             break;
 
         case 'ADMIT': {
+            next.admittedAt = input.at;
+            // Nobody keeps the wards here, so none is named.
+            if (REFERRALS_ONLY) break;
             const heldWard = ref.reservation && ref.reservation.state === 'HELD' && ref.reservation.facilityId === ref.toFacilityId
                 ? ref.reservation.ward
                 : undefined;
             const ward = heldWard ?? input.admitWard ?? requirementsFor(requirementInputOf(ref)).bed?.ward ?? 'GENERAL';
-            next.admittedAt = input.at;
             next.admittedWard = ward;
             if (heldWard && next.reservation) next.reservation = { ...next.reservation, state: 'OCCUPIED' };
             resourceDelta = { facilityId: ref.toFacilityId, ward, occupied: 1 };
@@ -843,7 +845,7 @@ export function notificationsFor(ref: ReferralRecord, event: ReferralEvent, dire
             return notify(senders, event, ref, 'PATIENT_ARRIVED', `${who}. Arrived at ${to} at ${clockTime(event.at)}`, me);
         case 'ADMIT':
             return notify(senders, event, ref, 'PATIENT_ADMITTED',
-                `${who}. Admitted at ${to}, ${WARD_LABELS[ref.admittedWard ?? 'GENERAL']} ward`, me);
+                `${who}. Admitted at ${to}${ref.admittedWard ? `, ${WARD_LABELS[ref.admittedWard]} ward` : ''}`, me);
         case 'DISCHARGE':
             return notify(senders, event, ref, 'PATIENT_DISCHARGED', `${who}. Discharged from ${to}`, me);
         case 'ESCALATE_ONWARD':

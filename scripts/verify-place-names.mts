@@ -21,6 +21,7 @@
  *                   gets today's, for its facilities and its seeded patients
  */
 
+import './full-scope.mts';
 import { readFileSync } from 'node:fs';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/generic-build-seed.json', import.meta.url), 'utf8'));

@@ -56,7 +56,8 @@ export function notificationText(n: NotificationRecord, referral: ReferralRecord
         case 'BED_RESERVED': return say(`${who}। ${to} में बिस्तर आरक्षित`, `${who}. ${to} येथे खाट राखीव`);
         case 'PATIENT_ARRIVED': return say(`${who}। ${clockTime(n.created_at, language)} बजे ${to} पहुँचे`, `${who}. ${clockTime(n.created_at, language)} वाजता ${to} येथे पोहोचले`);
         case 'PATIENT_ADMITTED': {
-            const ward = wardWord(referral.admittedWard ?? 'GENERAL', language);
+            if (!referral.admittedWard) return say(`${who}। ${to} में भर्ती`, `${who}. ${to} येथे दाखल`);
+            const ward = wardWord(referral.admittedWard, language);
             return say(`${who}। ${to} के ${ward} वार्ड में भर्ती`, `${who}. ${to} येथे ${ward} विभागात दाखल`);
         }
         case 'PATIENT_DISCHARGED': return say(`${who}। ${to} से छुट्टी`, `${who}. ${to} येथून डिस्चार्ज`);

@@ -101,6 +101,7 @@ const VARIABLES: Record<string, () => string[] | 'OWN' | Promise<string[]>> = {
     'app/my-dashboard/page.tsx|family.replace(/[^\\d+]/g, \'\')': () => 'OWN',
     'app/reply/page.tsx|referral.from.phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
     'components/dashboard/PatientDetailClient.tsx|patient.phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
+    'app/emergency/page.tsx|target.facility.contact.replace(/[^\\d+]/g, \'\')': () => 'OWN',
     'app/followup/page.tsx|task.phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
 };
 const targets: string[] = [];

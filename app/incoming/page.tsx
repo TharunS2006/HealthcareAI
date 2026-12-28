@@ -24,6 +24,7 @@ import { can, isDistrictWide } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
 import { useAvailability } from '@/lib/capacity/useAvailability';
 import { prepareFor, type ReadinessItem } from '@/lib/care/equipment';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { COLOUR_RANK, colourForPatient, colourForPriority } from '@/lib/care/priority';
 import { riskName } from '@/lib/care/riskNames';
 import { shortName } from '@/lib/data/levels';
@@ -254,7 +255,8 @@ function alreadySaid(said: string, elsewhere: string): boolean {
 function Preparation({ items }: { items: ReadinessItem[] }) {
     const say = useSay();
     const out = (item: ReadinessItem) => item.working?.working === 0;
-    const groups: [string, ReadinessItem[]][] = [
+    // Where nobody keeps an equipment list, it is a list to go through, and no more.
+    const groups: [string, ReadinessItem[]][] = REFERRALS_ONLY ? [['', items]] : [
         [say('Out of order', 'ख़राब', 'नादुरुस्त'), items.filter(out)],
         [
             say('Not in the facility’s equipment list: confirm before diverting the patient', 'केंद्र की उपकरण सूची में नहीं: मरीज़ को अन्यत्र भेजने से पहले पुष्टि करें', 'संस्थेच्या उपकरण यादीत नाही: रुग्णाला अन्यत्र पाठवण्यापूर्वी खात्री करा'),
@@ -276,7 +278,7 @@ function Preparation({ items }: { items: ReadinessItem[] }) {
             </thead>
             {groups.filter(([, group]) => group.length > 0).map(([title, group]) => (
                 <tbody key={title}>
-                    <tr><th scope="rowgroup" colSpan={2}>{title}</th></tr>
+                    {title && <tr><th scope="rowgroup" colSpan={2}>{title}</th></tr>}
                     {group.map(({ need, working }, i) => {
                         // One reason often asks for several things: it is written once, beside the first.
                         const first = i === 0 || group[i - 1].need.reason !== need.reason;
@@ -286,7 +288,7 @@ function Preparation({ items }: { items: ReadinessItem[] }) {
                                 <td>
                                     {need.label}
                                     {need.urgency === 'ON_ARRIVAL' && <span className="text-ink-2"> ({say('on arrival', 'पहुँचने पर', 'पोहोचल्यावर')})</span>}
-                                    {working && working.working > 0 && (
+                                    {!REFERRALS_ONLY && working && working.working > 0 && (
                                         <span className="text-ink-2">, {say(`${working.working} of ${working.units} working`, `${working.units} में ${working.working} चालू`, `${working.units} पैकी ${working.working} चालू`)}</span>
                                     )}
                                     <span className="block text-ink-2 sm:hidden">{need.reason}</span>
