@@ -10,6 +10,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Dialog from '@/components/ui/Dialog';
 import { canAccessRoute, isDistrictWide } from '@/lib/auth/permissions';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { isDemoRunning, startDemoMode, stopDemoMode } from '@/lib/demoMode';
 import { useSay } from '@/lib/hooks/useSay';
 import { useAuthStore } from '@/stores/authStore';
@@ -35,7 +36,7 @@ export default function DemoTools() {
 
     const role = session?.role ?? null;
     const registers = Boolean(session?.facilityId) && canAccessRoute(role, '/opd');
-    const district = isDistrictWide(role);
+    const district = isDistrictWide(role) && !REFERRALS_ONLY;
     const simulates = canAccessRoute(role, '/demo/simulation') && Boolean(session);
     if (!registers && !district && !simulates) return null;
 

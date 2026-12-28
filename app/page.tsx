@@ -5,7 +5,9 @@
  * clinic days and the health days.
  *
  * It shows no counts of patients or referrals. Those belong to the screens
- * behind sign-in.
+ * behind sign-in. Where the app is used for referrals only (lib/config/scope.ts)
+ * it has the search and the staff's links: the schemes, clinic days and notices
+ * are on the department's own site, and somebody has to keep them right.
  */
 
 'use client';
@@ -21,6 +23,7 @@ import Notices from '@/components/public/Notices';
 import Icon from '@/components/ui/Icon';
 import { Section } from '@/components/ui/Page';
 import { ROLE_HOME } from '@/lib/auth/permissions';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { CARE_NEEDS } from '@/lib/data/careNeeds';
 import { DOCUMENTS } from '@/lib/data/documents';
 import { SCHEMES } from '@/lib/data/schemes';
@@ -35,6 +38,20 @@ const OFTEN = ['delivery', 'vaccination', 'x-ray', 'dialysis', 'malaria'];
 
 export default function Home() {
     const say = useSay();
+
+    if (REFERRALS_ONLY) {
+        return (
+            <main className="page">
+                <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_19rem]">
+                    <FindAFacility />
+                    <aside className="space-y-6">
+                        <StaffServices />
+                        <Documents />
+                    </aside>
+                </div>
+            </main>
+        );
+    }
 
     return (
         <main className="page space-y-6 lg:space-y-8">
@@ -176,13 +193,14 @@ function StaffServices() {
     const session = useAuthStore(s => s.session);
     return (
         <Section
+            main={REFERRALS_ONLY}
             id="staff-services"
             title={say('Services for health staff', 'स्वास्थ्य कर्मियों के लिए सेवाएँ', 'आरोग्य कर्मचाऱ्यांसाठी सेवा')}
             aside={session
                 ? <Link href={ROLE_HOME[session.role]} className="link">{say('My work', 'मेरा काम', 'माझे काम')}</Link>
                 : <Link href="/staff/login" className="link">{say('Staff login', 'कर्मचारी लॉगिन', 'कर्मचारी लॉगिन')}</Link>}
         >
-            <ul className="flush quick-links grid grid-cols-1 text-sm sm:grid-flow-col sm:grid-cols-2 sm:grid-rows-5 [&>li]:border-line max-sm:[&>li:not(:last-child)]:border-b sm:[&>li:not(:nth-child(5n))]:border-b sm:[&>li:nth-child(n+6)]:border-l">
+            <ul className={`flush quick-links grid grid-cols-1 text-sm [&>li]:border-line ${REFERRALS_ONLY ? '[&>li:not(:last-child)]:border-b' : 'max-sm:[&>li:not(:last-child)]:border-b sm:grid-flow-col sm:grid-cols-2 sm:grid-rows-5 sm:[&>li:not(:nth-child(5n))]:border-b sm:[&>li:nth-child(n+6)]:border-l'}`}>
                 {STAFF_SERVICES.map(({ href, label }) => <li key={href}><Link href={href}>{label[language]}</Link></li>)}
             </ul>
         </Section>

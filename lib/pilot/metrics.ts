@@ -19,6 +19,7 @@
 import type { Patient, ReferralRecord, TriageStatus } from '@/types/patient';
 import type { Facility } from '@/types/facility';
 import { agreement, type TriageReview } from '@/lib/pilot/triageReview';
+import { csvCell } from '@/lib/csv';
 import { patientVersion } from '@/lib/sync/patientVersion';
 
 export interface PilotScope {
@@ -180,17 +181,6 @@ export const PILOT_CSV_COLUMNS = [
     'referred', 'referral_priority', 'minutes_to_acknowledge', 'minutes_to_arrival', 'admitted', 'escalated',
 ] as const;
 
-/**
- * One CSV cell. A value that a spreadsheet would run as a formula (starting
- * with = + - @, tab or carriage return) is prefixed with an apostrophe:
- * synced values come from other devices and are not trusted.
- */
-const cell = (v: string | number | null | undefined) => {
-    let s = v === null || v === undefined ? '' : String(v);
-    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
-
 /** The calendar date in India (IST), where the review happened — not the UTC date. */
 export function istDate(at: string): string {
     return new Date(at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -230,7 +220,7 @@ export function pilotCsv(patients: Patient[], referrals: ReferralRecord[], scope
             ref ? minutesBetween(ref.referredAt, ref.arrivedAt) : '',
             ref ? (ref.admittedAt ? 'Y' : 'N') : '',
             ref ? (ref.escalation ? 'Y' : 'N') : '',
-        ].map(cell).join(','));
+        ].map(csvCell).join(','));
     });
     return `${lines.join('\n')}\n`;
 }

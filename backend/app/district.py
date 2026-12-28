@@ -42,6 +42,9 @@ ANSWER_FROM_REPORT = {"WILL_TAKE": "ACCEPTED", "CANNOT_TAKE": "REJECTED"}
 UNANSWERED = frozenset({"CREATED", "SENT", "DELIVERED", "ACKNOWLEDGED"})
 # lib/referrals/workflow.ts: phaseOf() AWAITING, plus ACCEPTED.
 OPEN_STATUSES = frozenset({"CREATED", "SENT", "DELIVERED", "ACKNOWLEDGED", "ACCEPTED"})
+# Arrived, or not coming: off the pre-arrival board. Named one by one because an
+# older app sends statuses that OPEN_STATUSES does not have (INITIATED, IN_TRANSIT).
+NOT_EN_ROUTE = frozenset({"PATIENT_ARRIVED", "ADMITTED", "DISCHARGED", "REJECTED", "ENDED"})
 # lib/analytics/facilityMetrics.ts IN_PIPELINE.
 IN_PIPELINE = frozenset({"CREATED", "SENT", "DELIVERED", "ACKNOWLEDGED", "ACCEPTED", "PATIENT_ARRIVED"})
 COMPLETED = frozenset({"PATIENT_ARRIVED", "ADMITTED", "DISCHARGED"})

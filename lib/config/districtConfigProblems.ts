@@ -13,6 +13,7 @@
  * @module lib/config/districtConfigProblems
  */
 
+import { APP_SCOPES } from '@/lib/config/scope';
 import { RHS_BY_STATE } from '@/lib/data/official/rhs';
 
 /** State names the Command Center's official statistics know (lib/data/official/rhs.json). */
@@ -100,10 +101,16 @@ export function facilityListProblems(list: unknown): string[] {
     return problems;
 }
 
-/** Problems with config/district.json: the deployment's names, then its facility list. */
+/** A misspelt scope would quietly build the smaller app. */
+export function scopeProblems(scope: unknown, where: string): string[] {
+    return (APP_SCOPES as readonly unknown[]).includes(scope) ? [] : [`${where}: must be one of ${APP_SCOPES.join(', ')}`];
+}
+
+/** Problems with config/district.json: how much of the app it uses, the deployment's names, then its facility list. */
 export function districtConfigProblems(config: unknown): string[] {
-    const problems: string[] = [];
-    const c = config as { deployment?: Record<string, unknown>; facilities?: unknown };
+    const c = config as { scope?: unknown; deployment?: Record<string, unknown>; facilities?: unknown };
+    // Left out, it is the smaller app (lib/config/scope.ts).
+    const problems = c?.scope === undefined ? [] : scopeProblems(c.scope, 'scope');
 
     const d = c?.deployment;
     if (!d || typeof d !== 'object') problems.push('deployment: missing');

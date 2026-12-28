@@ -18,6 +18,7 @@
  */
 
 process.env.NEXT_PUBLIC_DEPLOYMENT_MODE = 'production';
+import './full-scope.mts';
 import 'fake-indexeddb/auto';
 
 const print = console.log.bind(console);

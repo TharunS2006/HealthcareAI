@@ -4,6 +4,7 @@
  * writes into notes and refusals; these are only for reading.
  */
 
+import { tellingReport } from '@/lib/referrals/workflow';
 import { remarks } from '@/lib/utils/sentences';
 import type { Language } from '@/stores/languageStore';
 import type { ReferralRecord, Vitals } from '@/types/patient';
@@ -180,4 +181,10 @@ export function noteText(event: Pick<ReferralEvent, 'action' | 'note' | 'report'
     if (language === 'en' || !note) return note;
     if (sentence(note, language) !== note) return sentence(note, language);
     return remarks(note.split('. ').map(part => sentence(part, language)), language);
+}
+
+/** "Accepted", or what the sender was told where the facility keeps no record in the app. */
+export function standingWord(referral: ReferralRecord, language: Language): string {
+    const told = tellingReport(referral);
+    return told ? reportWord(told.report.code, language) : statusWord(referral.status, language);
 }

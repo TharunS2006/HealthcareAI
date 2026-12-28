@@ -12,7 +12,7 @@
 'use client';
 
 import { useSay, type Say } from '@/lib/hooks/useSay';
-import { reasonWord, reportSourceWord, reportWord, statusWord } from '@/lib/referrals/words';
+import { reasonWord, reportSourceWord, reportWord, standingWord, statusWord } from '@/lib/referrals/words';
 import * as wf from '@/lib/referrals/workflow';
 import { clockTime, dateTime, duration } from '@/lib/utils/time';
 import { useLanguageStore, type Language } from '@/stores/languageStore';
@@ -39,12 +39,6 @@ function stepsOf(referral: ReferralRecord): { done: boolean[]; stopped: boolean 
         done: Array.from({ length: STEPS }, (_, i) => i < REACHED[referral.status] || Boolean(told && TOLD[told]?.includes(i))),
         stopped: wf.needsAnotherFacility(referral),
     };
-}
-
-/** "Accepted", or what the sender was told where the facility keeps no record in the app. */
-export function standingWord(referral: ReferralRecord, language: Language): string {
-    const told = wf.tellingReport(referral);
-    return told ? reportWord(told.report.code, language) : statusWord(referral.status, language);
 }
 
 function Progress({ referral }: { referral: ReferralRecord }) {

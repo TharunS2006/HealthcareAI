@@ -22,7 +22,7 @@
 // Bump on every change to PRECACHE_URLS — the activate handler deletes caches whose
 // key doesn't match, so a stale client would otherwise keep serving the old app shell
 // and never pick up newly added routes.
-const CACHE_VERSION = 'v4.2.0';
+const CACHE_VERSION = 'v4.3.0';
 
 // Filled in after `next build` by scripts/stamp-service-worker.mjs (npm run build runs
 // it): this build's id, so every deploy installs afresh and caches its own files, and
@@ -45,6 +45,7 @@ const PRECACHE_ROUTES = [
     '/diagnostics',
     '/medicine',
     '/referrals',
+    '/registers',
     '/queue',
     '/appointments',
     '/teleconsult',

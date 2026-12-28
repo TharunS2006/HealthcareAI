@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { Notice, Page, PageHead, Section } from '@/components/ui/Page';
 import { dep } from '@/lib/config/deployment';
 import { PRODUCTION } from '@/lib/config/mode';
+import { inScope } from '@/lib/config/scope';
 import { useSay } from '@/lib/hooks/useSay';
 import { RTI } from '@/lib/nav';
 import { useLanguageStore } from '@/stores/languageStore';
@@ -102,7 +103,7 @@ export default function Grievances() {
                     </Section>
                     <Section side id="related" title={say('Related pages', 'संबंधित पृष्ठ', 'संबंधित पाने')}>
                         <ul className="rows quick-links text-sm">
-                            <li><Link href="/services-info">{say('Services free of charge', 'नि:शुल्क सेवाएँ', 'मोफत सेवा')}</Link></li>
+                            {inScope('/services-info') && <li><Link href="/services-info">{say('Services free of charge', 'नि:शुल्क सेवाएँ', 'मोफत सेवा')}</Link></li>}
                             <li><Link href={RTI.href}>{RTI.label[language]}</Link></li>
                         </ul>
                     </Section>

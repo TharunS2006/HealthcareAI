@@ -28,6 +28,10 @@ const NalamPrint = registerPlugin<NalamPrintPlugin>('NalamPrint');
 /** Inline styles and data: images only: no request leaves a printout, and no script runs. */
 export const PRINT_POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:">`;
 
+/** Text a person typed, made safe to place in a printed document. */
+export const escapeHtml = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
 /** The document with PRINT_POLICY first in its <head>, before anything it could load. */
 export function withPrintPolicy(html: string): string {
     const head = /<head\b[^>]*>/i.exec(html);

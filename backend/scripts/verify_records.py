@@ -99,8 +99,15 @@ with Session(engine) as s:
     upload_care_referral(referral("R-cancelled", "P-1", NOW, NOW - timedelta(minutes=30),
                                   status="CANCELLED"), s)
 
+    arrived = referral("R-told", "P-1", NOW, NOW - timedelta(minutes=30))
+    arrived.payload["toFacilityId"] = "DH-01"
+    arrived.payload["timeline"] = [{"at": NOW.isoformat(), "action": "REPORT",
+                                    "report": {"code": "ARRIVED", "source": "FAMILY", "about": "DH-01"}}]
+    upload_care_referral(arrived, s)
+
     board = incoming_cases("DH-01", s)
     ids = [c.referral["id"] for c in board.cases]
+    check("one the family says has arrived is off the board", "R-told" not in ids, f"board: {ids}")
     check("completed case is off the board", "R-done" not in ids, f"board: {ids}")
     check("cancelled case is off the board", "R-cancelled" not in ids, f"board: {ids}")
     check("count matches the rows returned", board.count == len(board.cases),

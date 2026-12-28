@@ -15,14 +15,11 @@ import toast from 'react-hot-toast';
 import Icon from '@/components/ui/Icon';
 import { ColourTag } from '@/components/ui/Tag';
 import { useSay } from '@/lib/hooks/useSay';
-import { printHtmlDocument } from '@/lib/native/print';
+import { escapeHtml, printHtmlDocument } from '@/lib/native/print';
 import { qrSvg } from '@/lib/qr';
 import { recordNumber } from '@/lib/utils/recordNumber';
 import { clockTime, fullDate } from '@/lib/utils/time';
 import type { Patient } from '@/types/patient';
-
-const escapeHtml = (s: string) =>
-    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 export default function QRWristband({ patient }: { patient: Patient }) {
     const say = useSay();

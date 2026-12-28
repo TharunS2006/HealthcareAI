@@ -34,7 +34,11 @@
 import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuthStore } from '@/stores/authStore';
-import { canAccessRoute, requiredPermissionForRoute } from '@/lib/auth/permissions';
+import { Notice, Page, PageHead } from '@/components/ui/Page';
+import { canAccessRoute, normalisePath, requiredPermissionForRoute } from '@/lib/auth/permissions';
+import { inScope } from '@/lib/config/scope';
+import { screenName } from '@/lib/nav';
+import { useLanguageStore } from '@/stores/languageStore';
 import { useVaultState } from '@/lib/security/useVaultState';
 import { useSay } from '@/lib/hooks/useSay';
 
@@ -62,13 +66,16 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
     const pathname = usePathname() ?? '/';
     const router = useRouter();
     const say = useSay();
+    const language = useLanguageStore(s => s.language);
     const role = useAuthStore(s => s.session?.role ?? null);
     const restored = useSessionRestored();
     const vault = useVaultState();
 
     const required = requiredPermissionForRoute(pathname);
     const permitted = canAccessRoute(role, pathname);
-    const shouldRedirect = required !== null && restored && !permitted;
+    // Not a matter of who is asking: this deployment does not use the screen (lib/config/scope.ts).
+    const used = inScope(normalisePath(pathname));
+    const shouldRedirect = used && required !== null && restored && !permitted;
 
     useEffect(() => {
         if (!shouldRedirect) return;
@@ -76,6 +83,15 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
         // walks straight into another redirect.
         router.replace(`/403?from=${encodeURIComponent(pathname)}`);
     }, [shouldRedirect, pathname, router]);
+
+    if (!used) {
+        return (
+            <Page>
+                <PageHead title={screenName(normalisePath(pathname), language) ?? say('Page not in use', 'पृष्ठ उपयोग में नहीं', 'पान वापरात नाही')} />
+                <Notice>{say('This page is not in use here.', 'यह पृष्ठ यहाँ उपयोग में नहीं है।', 'हे पान येथे वापरात नाही.')}</Notice>
+            </Page>
+        );
+    }
 
     if (required === null) return <>{children}</>;
 

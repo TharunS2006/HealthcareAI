@@ -21,6 +21,7 @@
  *                a live call and no success message
  */
 
+import './full-scope.mts';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,6 +98,7 @@ const VARIABLES: Record<string, () => string[] | 'OWN' | Promise<string[]>> = {
     'components/referrals/ReferralSlip.tsx|phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
     'components/referrals/ReferralDetail.tsx|phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
     'app/my-dashboard/page.tsx|phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
+    'app/my-dashboard/page.tsx|family.replace(/[^\\d+]/g, \'\')': () => 'OWN',
     'app/reply/page.tsx|referral.from.phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
     'components/dashboard/PatientDetailClient.tsx|patient.phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
     'app/followup/page.tsx|task.phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',

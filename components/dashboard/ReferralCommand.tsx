@@ -14,6 +14,7 @@ import CentresTable from '@/components/dashboard/CentresTable';
 import OpenReferrals from '@/components/dashboard/OpenReferrals';
 import { Section } from '@/components/ui/Page';
 import { useAvailability, useNow } from '@/lib/capacity/useAvailability';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { useReferralStore } from '@/stores/referralStore';
@@ -37,9 +38,11 @@ export default function ReferralCommand({ scopeFacilityId }: { scopeFacilityId?:
         <div className="space-y-5">
             <OpenReferrals referrals={referrals} now={now} />
 
-            <Section id="centres" title={say('Bed position', 'बिस्तरों की स्थिति', 'खाटांची स्थिती')}>
-                <CentresTable facilities={listed} referrals={referrals} availabilityOf={availabilityOf} />
-            </Section>
+            {!REFERRALS_ONLY && (
+                <Section id="centres" title={say('Bed position', 'बिस्तरों की स्थिति', 'खाटांची स्थिती')}>
+                    <CentresTable facilities={listed} referrals={referrals} availabilityOf={availabilityOf} />
+                </Section>
+            )}
         </div>
     );
 }

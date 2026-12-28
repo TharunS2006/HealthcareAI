@@ -13,9 +13,10 @@ import { ReferralState } from '@/components/referrals/ReferralState';
 import RestoreRecords from '@/components/shared/RestoreRecords';
 import { Empty, Page, PageHead, Section } from '@/components/ui/Page';
 import { PriorityTag, TriageTag } from '@/components/ui/Tag';
-import { can } from '@/lib/auth/permissions';
+import { can, canAccessRoute } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
 import { useNow } from '@/lib/capacity/useAvailability';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { useFacilities } from '@/lib/facilities/directory';
 import { recallTasksFrom, type RecallTask } from '@/lib/followup/recall';
 import { useSay } from '@/lib/hooks/useSay';
@@ -26,6 +27,7 @@ import { clockTime, durationAgo, shortDate, timeAgo, weekday } from '@/lib/utils
 import { useLanguageStore } from '@/stores/languageStore';
 import { usePatientStore } from '@/stores/patientStore';
 import { useReferralStore } from '@/stores/referralStore';
+import type { ReferralRecord } from '@/types/patient';
 
 const URGENCY = { EMERGENCY: 0, URGENT: 1, SEMI_URGENT: 2, ROUTINE: 3 } as const;
 
@@ -40,6 +42,10 @@ function byVisit(tasks: RecallTask[]) {
     }
     return [...visits.values()];
 }
+
+/** The next step is this centre's own: send it, choose another facility, or send the patient. */
+const waitsForSender = (r: ReferralRecord) =>
+    wf.needsAnotherFacility(r) || wf.standingOf(r) === 'CREATED' || (r.status === 'ACCEPTED' && !r.inTransitAt && !wf.outcomeKnown(r));
 
 export default function MyWorkPage() {
     const say = useSay();
@@ -67,7 +73,7 @@ export default function MyWorkPage() {
             .sort((a, b) => Number(wf.isOpenCase(b)) - Number(wf.isOpenCase(a)) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
         [referrals, facilityId]
     );
-    const visits = useMemo(() => byVisit(recallTasksFrom(mine, new Date(now)).filter(t => !t.visited && t.dueInDays !== null)), [mine, now]);
+    const visits = useMemo(() => (REFERRALS_ONLY ? [] : byVisit(recallTasksFrom(mine, new Date(now)).filter(t => !t.visited && t.dueInDays !== null))), [mine, now]);
 
     if (!session) return null;
 
@@ -77,7 +83,7 @@ export default function MyWorkPage() {
     };
     // Patients sent on, of whom nobody has said yet that they arrived.
     const unconfirmed = sent
-        .filter(wf.isOpenCase)
+        .filter(r => wf.isOpenCase(r) && !waitsForSender(r))
         .sort((a, b) => URGENCY[a.priority] - URGENCY[b.priority] || Date.parse(String(a.referredAt)) - Date.parse(String(b.referredAt)));
     const reported = sent.find(r => r.id === reporting);
     const overdue = visits.filter(t => t.dueInDays! < 0);
@@ -86,7 +92,7 @@ export default function MyWorkPage() {
     // What the day is waiting on, most urgent first.
     const toDo = [
         ...sent
-            .filter(r => wf.needsAnotherFacility(r) || wf.standingOf(r) === 'CREATED' || (r.status === 'ACCEPTED' && !r.inTransitAt && !wf.outcomeKnown(r)))
+            .filter(waitsForSender)
             .sort((a, b) => URGENCY[a.priority] - URGENCY[b.priority])
             .map(r => {
                 const to = centreLabel(r.toFacilityId, r.toFacilityName, language);
@@ -122,13 +128,13 @@ export default function MyWorkPage() {
     return (
         <Page>
             <PageHead title={say('My work today', 'आज का मेरा काम', 'माझे आजचे काम')} note={weekday(now, language)}>
-                {can(session.role, 'referral:create') && <Link href="/referrals?new=1" className="btn">{say('New referral', 'नया रेफरल', 'नवीन संदर्भ')}</Link>}
-                {can(session.role, 'patient:register') && <Link href="/opd" className="btn btn-primary">{say('Register patient', 'मरीज़ पंजीकरण', 'रुग्ण नोंदणी')}</Link>}
+                {can(session.role, 'referral:create') && <Link href="/referrals?new=1" className={REFERRALS_ONLY ? 'btn btn-primary' : 'btn'}>{say('New referral', 'नया रेफरल', 'नवीन संदर्भ')}</Link>}
+                {canAccessRoute(session.role, '/opd') && <Link href="/opd" className="btn btn-primary">{say('Register patient', 'मरीज़ पंजीकरण', 'रुग्ण नोंदणी')}</Link>}
             </PageHead>
 
             <RestoreRecords />
 
-            <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_18rem]">
+            <div className={`grid grid-cols-1 items-start gap-6 ${REFERRALS_ONLY ? '' : 'xl:grid-cols-[minmax(0,1fr)_18rem]'}`}>
                 <div className="min-w-0 space-y-6">
                     <Section main id="to-do" title={say('Pending actions', 'लंबित कार्य', 'प्रलंबित कामे')} aside={toDo.length > 0 && say(`Total: ${toDo.length}`, `कुल: ${toDo.length}`, `एकूण: ${toDo.length}`)}>
                         {toDo.length === 0 ? (
@@ -151,6 +157,7 @@ export default function MyWorkPage() {
                             <ul className="rows">
                                 {unconfirmed.map(r => {
                                     const phone = facilities.find(f => f.id === r.toFacilityId)?.contact;
+                                    const family = patients.find(p => p.id === r.patientId)?.phone;
                                     return (
                                         <li key={r.id} className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
                                             <span className="w-full sm:w-44">
@@ -160,6 +167,7 @@ export default function MyWorkPage() {
                                             <span className="min-w-0 flex-1 basis-60 text-sm">
                                                 {centreLabel(r.toFacilityId, r.toFacilityName, language)}
                                                 {phone && <>, <a href={`tel:${phone.replace(/[^\d+]/g, '')}`} className="link tnum">{phone}</a></>}
+                                                {family && <span className="block">{say('Family', 'परिवार', 'कुटुंब')}, <a href={`tel:${family.replace(/[^\d+]/g, '')}`} className="link tnum">{family}</a></span>}
                                                 <span className="block text-ink-2">{say('Referred', 'रेफर', 'संदर्भित')}: {durationAgo(now - Date.parse(String(r.referredAt)), language)}</span>
                                             </span>
                                             {can(session.role, 'referral:create') && (
@@ -172,7 +180,7 @@ export default function MyWorkPage() {
                         </Section>
                     )}
 
-                    <Section id="registered-today" title={say('Patients registered today', 'आज पंजीकृत मरीज़', 'आज नोंदणी झालेले रुग्ण')} aside={today.length > 0 && say(`Total: ${today.length}`, `कुल: ${today.length}`, `एकूण: ${today.length}`)}>
+                    {!REFERRALS_ONLY && <Section id="registered-today" title={say('Patients registered today', 'आज पंजीकृत मरीज़', 'आज नोंदणी झालेले रुग्ण')} aside={today.length > 0 && say(`Total: ${today.length}`, `कुल: ${today.length}`, `एकूण: ${today.length}`)}>
                         {today.length === 0 ? (
                             <Empty>{say('No registrations today.', 'आज कोई पंजीकरण नहीं।', 'आज नोंदणी नाही.')}</Empty>
                         ) : (
@@ -202,7 +210,7 @@ export default function MyWorkPage() {
                                 </tbody>
                             </table>
                         )}
-                    </Section>
+                    </Section>}
 
                     <Section id="referrals-sent" title={say('Referrals sent', 'भेजे गए रेफरल', 'पाठवलेले संदर्भ')} aside={sent.length > 0 && say(`Total: ${sent.length}`, `कुल: ${sent.length}`, `एकूण: ${sent.length}`)}>
                         {sent.length === 0 ? (
@@ -239,7 +247,7 @@ export default function MyWorkPage() {
                     </Section>
                 </div>
 
-                <Section
+                {!REFERRALS_ONLY && <Section
                     side
                     id="visits-this-week"
                     title={say('Visits due this week', 'इस सप्ताह देय मुलाक़ातें', 'या आठवड्यातील देय भेटी')}
@@ -261,7 +269,7 @@ export default function MyWorkPage() {
                             ))}
                         </ul>
                     )}
-                </Section>
+                </Section>}
             </div>
             {reported && <ReportDialog referral={reported} session={session} onClose={() => setReporting(null)} />}
         </Page>

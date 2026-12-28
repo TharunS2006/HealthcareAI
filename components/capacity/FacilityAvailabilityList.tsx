@@ -2,12 +2,15 @@
  * Where a patient could go, with what each centre lacks for this patient.
  * Those that have everything come first, nearest first. Shown before a
  * referral is sent, and again when one is rejected and must go elsewhere.
+ * Where beds and equipment are not reported at all (lib/config/scope.ts), the
+ * phone number stands there instead: it is how to find out.
  */
 
 'use client';
 
 import type { AlternativeFacility, FacilityAvailability } from '@/lib/capacity/availability';
 import { needLine, wardWord } from '@/lib/capacity/words';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { shortName } from '@/lib/data/levels';
 import { useSay } from '@/lib/hooks/useSay';
 import { remarks } from '@/lib/utils/sentences';
@@ -47,7 +50,9 @@ export default function FacilityAvailabilityList({ options, availabilityOf, sele
                             <span className="tnum shrink-0 text-sm text-ink-2">{distanceKm.toFixed(0)} {say('km', 'किमी', 'किमी')}</span>
                         </span>
                         <span className={`block text-sm ${check.overall === 'SHORT' ? 'text-red' : 'text-ink-2'}`}>
-                            {check.overall === 'SHORT'
+                            {REFERRALS_ONLY
+                                ? <span className="tnum">{facility.contact}</span>
+                                : check.overall === 'SHORT'
                                 ? remarks(missing, language)
                                 : check.overall === 'UNKNOWN'
                                   ? say('Bed and equipment status not reported', 'बिस्तर व उपकरण की सूचना प्राप्त नहीं', 'खाटा व उपकरणांची माहिती प्राप्त नाही')

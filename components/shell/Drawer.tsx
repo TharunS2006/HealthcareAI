@@ -18,6 +18,7 @@ import { useShellStore } from '@/stores/shellStore';
 import { useSay } from '@/lib/hooks/useSay';
 import { officeName, roleName } from '@/lib/auth/roleNames';
 import { centreFullName } from '@/lib/utils/facilityName';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { EMERGENCY, HOME, PUBLIC_NAV, isCurrent, navFor, type NavGroup } from '@/lib/nav';
 
 export default function Drawer({ onSignOut }: { onSignOut: () => void }) {
@@ -93,12 +94,14 @@ export default function Drawer({ onSignOut }: { onSignOut: () => void }) {
                     </nav>
 
                     <ul className="border-b border-brand-line">
-                        <li className="border-b border-line">
-                            <button type="button" onClick={() => setAssistantOpen(true)} className={`${row} hover:bg-brand-tint`}>
-                                <Icon name="chat" className="h-5 w-5 text-brand" />
-                                {say('Help', 'सहायता', 'मदत')}
-                            </button>
-                        </li>
+                        {!REFERRALS_ONLY && (
+                            <li className="border-b border-line">
+                                <button type="button" onClick={() => setAssistantOpen(true)} className={`${row} hover:bg-brand-tint`}>
+                                    <Icon name="chat" className="h-5 w-5 text-brand" />
+                                    {say('Help', 'सहायता', 'मदत')}
+                                </button>
+                            </li>
+                        )}
                         <li>
                             <Link href={EMERGENCY.href} onClick={close} aria-current={isCurrent(pathname, EMERGENCY.href) ? 'page' : undefined} className={`${row} font-semibold text-red hover:bg-red-tint`}>
                                 <Icon name="phone" className="h-5 w-5" />

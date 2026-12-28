@@ -18,6 +18,7 @@ import { actorOf } from '@/lib/auth/session';
 import { resolveWard, type AlternativeFacility, type CapacityCheck, type FacilityAvailability } from '@/lib/capacity/availability';
 import type { ResourceRequirements } from '@/lib/capacity/requirements';
 import { wardWord } from '@/lib/capacity/words';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { shortName } from '@/lib/data/levels';
 import { useSay } from '@/lib/hooks/useSay';
 import { REFERRAL_TIMING } from '@/lib/referrals/config';
@@ -153,8 +154,8 @@ export default function ReferralActions({ referral: ref, session, now, requireme
                     <button type="button" disabled={busy} className="btn btn-primary" onClick={() => void run(() => act(ref.id, { action: 'MARK_ARRIVED' }, session), say('Arrival recorded', 'आगमन दर्ज हुआ', 'आगमन नोंदवले'))}>{say('Record arrival', 'आगमन दर्ज करें', 'आगमन नोंदवा')}</button>
                 )}
                 {may('ADMIT') && (
-                    <button type="button" disabled={busy} className="btn btn-primary" onClick={() => void run(() => act(ref.id, { action: 'ADMIT', admitWard }, session), say('Admitted. Bed count updated.', 'भर्ती हुआ। बिस्तर गिनती अद्यतन।', 'दाखल केले. खाटांची मोजणी अद्ययावत.'))}>
-                        {say(`Admit to ${wardWord(admitWard, 'en')} ward`, `${wardWord(admitWard, 'hi')} वार्ड में भर्ती करें`, `${wardWord(admitWard, 'mr')} विभागात दाखल करा`)}
+                    <button type="button" disabled={busy} className="btn btn-primary" onClick={() => void run(() => act(ref.id, { action: 'ADMIT', admitWard }, session), REFERRALS_ONLY ? say('Admission recorded', 'भर्ती दर्ज हुई', 'दाखल केल्याची नोंद झाली') : say('Admitted. Bed count updated.', 'भर्ती हुआ। बिस्तर गिनती अद्यतन।', 'दाखल केले. खाटांची मोजणी अद्ययावत.'))}>
+                        {REFERRALS_ONLY ? say('Record admission', 'भर्ती दर्ज करें', 'दाखल केल्याची नोंद करा') : say(`Admit to ${wardWord(admitWard, 'en')} ward`, `${wardWord(admitWard, 'hi')} वार्ड में भर्ती करें`, `${wardWord(admitWard, 'mr')} विभागात दाखल करा`)}
                     </button>
                 )}
                 {may('ACKNOWLEDGE') && (
@@ -222,7 +223,9 @@ export default function ReferralActions({ referral: ref, session, now, requireme
                               )
                             : check.bedRequired
                               ? say('No suitable bed available. No bed will be reserved.', 'उपयुक्त बिस्तर उपलब्ध नहीं। बिस्तर आरक्षित नहीं होगा।', 'योग्य खाट उपलब्ध नाही. खाट राखीव राहणार नाही.')
-                              : say('OPD case. No bed required.', 'ओपीडी मामला। बिस्तर आवश्यक नहीं।', 'ओपीडी रुग्ण. खाट आवश्यक नाही.')}
+                              : REFERRALS_ONLY
+                                ? senderTold
+                                : say('OPD case. No bed required.', 'ओपीडी मामला। बिस्तर आवश्यक नहीं।', 'ओपीडी रुग्ण. खाट आवश्यक नाही.')}
                     </p>
                     {canReserve && (
                         <Field label={say('Instructions for the ambulance and family', 'एम्बुलेंस और परिवार के लिए निर्देश', 'रुग्णवाहिका व कुटुंबासाठी सूचना')} htmlFor={`handover-${ref.id}`}>

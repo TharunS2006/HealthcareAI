@@ -22,7 +22,7 @@ import { priorityWord } from '@/components/ui/Tag';
 import { can } from '@/lib/auth/permissions';
 import { facilityById, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
-import { printHtmlDocument } from '@/lib/native/print';
+import { escapeHtml, printHtmlDocument } from '@/lib/native/print';
 import { qrSvg } from '@/lib/qr';
 import { slipCode, slipSms } from '@/lib/referrals/slip';
 import { smsReplyLink } from '@/lib/referrals/replyLink';
@@ -39,9 +39,6 @@ import type { ReferralRecord } from '@/types/patient';
 
 /** The network answers, or fails to, well within this (lib/referrals/transport.ts). */
 const SENDING_MS = 10_000;
-
-const escapeHtml = (s: string) =>
-    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 /** The printed slip. In English, like the wristband: other centres read it. The family's one line is in Marathi and Hindi too. */
 function slipHtml(ref: ReferralRecord, svg: string, phone: string | undefined, anyPhone: boolean): string {

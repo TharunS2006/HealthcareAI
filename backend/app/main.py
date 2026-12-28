@@ -674,7 +674,7 @@ def incoming_cases(
     cases = []
     for ref in en_route:
         # The sender may have been told that the patient arrived, or will not come.
-        if district.standing(_stored_json(ref.payload)) not in district.OPEN_STATUSES:
+        if district.standing(_stored_json(ref.payload)) in district.NOT_EN_ROUTE:
             continue
         record = session.get(PatientRecord, ref.patient_id)
         cases.append(

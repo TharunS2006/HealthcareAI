@@ -47,6 +47,8 @@
     "verify:permissions": "tsx scripts/verify-permissions.mts",
     "verify:referral-flow": "tsx scripts/verify-referral-flow.mts",
     "verify:capacity": "tsx scripts/verify-capacity.mts",
+    "verify:scope": "tsx scripts/verify-scope.mts",
+    "verify:registers": "tsx scripts/verify-registers.mts",
     "verify:relay": "tsx scripts/verify-relay-rbac.mts",
     "verify:relay-hardening": "tsx scripts/verify-relay-hardening.mts",
     "verify:sync-merge": "tsx scripts/verify-sync-merge.mts",

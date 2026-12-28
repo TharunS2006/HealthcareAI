@@ -18,6 +18,7 @@ import type { DistrictFigures as Figures } from '@/lib/analytics/districtFigures
 import type { FacilityScorecard, ScorecardPart, TravelSavings } from '@/lib/analytics/facilityMetrics';
 import { neededService } from '@/lib/analytics/scorecardWords';
 import { canAccessRoute, type StaffRole } from '@/lib/auth/permissions';
+import { inScope, REFERRALS_ONLY } from '@/lib/config/scope';
 import { useSay } from '@/lib/hooks/useSay';
 import type { DistrictOverview } from '@/lib/sync/cloudRecords';
 import { centreLabel } from '@/lib/utils/facilityName';
@@ -48,7 +49,7 @@ export default function DistrictFigures({ figures: f, source, travel, scorecards
     const pct = (value: number | null) => (value === null ? null : `${value}%`);
 
     /** `value` is null where there is nothing to measure. */
-    const rows: { label: string; href?: string; value: ReactNode; note: string }[] = [
+    const rows = ([
         {
             label: say('Patients registered', 'पंजीकृत मरीज़', 'नोंदणीकृत रुग्ण'),
             value: f.patients,
@@ -81,7 +82,7 @@ export default function DistrictFigures({ figures: f, source, travel, scorecards
             note: say('Token issued, not yet called', 'टोकन जारी, अभी बुलाए नहीं गए', 'टोकन दिले, अजून बोलावले नाही'),
         },
         {
-            label: say('Average waiting time, OPD', 'औसत प्रतीक्षा समय, ओपीडी', 'सरासरी प्रतीक्षा वेळ, ओपीडी'),
+            label: say('Average waiting time, OPD', 'औसत प्रतीक्षा समय, ओपीडी', 'सरासरी प्रतीक्षा वेळ, ओपीडी'), from: '/queue',
             value: f.queue.avgWaitMinutes === null ? null : say(`${f.queue.avgWaitMinutes} min`, `${f.queue.avgWaitMinutes} मिनट`, `${f.queue.avgWaitMinutes} मिनिटे`),
             note: say(`Token to call. Patients seen: ${f.queue.consulted}`, `टोकन से बुलाने तक। देखे गए मरीज़: ${f.queue.consulted}`, `टोकनपासून बोलावेपर्यंत. तपासलेले रुग्ण: ${f.queue.consulted}`),
         },
@@ -91,11 +92,12 @@ export default function DistrictFigures({ figures: f, source, travel, scorecards
             note: say(`IPHS list: ${of(f.medicines.adequate, f.medicines.essentialLines)}`, `IPHS सूची: ${of(f.medicines.adequate, f.medicines.essentialLines)}`, `IPHS यादी: ${of(f.medicines.adequate, f.medicines.essentialLines)}`),
         },
         {
-            label: say('High-risk mothers with visits up to date', 'उच्च जोखिम वाली माताएँ, जिनकी सभी जाँचें समय पर', 'वेळेवर भेटी झालेल्या अतिजोखमीच्या माता'),
+            label: say('High-risk mothers with visits up to date', 'उच्च जोखिम वाली माताएँ, जिनकी सभी जाँचें समय पर', 'वेळेवर भेटी झालेल्या अतिजोखमीच्या माता'), from: '/followup',
             value: pct(f.maternal.pct),
             note: say(`No visit overdue: ${of(f.maternal.onSchedule, f.maternal.flagged)}`, `कोई जाँच बकाया नहीं: ${of(f.maternal.onSchedule, f.maternal.flagged)}`, `भेट थकीत नाही: ${of(f.maternal.onSchedule, f.maternal.flagged)}`),
         },
-    ];
+    ] as { label: string; /** The screen it opens. */ href?: string; /** The screen it is counted from, if not that one. */ from?: string; value: ReactNode; note: string }[])
+        .filter(row => inScope(row.from ?? row.href ?? '/'));
 
     return (
         <div className="space-y-5">
@@ -147,7 +149,7 @@ export default function DistrictFigures({ figures: f, source, travel, scorecards
                     )}
                 </Section>
 
-                <Section id="travel" title={say('Travel to the District Hospital avoided', 'जिला अस्पताल की यात्रा की बचत', 'जिल्हा रुग्णालयापर्यंतच्या प्रवासाची बचत')}>
+                {!REFERRALS_ONLY && <Section id="travel" title={say('Travel to the District Hospital avoided', 'जिला अस्पताल की यात्रा की बचत', 'जिल्हा रुग्णालयापर्यंतच्या प्रवासाची बचत')}>
                     {travel.episodesResolvedLocally === 0 ? <Empty>{say('No data. All patients on this device were referred.', 'आँकड़े नहीं। इस डिवाइस के सभी मरीज़ रेफर किए गए।', 'आकडेवारी नाही. या उपकरणावरील सर्व रुग्णांना संदर्भित केले.')}</Empty> : (
                         <>
                             <Ledger rows={[
@@ -164,10 +166,10 @@ export default function DistrictFigures({ figures: f, source, travel, scorecards
                             </p>
                         </>
                     )}
-                </Section>
+                </Section>}
             </div>
 
-            <Section
+            {!REFERRALS_ONLY && <Section
                 id="norms"
                 title={say('Facilities against IPHS 2022 norms', 'IPHS 2022 मानकों के अनुसार केंद्र', 'IPHS 2022 निकषांनुसार संस्था')}
                 aside={say('Lowest score first', 'न्यूनतम अंक पहले', 'सर्वात कमी गुण प्रथम')}
@@ -212,7 +214,7 @@ export default function DistrictFigures({ figures: f, source, travel, scorecards
                         'प्रत्येक संस्थेचे गुण तिच्या स्वतःच्या स्तराच्या निकषानुसार. ठळक अक्षरे: निकषापेक्षा कमी.'
                     )}
                 </p>
-            </Section>
+            </Section>}
 
             {overview && overview.facilities.length > 0 && <CentreTotals overview={overview} />}
         </div>
@@ -301,11 +303,11 @@ function CentreTotals({ overview }: { overview: DistrictOverview }) {
                             <th scope="col">{say('Facility', 'केंद्र', 'संस्था')}</th>
                             <th scope="col" className="num">{say('Patients', 'मरीज़', 'रुग्ण')}</th>
                             <th scope="col" className="num">{say('Emergency', 'आपातकालीन', 'आपत्कालीन')}</th>
-                            <th scope="col" className="num">{say('High-risk', 'उच्च जोखिम', 'अतिजोखीम')}</th>
+                            {!REFERRALS_ONLY && <th scope="col" className="num">{say('High-risk', 'उच्च जोखिम', 'अतिजोखीम')}</th>}
                             <th scope="col" className="num">{say('Referred out', 'रेफर भेजे', 'संदर्भित पाठवले')}</th>
                             <th scope="col" className="num">{say('Referred in', 'रेफर आए', 'संदर्भित आले')}</th>
-                            <th scope="col" className="num">{say('In OPD queue', 'ओपीडी कतार में', 'ओपीडी रांगेत')}</th>
-                            <th scope="col" className="num">{say('Medicines in stock', 'दवा स्टॉक', 'औषध साठा')}</th>
+                            {!REFERRALS_ONLY && <th scope="col" className="num">{say('In OPD queue', 'ओपीडी कतार में', 'ओपीडी रांगेत')}</th>}
+                            {!REFERRALS_ONLY && <th scope="col" className="num">{say('Medicines in stock', 'दवा स्टॉक', 'औषध साठा')}</th>}
                             <th scope="col" className="num">{say('Unsent records', 'न भेजे गए रिकॉर्ड', 'न पाठवलेल्या नोंदी')}</th>
                             <th scope="col">{say('Latest record', 'नवीनतम रिकॉर्ड', 'अलीकडील नोंद')}</th>
                         </tr>
@@ -316,11 +318,11 @@ function CentreTotals({ overview }: { overview: DistrictOverview }) {
                                 <th scope="row" className="whitespace-nowrap">{centreLabel(row.facility_id, row.facility_id, language)}</th>
                                 <td className="num">{row.patients}</td>
                                 <td className="num">{row.red}</td>
-                                <td className="num">{row.high_risk}</td>
+                                {!REFERRALS_ONLY && <td className="num">{row.high_risk}</td>}
                                 <td className="num">{row.referrals_out}</td>
                                 <td className="num">{row.referrals_in}</td>
-                                <td className="num">{row.queue_waiting}</td>
-                                <td className="num">{row.essential_medicines_pct === null ? '' : `${row.essential_medicines_pct}%`}</td>
+                                {!REFERRALS_ONLY && <td className="num">{row.queue_waiting}</td>}
+                                {!REFERRALS_ONLY && <td className="num">{row.essential_medicines_pct === null ? '' : `${row.essential_medicines_pct}%`}</td>}
                                 <td className={`num ${row.unsent_records > 0 && row.quiet_devices > 0 ? 'font-semibold text-red' : ''}`}>{row.unsent_records}</td>
                                 <td className="whitespace-nowrap">{row.last_received_at ? dateTime(row.last_received_at, language) : ''}</td>
                             </tr>

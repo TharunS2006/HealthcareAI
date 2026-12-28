@@ -39,6 +39,7 @@ import { REFERRAL_STATUSES, REJECT_REASON_LABELS } from '../../types/referral';
 import type { WardType } from '../../types/resources';
 import { WARD_LABELS } from '../../types/resources';
 import { requirementsFor } from '../capacity/requirements';
+import { REFERRALS_ONLY } from '../config/scope';
 import { shortFacilityName as short } from '../utils/shortFacilityName';
 import { clockTime } from '../utils/time';
 import { remapRetiredFacilityIds } from '../data/facilityIds';
@@ -517,7 +518,7 @@ export function applyAction(ref: ReferralRecord, input: ActionInput): WorkflowRe
                     handoverInstructions: input.reservation.handoverInstructions,
                 };
                 parts.push(`${input.reservation.label} reserved for ${REFERRAL_TIMING.RESERVATION_HOLD_HOURS} hours`);
-            } else if (!bedNeeded) {
+            } else if (!bedNeeded && !REFERRALS_ONLY) {
                 parts.push('Bed not required');
             }
             // An override is recorded whenever one was given — with a held bed

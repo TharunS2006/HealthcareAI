@@ -13,6 +13,8 @@
  *   5. SEED          the seeded district is internally consistent.
  */
 
+import './full-scope.mts';
+
 const { requirementsFor } = await import('../lib/capacity/requirements');
 const A = await import('../lib/capacity/availability');
 const { SEED_RESOURCES, SEED_MAINTENANCE } = await import('../lib/data/resources');

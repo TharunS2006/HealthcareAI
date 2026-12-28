@@ -25,6 +25,7 @@ import { computeTravelSavings, scoreAllFacilities } from '@/lib/analytics/facili
 import { isDistrictWide } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
 import { dep, hasDistrict } from '@/lib/config/deployment';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { facilitiesInUse, useFacilities } from '@/lib/facilities/directory';
 import { useDistrictOverview } from '@/lib/hooks/useDistrictOverview';
 import { useSay } from '@/lib/hooks/useSay';
@@ -71,13 +72,13 @@ export default function CommandCentrePage() {
     if (!session) return null;
 
     const views: { value: View; label: string }[] = [
-        { value: 'NOW', label: say('Referrals and beds', 'रेफरल व बिस्तर', 'संदर्भ व खाटा') },
+        { value: 'NOW', label: REFERRALS_ONLY ? say('Referrals', 'रेफरल', 'संदर्भ') : say('Referrals and beds', 'रेफरल व बिस्तर', 'संदर्भ व खाटा') },
         ...(districtWide ? [
             { value: 'FIGURES' as const, label: say('Figures', 'आँकड़े', 'आकडे') },
-            { value: 'PATIENTS' as const, label: say('High-risk patients', 'उच्च जोखिम वाले मरीज़', 'अतिजोखमीचे रुग्ण') },
+            ...(REFERRALS_ONLY ? [] : [{ value: 'PATIENTS' as const, label: say('High-risk patients', 'उच्च जोखिम वाले मरीज़', 'अतिजोखमीचे रुग्ण') }]),
             { value: 'DEVICES' as const, label: say('Devices', 'डिवाइस', 'उपकरणे') },
         ] : []),
-        { value: 'STATE', label: say('State figures', 'राज्य के आँकड़े', 'राज्याचे आकडे') },
+        ...(REFERRALS_ONLY ? [] : [{ value: 'STATE' as const, label: say('State figures', 'राज्य के आँकड़े', 'राज्याचे आकडे') }]),
     ];
 
     return (

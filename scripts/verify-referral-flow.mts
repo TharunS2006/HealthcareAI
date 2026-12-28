@@ -28,6 +28,8 @@
  *                  there is none without one.
  */
 
+import './full-scope.mts';
+
 const wf = await import('../lib/referrals/workflow');
 const { SEED_USERS } = await import('../lib/auth/users');
 const { REFERRAL_TIMING } = await import('../lib/referrals/config');

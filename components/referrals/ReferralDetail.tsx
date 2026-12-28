@@ -22,6 +22,7 @@ import { capacityCheck, suggestAlternatives } from '@/lib/capacity/availability'
 import { requirementsFor } from '@/lib/capacity/requirements';
 import { useAvailability, useNow } from '@/lib/capacity/useAvailability';
 import { wardWord } from '@/lib/capacity/words';
+import { REFERRALS_ONLY } from '@/lib/config/scope';
 import { facilityById, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { actionWord, noteText, reasonWord, referralNumber, reportLine, reportSourceWord, transportWord, vitalsLine } from '@/lib/referrals/words';
@@ -246,7 +247,7 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                 </div>
             </section>
 
-            {(wf.stageOf(ref) === 'AWAITING' || (wf.standingOf(ref) === 'ACCEPTED' && !held)) && ref.status !== 'CREATED' && (
+            {!REFERRALS_ONLY && (wf.stageOf(ref) === 'AWAITING' || (wf.standingOf(ref) === 'ACCEPTED' && !held)) && ref.status !== 'CREATED' && (
                 <CapacityCheckPanel check={check} at={target} facilityName={to} level={level} />
             )}
 
