@@ -30,7 +30,8 @@ import { levelOf, levelRank, placeOf, shortName } from '@/lib/data/levels';
 import { facilitiesInUse, facilityById, referralChoices, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { newPatientId } from '@/lib/ids';
-import { referralNumber, statusWord } from '@/lib/referrals/words';
+import { standingWord } from '@/components/referrals/ReferralState';
+import { referralNumber } from '@/lib/referrals/words';
 import { flushOutbox, uploadStatusOf, type UploadStatus } from '@/lib/sync/outbox';
 import { centreLabel } from '@/lib/utils/facilityName';
 import { dateTime } from '@/lib/utils/time';
@@ -493,7 +494,7 @@ function Raised({ referral, call, onAnother }: { referral: ReferralRecord; call:
                         [say('Referral number', 'रेफरल संख्या', 'संदर्भ क्रमांक'), referralNumber(referral.id)],
                         [say('Patient', 'मरीज़', 'रुग्ण'), referral.patientName],
                         [say('Referred to', 'जहाँ रेफर किया गया', 'संदर्भित संस्था'), centre],
-                        [say('Status', 'स्थिति', 'स्थिती'), statusWord(live.status, language)],
+                        [say('Status', 'स्थिति', 'स्थिती'), standingWord(live, language)],
                     ]}
                 />
 

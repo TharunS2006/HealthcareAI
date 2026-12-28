@@ -96,6 +96,8 @@ const VARIABLES: Record<string, () => string[] | 'OWN' | Promise<string[]>> = {
     // The receiving facility's own number, and the patient's.
     'components/referrals/ReferralSlip.tsx|phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
     'components/referrals/ReferralDetail.tsx|phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
+    'app/my-dashboard/page.tsx|phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
+    'app/reply/page.tsx|referral.from.phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
     'components/dashboard/PatientDetailClient.tsx|patient.phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
     'app/followup/page.tsx|task.phone.replace(/[^\\d+]/g, \'\')': () => 'OWN',
 };

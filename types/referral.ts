@@ -52,6 +52,7 @@ export type ReferralAction =
     | 'DISCHARGE'
     | 'ESCALATE_ONWARD'      // MO raises a follow-on referral to CHC / DH
     | 'TREATMENT_NOTE'
+    | 'REPORT'               // what the sender was told about the patient, or a reply from the slip (status unchanged)
     | 'EMERGENCY_ESCALATION' // system: an Emergency went unacknowledged too long
     | 'RESERVATION_EXPIRED'; // system: a held bed was released
 
@@ -60,11 +61,15 @@ export type ReferralAction =
  * of steps rebuilt for a pre-lifecycle record (userId 'legacy'). It never
  * raises or sends a referral: there is no 108 / 102 link, so every new CREATE
  * and SEND names a signed-in user.
+ *
+ * SLIP is someone at the receiving facility who has no account and answered
+ * from the patient's slip (userId 'slip'): the name is as they typed it, and
+ * the only step they may take is a REPORT.
  */
 export interface ReferralActor {
     userId: string;
     name: string;
-    role: StaffRole | 'SYSTEM';
+    role: StaffRole | 'SYSTEM' | 'SLIP';
     facilityId: string | null;
     facilityName?: string;
 }
@@ -78,6 +83,45 @@ export interface ReferralEvent {
     at: string;
     actor: ReferralActor;
     note?: string;
+    /** REPORT only. */
+    report?: ReferralReport;
+}
+
+/**
+ * What became of the patient, for a hospital that does not record it in the
+ * app. The status is the receiving facility's own record and only it moves it;
+ * a report is what the sending centre was told, and says by whom.
+ */
+export type ReportCode =
+    | 'WILL_TAKE'    // the facility says to send the patient
+    | 'CANNOT_TAKE'  // the facility says not to; the sender may re-route
+    | 'ARRIVED'
+    | 'ADMITTED'
+    | 'TREATED'      // treated and sent home
+    | 'ELSEWHERE'    // went to another hospital
+    | 'NOT_GONE'     // never went
+    | 'DIED';
+
+export type ReportSource =
+    | 'HOSPITAL_PHONE'
+    | 'FAMILY'
+    | 'RETURNED_SLIP'  // the reply part of the paper slip, brought back by the patient
+    | 'VISIT'
+    | 'SLIP_REPLY';    // answered by the facility itself from the slip's code or the SMS
+
+export interface ReferralReport {
+    code: ReportCode;
+    source: ReportSource;
+    /** CANNOT_TAKE: why. */
+    reason?: RejectReasonCode;
+    /**
+     * The facility it is about, set by the workflow. After a re-routing, what
+     * the first hospital said is not taken for the second's, whichever phone's
+     * clock is slow.
+     */
+    about?: string;
+    /** Anything else said: the ward, the other hospital, the advice for follow-up. */
+    text?: string;
 }
 
 export interface ReferralComment {
@@ -166,6 +210,7 @@ export type NotificationType =
     | 'PATIENT_DISCHARGED'
     | 'ONWARD_REFERRAL'
     | 'COMMENT'
+    | 'REFERRAL_REPORT'
     | 'EMERGENCY_REMINDER'
     | 'EMERGENCY_ESCALATION'
     | 'RESERVATION_EXPIRED';

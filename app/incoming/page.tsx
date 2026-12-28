@@ -31,7 +31,7 @@ import { facilitiesInUse, firstFacilityId, useFacilities } from '@/lib/facilitie
 import { useSay, type Say } from '@/lib/hooks/useSay';
 import { arrivalEstimate, dispatchedAt } from '@/lib/referrals/eta';
 import { transportWord } from '@/lib/referrals/words';
-import { isOpenReferral } from '@/lib/referrals/workflow';
+import { isOpenCase } from '@/lib/referrals/workflow';
 import { fetchIncoming, type IncomingCase, type IncomingResult } from '@/lib/sync/cloudRecords';
 import { centreLabel } from '@/lib/utils/facilityName';
 import { clockTime, duration, timeAgo } from '@/lib/utils/time';
@@ -101,7 +101,7 @@ export default function IncomingPage() {
     // What this device already knows, for when the service cannot be asked.
     const held = useMemo<IncomingCase[]>(
         () => referrals
-            .filter(r => r.toFacilityId === facilityId && isOpenReferral(r.status) && r.status !== 'CREATED')
+            .filter(r => r.toFacilityId === facilityId && isOpenCase(r) && r.status !== 'CREATED')
             .map(r => ({
                 referral: r,
                 patient: patients.find(p => p.id === r.patientId) ?? null,

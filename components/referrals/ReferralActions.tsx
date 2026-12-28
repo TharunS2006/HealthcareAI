@@ -30,8 +30,9 @@ import { useReferralStore, type StoreResult } from '@/stores/referralStore';
 import type { Facility } from '@/types/facility';
 import type { ReferralRecord, TriagePriority } from '@/types/patient';
 import type { RejectReasonCode } from '@/types/referral';
+import { EMPTY_REPORT, ReportFields, reportReady, saveReport } from './ReportForm';
 
-type Panel = null | 'ACCEPT' | 'REJECT' | 'REROUTE' | 'DISPATCH' | 'DISCHARGE' | 'ESCALATE_ONWARD' | 'TREATMENT_NOTE';
+type Panel = null | 'ACCEPT' | 'REJECT' | 'REROUTE' | 'DISPATCH' | 'DISCHARGE' | 'ESCALATE_ONWARD' | 'TREATMENT_NOTE' | 'REPORT';
 
 interface Props {
     referral: ReferralRecord;
@@ -78,10 +79,12 @@ export default function ReferralActions({ referral: ref, session, now, requireme
     const [onwardTarget, setOnwardTarget] = useState('');
     const [onwardReason, setOnwardReason] = useState('');
     const [onwardPriority, setOnwardPriority] = useState<TriagePriority>('URGENT');
+    const [report, setReport] = useState(EMPTY_REPORT);
 
     useEffect(() => {
         setPanel(null);
         setError(null);
+        setReport(EMPTY_REPORT);
     }, [ref.id]);
 
     const actions = wf.availableActions(actorOf(session), ref, now);
@@ -142,6 +145,9 @@ export default function ReferralActions({ referral: ref, session, now, requireme
                 )}
                 {may('DISPATCH') && (
                     <button type="button" disabled={busy} aria-expanded={panel === 'DISPATCH'} className="btn btn-primary" onClick={() => setPanel('DISPATCH')}>{say('Record departure', 'रवानगी दर्ज करें', 'प्रस्थान नोंदवा')}</button>
+                )}
+                {may('REPORT') && (
+                    <button type="button" disabled={busy} aria-expanded={panel === 'REPORT'} className="btn" onClick={() => setPanel('REPORT')}>{say('Record outcome', 'परिणाम दर्ज करें', 'परिणाम नोंदवा')}</button>
                 )}
                 {may('MARK_ARRIVED') && (
                     <button type="button" disabled={busy} className="btn btn-primary" onClick={() => void run(() => act(ref.id, { action: 'MARK_ARRIVED' }, session), say('Arrival recorded', 'आगमन दर्ज हुआ', 'आगमन नोंदवले'))}>{say('Record arrival', 'आगमन दर्ज करें', 'आगमन नोंदवा')}</button>
@@ -280,6 +286,33 @@ export default function ReferralActions({ referral: ref, session, now, requireme
                             void run(() => act(ref.id, { action: 'REROUTE', reroute: { id: f.id, name: f.name, type: f.type } }, session), say(`Sent to ${shortName(f, 'en')}`, `${shortName(f, 'hi')} को भेजा गया`, `${shortName(f, 'mr')}कडे पाठवले`));
                         }}
                     />
+                </StepForm>
+            )}
+
+            {panel === 'REPORT' && (
+                <StepForm
+                    onCancel={cancel}
+                    buttons={
+                        <button
+                            type="button"
+                            disabled={busy || !reportReady(report)}
+                            className="btn btn-primary"
+                            onClick={async () => {
+                                setBusy(true);
+                                const problem = await saveReport(ref.id, report, session);
+                                setBusy(false);
+                                setError(problem);
+                                if (problem) return;
+                                toast.success(say('Outcome recorded', 'परिणाम दर्ज हुआ', 'परिणाम नोंदवला'));
+                                setPanel(null);
+                                setReport(EMPTY_REPORT);
+                            }}
+                        >
+                            {say('Save outcome', 'परिणाम सहेजें', 'परिणाम जतन करा')}
+                        </button>
+                    }
+                >
+                    <ReportFields id={ref.id} draft={report} onChange={setReport} />
                 </StepForm>
             )}
 

@@ -12,6 +12,7 @@
  */
 
 import { Facility, FacilityType } from '@/types/facility';
+import { standingOf, type ReferralStanding } from '@/lib/referrals/workflow';
 import { Patient, ReferralRecord } from '@/types/patient';
 
 // ---------------------------------------------------------------------------
@@ -177,7 +178,7 @@ export interface DangerSignTelemetry {
  * death reviews keep surfacing, and it is the one a DHO can still do something about
  * today. It is surfaced as a gap to close, not folded into a success percentage.
  */
-const IN_PIPELINE: ReadonlyArray<ReferralRecord['status']> = [
+const IN_PIPELINE: readonly ReferralStanding[] = [
     'CREATED', 'SENT', 'DELIVERED', 'ACKNOWLEDGED', 'ACCEPTED', 'PATIENT_ARRIVED',
 ];
 
@@ -209,9 +210,10 @@ export function computeDangerSignTelemetry(
 
         // Admitted (and possibly since discharged) is definitive care; anything
         // short of admission that has not been rejected is still in the pipeline.
-        if (patientReferrals.some(r => r.status === 'ADMITTED' || r.status === 'DISCHARGED')) {
+        const standings = patientReferrals.map(standingOf);
+        if (standings.some(s => s === 'ADMITTED' || s === 'DISCHARGED')) {
             reachedDefinitiveCare += 1;
-        } else if (patientReferrals.some(r => IN_PIPELINE.includes(r.status))) {
+        } else if (standings.some(s => IN_PIPELINE.includes(s))) {
             inTransit += 1;
         }
     }

@@ -24,6 +24,15 @@ export function newPatientId(kind: 'OPD' | 'EMERGENCY' = 'OPD'): string {
 /** A queue entry. The district service files every facility's together, so 24 random bits were too few. */
 export const newQueueEntryId = (): string => `Q-${randomHex(8)}`;
 
+const KEY_LETTERS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+/** What lets the holder of a referral's slip answer it: 12 letters, 60 random bits, none that is misread for another. */
+export function newReplyKey(): string {
+    const buffer = new Uint8Array(12);
+    globalThis.crypto.getRandomValues(buffer);
+    return Array.from(buffer, b => KEY_LETTERS[b % KEY_LETTERS.length]).join('');
+}
+
 /** `REF-YYMMDD-` + 10 hex digits. */
 export function newReferralId(now: Date = new Date()): string {
     const ymd = `${now.getFullYear() % 100}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;

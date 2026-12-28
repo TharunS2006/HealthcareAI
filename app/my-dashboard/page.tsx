@@ -6,8 +6,9 @@
 
 'use client';
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import ReportDialog from '@/components/referrals/ReportForm';
 import { ReferralState } from '@/components/referrals/ReferralState';
 import RestoreRecords from '@/components/shared/RestoreRecords';
 import { Empty, Page, PageHead, Section } from '@/components/ui/Page';
@@ -15,12 +16,13 @@ import { PriorityTag, TriageTag } from '@/components/ui/Tag';
 import { can } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session';
 import { useNow } from '@/lib/capacity/useAvailability';
+import { useFacilities } from '@/lib/facilities/directory';
 import { recallTasksFrom, type RecallTask } from '@/lib/followup/recall';
 import { useSay } from '@/lib/hooks/useSay';
 import { reasonWord } from '@/lib/referrals/words';
 import * as wf from '@/lib/referrals/workflow';
 import { centreLabel } from '@/lib/utils/facilityName';
-import { clockTime, shortDate, timeAgo, weekday } from '@/lib/utils/time';
+import { clockTime, durationAgo, shortDate, timeAgo, weekday } from '@/lib/utils/time';
 import { useLanguageStore } from '@/stores/languageStore';
 import { usePatientStore } from '@/stores/patientStore';
 import { useReferralStore } from '@/stores/referralStore';
@@ -46,7 +48,9 @@ export default function MyWorkPage() {
     const patients = usePatientStore(s => s.patients);
     const loadPatients = usePatientStore(s => s.loadPatients);
     const referrals = useReferralStore(s => s.referrals);
+    const facilities = useFacilities();
     const now = useNow(60_000);
+    const [reporting, setReporting] = useState<string | null>(null);
 
     useEffect(() => {
         void loadPatients();
@@ -60,7 +64,7 @@ export default function MyWorkPage() {
     const sent = useMemo(
         () => referrals
             .filter(r => r.fromFacilityId === facilityId)
-            .sort((a, b) => Number(wf.isOpenReferral(b.status)) - Number(wf.isOpenReferral(a.status)) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
+            .sort((a, b) => Number(wf.isOpenCase(b)) - Number(wf.isOpenCase(a)) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
         [referrals, facilityId]
     );
     const visits = useMemo(() => byVisit(recallTasksFrom(mine, new Date(now)).filter(t => !t.visited && t.dueInDays !== null)), [mine, now]);
@@ -71,19 +75,25 @@ export default function MyWorkPage() {
         const to = centreLabel(r.toFacilityId, r.toFacilityName, language);
         return say(`to ${to}`, `${to} को`, `${to}कडे`);
     };
+    // Patients sent on, of whom nobody has said yet that they arrived.
+    const unconfirmed = sent
+        .filter(wf.isOpenCase)
+        .sort((a, b) => URGENCY[a.priority] - URGENCY[b.priority] || Date.parse(String(a.referredAt)) - Date.parse(String(b.referredAt)));
+    const reported = sent.find(r => r.id === reporting);
     const overdue = visits.filter(t => t.dueInDays! < 0);
     const thisWeek = visits.filter(t => t.dueInDays! >= 0 && t.dueInDays! <= 7);
 
     // What the day is waiting on, most urgent first.
     const toDo = [
         ...sent
-            .filter(r => r.status === 'REJECTED' || r.status === 'CREATED' || (r.status === 'ACCEPTED' && !r.inTransitAt))
+            .filter(r => wf.needsAnotherFacility(r) || wf.standingOf(r) === 'CREATED' || (r.status === 'ACCEPTED' && !r.inTransitAt && !wf.outcomeKnown(r)))
             .sort((a, b) => URGENCY[a.priority] - URGENCY[b.priority])
             .map(r => {
                 const to = centreLabel(r.toFacilityId, r.toFacilityName, language);
                 const href = `/referrals?id=${encodeURIComponent(r.id)}`;
-                if (r.status === 'REJECTED') {
-                    const why = r.rejection ? reasonWord(r.rejection.code, language) : '';
+                if (wf.needsAnotherFacility(r)) {
+                    const code = r.status === 'REJECTED' ? r.rejection?.code : wf.reportOf(r)?.report.reason;
+                    const why = code ? reasonWord(code, language) : '';
                     return { key: r.id, name: r.patientName, urgent: true, href, text: say(`Referral rejected by ${to}. ${why}.`, `${to} द्वारा रेफरल अस्वीकृत। ${why}।`, `${to} कडून संदर्भ नाकारला. ${why}.`), action: say('Select another facility', 'दूसरा केंद्र चुनें', 'दुसरी संस्था निवडा') };
                 }
                 if (r.status === 'CREATED') {
@@ -135,6 +145,32 @@ export default function MyWorkPage() {
                             </ul>
                         )}
                     </Section>
+
+                    {unconfirmed.length > 0 && (
+                        <Section id="arrival-not-confirmed" title={say('Arrival not confirmed', 'पहुँचने की पुष्टि नहीं', 'पोहोचल्याची खात्री नाही')} aside={say(`Total: ${unconfirmed.length}`, `कुल: ${unconfirmed.length}`, `एकूण: ${unconfirmed.length}`)}>
+                            <ul className="rows">
+                                {unconfirmed.map(r => {
+                                    const phone = facilities.find(f => f.id === r.toFacilityId)?.contact;
+                                    return (
+                                        <li key={r.id} className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+                                            <span className="w-full sm:w-44">
+                                                <Link href={`/referrals?id=${encodeURIComponent(r.id)}`} className="link font-semibold">{r.patientName}</Link>
+                                                <span className="mt-0.5 block"><PriorityTag priority={r.priority} /></span>
+                                            </span>
+                                            <span className="min-w-0 flex-1 basis-60 text-sm">
+                                                {centreLabel(r.toFacilityId, r.toFacilityName, language)}
+                                                {phone && <>, <a href={`tel:${phone.replace(/[^\d+]/g, '')}`} className="link tnum">{phone}</a></>}
+                                                <span className="block text-ink-2">{say('Referred', 'रेफर', 'संदर्भित')}: {durationAgo(now - Date.parse(String(r.referredAt)), language)}</span>
+                                            </span>
+                                            {can(session.role, 'referral:create') && (
+                                                <button type="button" onClick={() => setReporting(r.id)} className="btn btn-sm">{say('Record outcome', 'परिणाम दर्ज करें', 'परिणाम नोंदवा')}</button>
+                                            )}
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        </Section>
+                    )}
 
                     <Section id="registered-today" title={say('Patients registered today', 'आज पंजीकृत मरीज़', 'आज नोंदणी झालेले रुग्ण')} aside={today.length > 0 && say(`Total: ${today.length}`, `कुल: ${today.length}`, `एकूण: ${today.length}`)}>
                         {today.length === 0 ? (
@@ -191,7 +227,7 @@ export default function MyWorkPage() {
                                             </th>
                                             <td className="max-md:hidden">{centreLabel(r.toFacilityId, r.toFacilityName, language)}</td>
                                             <td>
-                                                <ReferralState status={r.status} />
+                                                <ReferralState referral={r} />
                                                 <span className="block text-ink-2 md:hidden">{timeAgo(r.updatedAt, now, language)}</span>
                                             </td>
                                             <td className="num max-md:hidden">{timeAgo(r.updatedAt, now, language)}</td>
@@ -227,6 +263,7 @@ export default function MyWorkPage() {
                     )}
                 </Section>
             </div>
+            {reported && <ReportDialog referral={reported} session={session} onClose={() => setReporting(null)} />}
         </Page>
     );
 }

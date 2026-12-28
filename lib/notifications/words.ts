@@ -6,7 +6,8 @@
  */
 
 import { wardWord } from '@/lib/capacity/words';
-import { reasonWord } from '@/lib/referrals/words';
+import { reasonWord, reportLine } from '@/lib/referrals/words';
+import * as wf from '@/lib/referrals/workflow';
 import { centreLabel } from '@/lib/utils/facilityName';
 import { clockTime } from '@/lib/utils/time';
 import type { Language } from '@/stores/languageStore';
@@ -27,6 +28,7 @@ const TITLE: Record<NotificationType, Record<Language, string>> = {
     PATIENT_DISCHARGED: { en: 'Patient discharged', hi: 'मरीज़ को छुट्टी', mr: 'रुग्णाला डिस्चार्ज' },
     ONWARD_REFERRAL: { en: 'Referred onward', hi: 'आगे रेफर किया गया', mr: 'पुढे संदर्भित' },
     COMMENT: { en: 'Message', hi: 'संदेश', mr: 'संदेश' },
+    REFERRAL_REPORT: { en: 'News of the patient', hi: 'मरीज़ की सूचना', mr: 'रुग्णाची माहिती' },
     EMERGENCY_REMINDER: { en: 'Acknowledgement pending', hi: 'पावती लंबित', mr: 'पोच प्रलंबित' },
     EMERGENCY_ESCALATION: { en: 'Referral not acknowledged', hi: 'रेफरल की पावती नहीं', mr: 'संदर्भाची पोच नाही' },
     RESERVATION_EXPIRED: { en: 'Bed reservation ended', hi: 'बिस्तर का आरक्षण समाप्त', mr: 'खाटेचे आरक्षण संपले' },
@@ -59,6 +61,14 @@ export function notificationText(n: NotificationRecord, referral: ReferralRecord
         }
         case 'PATIENT_DISCHARGED': return say(`${who}। ${to} से छुट्टी`, `${who}. ${to} येथून डिस्चार्ज`);
         case 'ONWARD_REFERRAL': return say(`${who}। ${to} से आगे रेफर`, `${who}. ${to} येथून पुढे संदर्भित`);
+        case 'REFERRAL_REPORT': {
+            const told = wf.reportOf(referral)?.report;
+            if (!told) return n.message;
+            const said = `${reportLine(told, language)}${told.text ? `. ${told.text}` : ''}`;
+            return told.source === 'SLIP_REPLY'
+                ? say(`${who}। ${to} का उत्तर: ${said}`, `${who}. ${to} चे उत्तर: ${said}`)
+                : say(`${who}, ${from} से। नहीं आएँगे। ${said}`, `${who}, ${from} येथून. येणार नाहीत. ${said}`);
+        }
         case 'EMERGENCY_REMINDER': return say(`${who}, ${from} से। अभी पावती दें।`, `${who}, ${from} येथून. आत्ताच पोच द्या.`);
         case 'EMERGENCY_ESCALATION': return say(`${who}, ${from} से ${to}। पावती नहीं मिली।`, `${who}, ${from} ते ${to}. पोच मिळाली नाही.`);
         case 'RESERVATION_EXPIRED': return say(`${who}। ${to} में बिस्तर का आरक्षण समाप्त, मरीज़ नहीं पहुँचे`, `${who}. ${to} येथील खाटेचे आरक्षण संपले, रुग्ण पोहोचले नाहीत`);

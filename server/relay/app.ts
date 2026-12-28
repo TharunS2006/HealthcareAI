@@ -46,6 +46,7 @@ import { AbdmError, normaliseAbhaNumber, type createAbdmClient } from './abha';
 import { BhashiniError, isBhashiniLanguage, type createBhashiniClient } from './bhashini';
 import type { Alerts } from './alerts';
 import { createClock } from './clock';
+import { addReply, HELD_REPLY_MS, keyFits, MAX_HELD_REPLIES, MAX_SLIP_MISSES, MAX_SLIP_REPLIES, readReply, readSlipKey, SLIP_WINDOW_SECONDS, slipView, type SlipView } from './slipReply';
 import { createEscrowKeys, isEscrowBlob, type EscrowKeys } from './escrow';
 
 export interface Identity {
@@ -531,7 +532,40 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, a
         return merged;
     }
 
-    async function acceptReferral(payload: unknown, who: Identity | null): Promise<Result<{ entry: CachedReferral; fresh: NotificationRecord[] }>> {
+    /**
+     * A reply from the slip is the relay's own step (slipReply below). One a
+     * device carries and the relay does not hold is left out of what it keeps:
+     * the device has no proof that the hospital wrote it.
+     */
+    function withoutUnknownReplies(known: ReferralRecord | undefined, published: ReferralRecord): ReferralRecord {
+        const held = new Set(known?.timeline.map(e => e.id) ?? []);
+        const timeline = published.timeline.filter(e => e.actor.role !== 'SLIP' || held.has(e.id));
+        if (timeline.length === published.timeline.length) return published;
+        log('Replies from a slip that this relay did not take were left out', { id: published.id, replies: published.timeline.length - timeline.length });
+        return { ...published, timeline };
+    }
+
+    /** The entry with the replies that came from its slip before it did. */
+    async function withHeldReplies(entry: CachedReferral): Promise<{ entry: CachedReferral; fresh: NotificationRecord[] }> {
+        const { id } = entry.referral;
+        const held = await store.getHeldReplies(id);
+        if (!held) return { entry, fresh: [] };
+        const now = Date.now();
+        const fresh: NotificationRecord[] = [];
+        for (const reply of held.replies) {
+            if (now - Date.parse(reply.at) > HELD_REPLY_MS || !keyFits(entry.referral, reply.key)) continue;
+            const added = addReply(entry, reply, await allUsers(), now);
+            if (typeof added === 'string') {
+                log('A waiting reply from the slip was left out', { id, reason: added });
+                continue;
+            }
+            entry = added.entry;
+            fresh.push(...added.fresh);
+        }
+        return { entry, fresh };
+    }
+
+    async function acceptReferral(payload: unknown, who: Identity | null): Promise<Result<{ entry: CachedReferral; fresh: NotificationRecord[]; replied: boolean }>> {
         if (!who) return { ok: false, status: 401, reason: 'Sign in to publish referrals' };
         const body = payload as { referral?: ReferralRecord; notifications?: NotificationRecord[] } | undefined;
         const incoming = body?.referral;
@@ -540,6 +574,7 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, a
         }
         return store.withLock(`referral:${incoming.id}`, async () => {
             let known = await store.getReferral(incoming.id);
+            const first = !known;
             let normalized = normalizeReferral(incoming);
             const party = partyProblem(known?.referral, normalized, who);
             if (party) return { ok: false, status: 403, reason: party } as const;
@@ -551,6 +586,7 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, a
             }
             const verdict = verifyPublishedReferral(known?.referral, normalized);
             if (!verdict.ok) return { ok: false, status: 403, reason: verdict.message } as const;
+            normalized = withoutUnknownReplies(known?.referral, normalized);
             const legacy = legacyProblem(known?.referral, normalized, who);
             if (legacy) return { ok: false, status: 403, reason: legacy } as const;
             const clock = clockProblem(known?.referral, normalized, Date.now());
@@ -561,14 +597,88 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, a
             const merged = settle(known?.referral, normalized);
             const seen = new Set((known?.notifications ?? []).map(n => n.id));
             const fresh = (Array.isArray(body?.notifications) ? body!.notifications : []).filter(n => n && typeof n.id === 'string' && !seen.has(n.id));
-            const entry: CachedReferral = { ...known, referral: merged, notifications: [...(known?.notifications ?? []), ...fresh].slice(-60), ts: Date.now() };
+            let entry: CachedReferral = { ...known, referral: merged, notifications: [...(known?.notifications ?? []), ...fresh].slice(-60), ts: Date.now() };
+            const waiting = first ? await withHeldReplies(entry) : null;
+            const replied = Boolean(waiting && waiting.entry !== entry);
+            if (waiting) {
+                entry = waiting.entry;
+                fresh.push(...waiting.fresh);
+            }
             await store.putReferral(entry);
-            return { ok: true, value: { entry, fresh } } as const;
+            if (replied) await store.dropHeldReplies(incoming.id);
+            return { ok: true, value: { entry, fresh, replied } } as const;
         }).then(async result => {
             // A referred patient is one the district acts on, from now on.
             if (result.ok) await markDistrictScope(result.value.entry.referral.patientId);
             return result;
         });
+    }
+
+    /** A wrong or unknown key counts against the address it came from, so that keys cannot be tried. */
+    async function slipMiss(address: string | null): Promise<void> {
+        if (address) await store.recordPinFailure(`slip:${address}`, SLIP_WINDOW_SECONDS);
+    }
+    const slipBlocked = async (address: string | null): Promise<Result<never> | null> =>
+        address && (await store.pinFailures(`slip:${address}`)) >= MAX_SLIP_MISSES
+            ? { ok: false, status: 429, reason: 'Too many requests from this network. Try again in an hour, or phone the sending centre' }
+            : null;
+    const slipUnknown: Result<never> = { ok: false, status: 404, reason: 'The network does not have this referral yet' };
+
+    /** The referral, for whoever holds its slip or SMS (./slipReply.ts). */
+    async function viewSlip(body: unknown, address: string | null): Promise<Result<SlipView | { movedTo: string }>> {
+        const asked = readSlipKey(body);
+        if (!asked) return { ok: false, status: 400, reason: 'Send the referral and its key' };
+        const blocked = await slipBlocked(address);
+        if (blocked) return blocked;
+        const entry = await store.getReferral(asked.id);
+        if (!entry || !keyFits(entry.referral, asked.key)) {
+            await slipMiss(address);
+            return slipUnknown;
+        }
+        const ref = normalizeReferral(entry.referral);
+        if (asked.round !== undefined && asked.round !== (ref.routeHistory?.length ?? 0)) return { ok: true, value: { movedTo: ref.toFacilityName } };
+        return { ok: true, value: slipView(ref, (await allFacilities()).find(f => f.id === ref.fromFacilityId)?.contact) };
+    }
+
+    /** A hospital's answer from the slip: added to the referral, or held until the referral arrives. */
+    async function replyFromSlip(body: unknown, address: string | null): Promise<Result<{ held: boolean }>> {
+        const asked = readSlipKey(body);
+        const reply = readReply(body, Date.now());
+        if (!asked || typeof reply === 'string') return { ok: false, status: 400, reason: typeof reply === 'string' ? reply : 'Send the referral and its key' };
+        const blocked = await slipBlocked(address);
+        if (blocked) return blocked;
+        if ((await store.recordPinFailure(`slip-reply:${asked.id}`, SLIP_WINDOW_SECONDS)) > MAX_SLIP_REPLIES) {
+            return { ok: false, status: 429, reason: 'Too many replies to this referral. Phone the sending centre' };
+        }
+        type Answer = Result<{ held: boolean; entry?: CachedReferral; fresh?: NotificationRecord[] }>;
+        const result = await store.withLock(`referral:${asked.id}`, async (): Promise<Answer> => {
+            const known = await store.getReferral(asked.id);
+            if (!known) {
+                // Counted like a wrong key: a hospital has a few such patients, not thirty in an hour.
+                await slipMiss(address);
+                const waiting = (await store.getHeldReplies(asked.id))?.replies ?? [];
+                if (waiting.some(r => r.replyId === reply.replyId)) return { ok: true, value: { held: true } };
+                if (waiting.length >= MAX_HELD_REPLIES) return { ok: false, status: 429, reason: 'Too many replies to this referral. Phone the sending centre' };
+                await store.putHeldReplies({ id: asked.id, replies: [...waiting, reply], ts: Date.now() });
+                log('Reply from a slip held until its referral arrives', { id: asked.id, code: reply.code });
+                return { ok: true, value: { held: true } };
+            }
+            if (!keyFits(known.referral, reply.key)) {
+                await slipMiss(address);
+                return { ok: false, status: 403, reason: 'This slip does not match the referral' };
+            }
+            const added = addReply(known, reply, await allUsers(), Date.now());
+            if (typeof added === 'string') return { ok: false, status: 409, reason: added };
+            if (added.entry !== known) await store.putReferral(added.entry);
+            return { ok: true, value: { held: false, ...added } };
+        });
+        if (!result.ok) return result;
+        const { held, entry, fresh } = result.value;
+        if (entry) {
+            log('Referral answered from its slip', { id: asked.id, code: reply.code });
+            forwardReferral(entry, fresh ?? []);
+        }
+        return { ok: true, value: { held } };
     }
 
     /** Send a referral change to every other connected socket whose user may see it. */
@@ -1090,6 +1200,10 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, a
         throw error;
     };
 
+    // ── the slip's own page — public: the hospital has no account ────────────
+    app.post('/api/slip/view', route(async (req, res) => send(res, await viewSlip(req.body, callerAddress(req)), v => v, 200)));
+    app.post('/api/slip/reply', route(async (req, res) => send(res, await replyFromSlip(req.body, callerAddress(req)), v => ({ ok: true, ...v }))));
+
     app.post('/api/abha/otp', route(async (req, res) => {
         if (!abdm) return res.status(503).json({ error: 'ABHA verification is not configured on this server (ABDM sandbox credentials are not set)' });
         const abhaNumber = normaliseAbhaNumber(String((req.body as { abhaNumber?: unknown })?.abhaNumber ?? ''));
@@ -1226,6 +1340,8 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, a
                 'POST /api/facilities/publish': 'Add, edit, retire or restore a facility { facility, create } — Super Admin',
                 'GET  /api/sync/since/:ms': 'Patient records newer than a time — patient:view',
                 'POST /api/sync/patient': 'Share one patient record — patient:register',
+                'POST /api/slip/view': 'Holder of a referral slip: { id, key } → the referral without the patient\'s name (public, throttled)',
+                'POST /api/slip/reply': 'Holder of a referral slip: { id, key, to, replyId, code, reason?, text?, name } → { held } (public, throttled)',
                 'POST /api/abha/otp': 'Citizen: { abhaNumber } → { txnId } — ABDM sandbox texts an OTP (public, throttled)',
                 'POST /api/abha/verify': 'Citizen: { txnId, otp } → { verified, account } (public, throttled)',
                 'POST /api/bhashini/asr': 'Staff: { audio: base64 WAV, language: en|hi|mr, samplingRate } → { text }',
@@ -1272,7 +1388,8 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, a
                     ack?.({ ok: false, reason: result.reason, retry: result.retry || result.status === 401 });
                     return;
                 }
-                const forwarded = forwardReferral(result.value.entry, result.value.fresh, socket.id);
+                // With replies from the slip added, the sender gets it back too.
+                const forwarded = forwardReferral(result.value.entry, result.value.fresh, result.value.replied ? undefined : socket.id);
                 log('Referral relayed', { id: result.value.entry.referral.id, status: result.value.entry.referral.status, forwarded });
                 ack?.({ ok: true });
             }));

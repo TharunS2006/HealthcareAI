@@ -14,7 +14,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import FromTo from '@/components/referrals/FromTo';
-import { stateNote } from '@/components/referrals/ReferralState';
+import { standingWord, stateNote } from '@/components/referrals/ReferralState';
 import { consentSummary } from '@/components/shared/DataConsentFields';
 import ExportRecord from '@/components/shared/ExportRecord';
 import QRWristband from '@/components/shared/QRWristband';
@@ -31,7 +31,6 @@ import { consentStatus } from '@/lib/consent/dataConsent';
 import { facilityById, useFacilities } from '@/lib/facilities/directory';
 import { getPatient } from '@/lib/db';
 import { useSay } from '@/lib/hooks/useSay';
-import { statusWord } from '@/lib/referrals/words';
 import { centreLabel } from '@/lib/utils/facilityName';
 import { recordNumber } from '@/lib/utils/recordNumber';
 import { clockTime, dateTime, fullDate } from '@/lib/utils/time';
@@ -202,7 +201,7 @@ export default function PatientDetailClient() {
                                     <li key={r.id}>
                                         <FromTo from={centreLabel(r.fromFacilityId, r.fromFacilityName, language)} to={centreLabel(r.toFacilityId, r.toFacilityName, language)} emergency={r.priority === 'EMERGENCY'} />
                                         <p className="mt-1.5">
-                                            <Link href={`/referrals?id=${encodeURIComponent(r.id)}`} className="link font-medium">{statusWord(r.status, language)}</Link>
+                                            <Link href={`/referrals?id=${encodeURIComponent(r.id)}`} className="link font-medium">{standingWord(r, language)}</Link>
                                             {note.text && <span className={`block ${note.urgent ? 'font-semibold text-red' : ''}`}>{note.text}</span>}
                                             <span className="block text-ink-2">{say('Referred', 'रेफर', 'संदर्भित')}: {dateTime(r.referredAt, language)}</span>
                                         </p>

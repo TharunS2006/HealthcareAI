@@ -137,7 +137,7 @@ check('cannot admit a patient who has not arrived', denied('u-mo-bhamragad', 'AD
 check('buttons offered to the receiving MO after opening are Acknowledge / Accept / Reject',
     JSON.stringify(wf.availableActions(actor('u-mo-bhamragad'), d, T0)) === JSON.stringify(['ACKNOWLEDGE', 'ACCEPT', 'REJECT']),
     JSON.stringify(wf.availableActions(actor('u-mo-bhamragad'), d, T0)));
-check('the sender is offered nothing while awaiting an answer', wf.availableActions(actor('u-anm-kothi'), d, T0).length === 0);
+check('while awaiting an answer, the sender may only record what they are told', wf.availableActions(actor('u-anm-kothi'), d, T0).join() === 'REPORT', wf.availableActions(actor('u-anm-kothi'), d, T0).join());
 check('the DHO is offered nothing', wf.availableActions(actor('u-dho'), d, T0).length === 0);
 
 // ---------------------------------------------------------------------------

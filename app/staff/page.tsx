@@ -38,7 +38,7 @@ export default function StaffHome() {
     const figures = useMemo<Figure[]>(() => {
         if (!session) return [];
         const all = isDistrictWide(session.role);
-        const waiting = referrals.filter(r => (all || r.toFacilityId === session.facilityId) && r.status !== 'CREATED' && wf.phaseOf(r.status) === 'AWAITING');
+        const waiting = referrals.filter(r => (all || r.toFacilityId === session.facilityId) && r.status !== 'CREATED' && wf.stageOf(r) === 'AWAITING');
         const emergencies = waiting.filter(r => r.priority === 'EMERGENCY').length;
         const unread = notifications.filter(n => n.recipient_user_id === session.userId && !n.is_read).length;
         const faults = tickets.filter(t => t.status !== 'RESOLVED' && (all || t.facilityId === session.facilityId)).length;

@@ -15,7 +15,7 @@ import FromTo from '@/components/referrals/FromTo';
 import { Empty, Section } from '@/components/ui/Page';
 import { PriorityTag } from '@/components/ui/Tag';
 import { useSay } from '@/lib/hooks/useSay';
-import { reasonWord } from '@/lib/referrals/words';
+import { reasonWord, reportLine, reportSourceWord } from '@/lib/referrals/words';
 import * as wf from '@/lib/referrals/workflow';
 import { centreLabel } from '@/lib/utils/facilityName';
 import { clockTime, duration, durationAgo } from '@/lib/utils/time';
@@ -45,6 +45,19 @@ export default function OpenReferrals({ referrals, now }: { referrals: readonly 
         const since = (moment: string | Date | undefined) => Date.parse(String(moment ?? sentAt(r)));
         const gone = (from: number) => duration(now - from, language);
         const ago = (from: number) => durationAgo(now - from, language);
+
+        // The facility answered outside the app: by phone, or from the slip.
+        const told = wf.tellingReport(r);
+        if (told) {
+            if (wf.outcomeKnown(r)) return null;
+            const from = since(told.event.at);
+            const refused = wf.needsAnotherFacility(r);
+            return {
+                r, act: refused, since: from,
+                state: `${reportLine(told.report, language)}, ${ago(from)}`,
+                note: [reportSourceWord(told.report.source, language), refused && say('Not referred elsewhere', 'अन्यत्र रेफर नहीं किया गया', 'अन्यत्र संदर्भित केलेले नाही')].filter(Boolean).join(say('. ', '। ', '. ')),
+            };
+        }
 
         if (r.status === 'REJECTED') {
             const from = since(r.rejectedAt);
