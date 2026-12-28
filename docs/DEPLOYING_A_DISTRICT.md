@@ -8,6 +8,7 @@ The district a build serves is read from one file,
 - the programme name;
 - the nodal officer and the department's address;
 - which state's official statistics to show;
+- how much of the app the district uses;
 - the facility list.
 
 `lib/config/deployment.ts` and `lib/data/facilities.ts` read it, and the page
@@ -18,6 +19,10 @@ names from there. The file in the repository describes the evaluation district
 ## Steps
 
 1. Copy `config/district.json` and edit it.
+   - `scope`: `REFERRALS` for referrals, their outcomes and the registers, or
+     `FULL` for OPD, queue, appointments, follow-up, teleconsultation, beds,
+     stock and laboratory as well. Start with `REFERRALS`. With `FULL`, staff
+     who already enter patients in a government app enter them twice.
    - `deployment`:
      - `authority`, `government`, `programme`: text in English, Hindi and
        Marathi (`en`, `hi`, `mr`). All three are required and may not be blank.
@@ -74,6 +79,9 @@ build the Android and iOS apps (`npm run apk`, `npm run ios:simulator`,
 `npm run ios:archive`) check the file themselves.
 
 ## What the check refuses
+
+**Scope**
+- `scope` that is not `REFERRALS` or `FULL`. Left out, it is `REFERRALS`.
 
 **Deployment section**
 - `deployment` missing.

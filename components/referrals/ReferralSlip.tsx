@@ -156,7 +156,10 @@ function SlipDialog({ referral, onClose }: { referral: ReferralRecord; onClose: 
     );
 }
 
-/** Opens the slip of a referral. */
+/**
+ * Opens the slip of a referral. Keep it out of anything that comes and goes with
+ * the referral's status: the slip on screen would close while someone scans it.
+ */
 export function SlipButton({ referral, className = 'btn btn-sm', children }: { referral: ReferralRecord; className?: string; children?: ReactNode }) {
     const say = useSay();
     const [open, setOpen] = useState(false);
@@ -168,7 +171,7 @@ export function SlipButton({ referral, className = 'btn btn-sm', children }: { r
     );
 }
 
-/** The ways to tell the receiving facility that need no data at this end: a phone call, an SMS, the slip. */
+/** The ways to tell the receiving facility that need no data at this end, besides the slip: a phone call, an SMS. */
 export function ReachButtons({ referral, children }: { referral: ReferralRecord; children?: ReactNode }) {
     const say = useSay();
     const language = useLanguageStore(s => s.language);
@@ -200,7 +203,6 @@ export function ReachButtons({ referral, children }: { referral: ReferralRecord;
                     {say(`Call ${to}`, `${to} को कॉल करें`, `${to}ला कॉल करा`)}
                 </a>
             )}
-            <SlipButton referral={referral} />
             <button type="button" className="btn btn-sm" onClick={() => void text()}>{say('Send by SMS', 'SMS से भेजें', 'SMS ने पाठवा')}</button>
             {children}
         </div>
@@ -229,8 +231,7 @@ export function NoAccountNotice({ referral }: { referral: ReferralRecord }) {
 
 /**
  * A referral saved on this device that the receiving facility does not know of
- * yet, and the ways to tell them that need no data: a phone call, an SMS, the
- * slip. Shown wherever the sender looks until the referral has been sent.
+ * yet, and the ways to tell them that need no data. Shown wherever the sender looks until the referral has been sent.
  */
 export function NotSentNotice({ referral, children }: { referral: ReferralRecord; children?: ReactNode }) {
     const say = useSay();

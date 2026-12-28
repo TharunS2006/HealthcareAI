@@ -59,6 +59,8 @@ unless marked otherwise. `verify:postgres` needs a PostgreSQL database
 | Referral with no network | The referral slip carries the referral in a QR code; the receiving facility opens and answers it with neither side connected, and the two copies join later. Until the referral has gone, the sender's screen says it is not sent and gives the number to phone | `verify:referral-slip`; by hand in a browser with a simulated camera |
 | Unanswered emergencies | The relay escalates an Emergency not acknowledged in 10 minutes whether or not any app is open, and texts the District Health Officer where a message service is set (`server/relay/alerts.ts`); the text does not name the patient | `verify:escalation` |
 | Edits reach every device | A record changed after registration (consent, a clinician's triage, a follow-up visit) reaches every device that holds it; an older copy from an offline phone never replaces a newer one | `verify:relay`, `verify:consent`, `check:production` |
+| Referrals without the hospital's app | A hospital answers from the slip's QR code with no account; the sending centre records what it was told. Whoever holds the slip can answer, so a reply is marked as given from the slip, never changes the hospital's own entries, and the relay gives its holder no name, phone number or address of the patient. A reply that comes before the referral waits at the relay, up to 14 days | `verify:referral-outcome` |
+| Only the screens in use | `"scope"` in `config/district.json`: referrals only (default) or the full app | `verify:scope`, `check:a11y`, `check:ui` on both |
 | District configuration | The department, state, district, programme, nodal officer, address and facility list come from one file, `config/district.json`. `npm run build` and the Android and iOS builds check it first and stop on a broken file; a district with its own facilities builds and starts ([`DEPLOYING_A_DISTRICT.md`](./DEPLOYING_A_DISTRICT.md)) | `verify:district-config`, `verify:other-district`; the build's `prebuild` step |
 | Hindi and Marathi (draft) | Every screen is in English, Hindi and Marathi, each sentence written once with its three languages side by side; the policy pages, except the copyright policy, are in English only. **All of the Hindi and Marathi is an unreviewed draft** (`lib/translationReview.ts`), and staff who read the app in either are told so on every screen, and again beside the danger signs, until a review is recorded there. The check proves that no text lacks a language and that each language carries the same names and numbers; it says nothing about whether a translation is right | `verify:translations` (prints how many texts there are), `verify:draft-notice`, `check:ui` |
 | Assistant | Phone, Aadhaar and ABHA numbers removed before a question leaves the device, and again on the server; rate limits; answers only NalamMesh and rural public health; a self-hosted model keeps questions in-house | `verify:chat-redaction`, `verify:chat-guard`, `verify:chat-scope`, `verify:chat-safety` |
@@ -330,7 +332,10 @@ repository-root [`.env.example`](../.env.example) (app and relay) and
    `NALAMMESH_DISTRICT_DEVICE_RECORDS=all` sends district officers' phones
    every patient, as before; leave it unset for only the patients the district
    acts on.
-4. **The app**: `NEXT_PUBLIC_DEPLOYMENT_MODE=production`, with
+4. **The app**, published together with the relay of the same version (an older
+   relay refuses what a newer app sends about a patient's outcome):
+   `NEXT_PUBLIC_DEPLOYMENT_MODE=production`, `NEXT_PUBLIC_REPLY_URL` set to the
+   app's own HTTPS address (what a hospital's phone opens from a slip), with
    `NEXT_PUBLIC_MESH_URL`, `NEXT_PUBLIC_REPORTING_URL` and
    `NEXT_PUBLIC_CHAT_URL` set to the HTTPS addresses above, and
    `NEXT_PUBLIC_VAULT_ESCROW_KEY` set to the recovery key the relay printed

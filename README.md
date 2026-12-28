@@ -1,6 +1,10 @@
 # NalamMesh (नलममेश)
 
-Offline-first digital public healthcare platform for rural Maharashtra — built for Smart India Hackathon 2026, Problem Statement #26133. The problem analysis and the original hackathon proposal are in [`SIH_PROJECT_CONTEXT.md`](./SIH_PROJECT_CONTEXT.md), with notes where the software differs.
+NalamMesh follows a referred patient until someone knows what became of them. A Sub-Centre writes the referral once, with or without a network. The patient carries a printed slip. The hospital can answer by scanning the slip with any phone that has internet, with no app and no account. If nobody answers, the health worker and the district see it.
+
+**No health worker has used it yet.** Whether it helps in practice is not known, and the next step is to ask them, not to add more to it.
+
+It opens as this small app. OPD registration, queue, appointments, stock, laboratory and the rest are still here, behind one setting ([Which screens a district uses](#which-screens-a-district-uses)). The original proposal is in [`SIH_PROJECT_CONTEXT.md`](./SIH_PROJECT_CONTEXT.md), with notes where the software differs.
 
 ## Safety notice
 
@@ -188,6 +192,20 @@ required on every record route), and each call is written to the service's
 access log — which the DHO reads on the audit trail, beneath the device's own
 trail. The service still belongs on a facility or district network, behind TLS.
 
+### Which screens a district uses
+
+`"scope"` in [`config/district.json`](./config/district.json) decides:
+
+| `scope` | Screens |
+|---|---|
+| `REFERRALS` (default) | Referrals and their slips, what became of each patient, the registers, the pre-arrival board, the district command centre, facilities, emergency numbers |
+| `FULL` | The above, and OPD registration and queue, appointments, follow-up visits, teleconsultation, beds and equipment, medicine stock, laboratory, the assistant |
+
+The small app is the default because health workers already enter the same
+patients in government apps. Choose `FULL` only where nothing else keeps those
+records. `NEXT_PUBLIC_APP_SCOPE` sets it for one build. A screen that is not in
+use is in no menu, and its address says so. Code: `lib/config/scope.ts`.
+
 ### Evaluation and production builds
 
 The same code builds two ways. **Evaluation** is the default: every device opens
@@ -212,6 +230,8 @@ tried at once, and a banner on every page says the data is fictional. A
 | `NALAMMESH_RELAY_URL` | district service | the relay's address, so a deactivated or moved account is refused at once rather than when its token expires |
 | `DATABASE_URL` | district service | PostgreSQL in production (`backend/requirements-postgres.txt`); migrated with Alembic on every start |
 | `NEXT_PUBLIC_SESSION_IDLE_MINUTES` | app build | minutes before an idle signed-in screen locks and asks for the PIN (default 15) |
+| `NEXT_PUBLIC_APP_SCOPE` | app build | `REFERRALS` or `FULL`, for one build; unset, `"scope"` in `config/district.json` decides |
+| `NEXT_PUBLIC_REPLY_URL` | app build | the HTTPS address of the app that a hospital's phone opens from the slip's QR code. Needed for the Android and iOS apps, whose own address no other phone can open; on the web it is the page's own address |
 | `NEXT_PUBLIC_MESH_URL`, `NEXT_PUBLIC_REPORTING_URL`, `NEXT_PUBLIC_CHAT_URL` | app build | relay, district service and assistant; also what the Content Security Policy allows the app to connect to |
 
 Setting up production: start the relay with the `NALAMMESH_*` settings above
@@ -361,6 +381,15 @@ build`), so a deploy installs afresh and caches its own files; unchanged files a
 copied from the previous cache, so an update costs a facility only what changed.
 `npm run check:offline` proves it in a browser with the server stopped.
 
+**A hospital that does not use the app.** Any phone's camera opens the slip's QR
+code at `/reply`, where the hospital says "Arrived", "Admitted", "Treated and
+sent home" and so on, with no account. The code carries what the page shows, so
+it is the paper that gives the right to answer: a reply is marked as given from
+the slip, and never counts as the hospital's own entry. The slip also has a part
+to fill in by hand and send back, and the sending centre can record what it was
+told by phone or by the family. Code: `server/relay/slipReply.ts`,
+`lib/referrals/replyLink.ts`, `components/referrals/ReportForm.tsx`.
+
 **A referral with no network at either end.** The referral slip carries the
 referral in a QR code. The patient takes it along, and the receiving facility
 opens it from there: Referrals, *Scan referral slip*, with the device's camera
@@ -430,6 +459,9 @@ npm run verify:chat-provider   # cloud provider selection, attribution and failu
 npm run verify:records-api     # pre-arrival record sync: upload → receiving facility's board
 npm run verify:store-api       # the data verification page's totals, ordering and payload round-trip
 npm run verify:cloud-records   # the device → cloud wire, against a real FastAPI on a spare port
+npm run verify:referral-outcome # what became of a patient, told by phone or answered from the slip; what a slip may and may not do
+npm run verify:registers       # the month's registers and their spreadsheet file
+npm run verify:scope           # the small app and the full app: menus, addresses, roles, settings
 npm run verify:referral-slip   # a referral opens from the patient's QR slip with no network, and joins the sender's copy later
 npm run verify:escalation      # the relay escalates an unanswered Emergency with no app open, and texts the DHO where set up
 npm run verify:relay           # relay sign-in, tokens, authorship, sockets, hosted (Upstash-protocol) mode
@@ -487,11 +519,15 @@ npm run cap:open:ios    # open the iOS project in Xcode
 
 ## App map
 
+`/opd`, `/queue`, `/teleconsult`, `/medicine`, `/followup`, `/appointments`, `/diagnostics` and `/facility-resources` are in the full app only.
+
 | Route | Module |
 |---|---|
 | `/opd` | OPD registration — registration and triage (voice intake in English/Hindi/Marathi, danger-sign checklist, rule-based acuity, OPD token) |
 | `/dashboard` | District command centre — referrals that need action, bed position, the district's figures, high-risk patients, devices, state figures |
-| `/referrals` | Referral register — sent and received, with 108/102 ambulance details |
+| `/referrals` | Referral register — sent and received, what became of each patient, 108/102 ambulance details |
+| `/reply` | Where a hospital without the app answers a referral from its slip (no sign-in) |
+| `/registers` | The month's referrals, and OPD visits in the full app, to read, print or download |
 | `/queue` | OPD queue, with a screen to show in the waiting room |
 | `/teleconsult` | Structured teleconsult record beside an eSanjeevani call (no audio or video of its own) |
 | `/medicine` | Medicine stock — receipts and issues, low stock, near expiry, reorder list |

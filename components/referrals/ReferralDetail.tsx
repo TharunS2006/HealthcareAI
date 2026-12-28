@@ -33,7 +33,7 @@ import type { StaffSession } from '@/stores/authStore';
 import { useLanguageStore } from '@/stores/languageStore';
 import { useReferralStore } from '@/stores/referralStore';
 import ReferralActions from './ReferralActions';
-import { NoAccountNotice, NotSentNotice, ReachButtons, SlipButton } from './ReferralSlip';
+import { NoAccountNotice, NotSentNotice, ReachButtons } from './ReferralSlip';
 import { RouteLine } from './ReferralState';
 
 function Fact({ label, children }: { label: ReactNode; children: ReactNode }) {
@@ -241,7 +241,6 @@ export default function ReferralDetail({ referralId, session, onClose, onOpenRef
                         )}
                         <Fact label={say('Referral No.', 'रेफरल क्र.', 'संदर्भ क्र.')}>
                             <span className="tnum">{referralNumber(ref.id)}</span>
-                            {senderSide && ref.status !== 'CREATED' && wf.isOpenCase(ref) && <>, <SlipButton referral={ref} className="btn-text" /></>}
                         </Fact>
                     </dl>
                 </div>

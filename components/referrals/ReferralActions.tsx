@@ -31,6 +31,7 @@ import { useReferralStore, type StoreResult } from '@/stores/referralStore';
 import type { Facility } from '@/types/facility';
 import type { ReferralRecord, TriagePriority } from '@/types/patient';
 import type { RejectReasonCode } from '@/types/referral';
+import { SlipButton } from './ReferralSlip';
 import { EMPTY_REPORT, ReportFields, reportReady, saveReport } from './ReportForm';
 
 type Panel = null | 'ACCEPT' | 'REJECT' | 'REROUTE' | 'DISPATCH' | 'DISCHARGE' | 'ESCALATE_ONWARD' | 'TREATMENT_NOTE' | 'REPORT';
@@ -89,7 +90,9 @@ export default function ReferralActions({ referral: ref, session, now, requireme
     }, [ref.id]);
 
     const actions = wf.availableActions(actorOf(session), ref, now);
-    if (actions.length === 0) return null;
+    // The slip goes with the patient, whether or not the hospital uses the app.
+    const slip = session.facilityId === ref.fromFacilityId && wf.isOpenCase(ref);
+    if (actions.length === 0 && !slip) return null;
     const may = (a: (typeof actions)[number]) => actions.includes(a);
 
     const to = centreLabel(ref.toFacilityId, ref.toFacilityName, language);
@@ -147,6 +150,7 @@ export default function ReferralActions({ referral: ref, session, now, requireme
                 {may('DISPATCH') && (
                     <button type="button" disabled={busy} aria-expanded={panel === 'DISPATCH'} className="btn btn-primary" onClick={() => setPanel('DISPATCH')}>{say('Record departure', 'रवानगी दर्ज करें', 'प्रस्थान नोंदवा')}</button>
                 )}
+                {slip && <SlipButton referral={ref} className="btn" />}
                 {may('REPORT') && (
                     <button type="button" disabled={busy} aria-expanded={panel === 'REPORT'} className="btn" onClick={() => setPanel('REPORT')}>{say('Record outcome', 'परिणाम दर्ज करें', 'परिणाम नोंदवा')}</button>
                 )}

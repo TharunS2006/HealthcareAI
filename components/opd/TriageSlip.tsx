@@ -118,9 +118,9 @@ export default function TriageSlip({ result, token, patient, facility, referral:
                         </strong>{' '}
                         {ambulance}
                     </p>
-                    <div className="mt-3"><SlipButton referral={referral} /></div>
                 </Notice>
             ))}
+            {referral && <SlipButton referral={referral} className="btn" />}
 
             <Section title={say('Action required', 'आवश्यक कार्रवाई', 'आवश्यक कृती')}>
                 <p className="max-w-text">{triageAction(result.status, result.flagsDetected, language)}</p>
