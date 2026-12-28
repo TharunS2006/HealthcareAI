@@ -69,8 +69,12 @@ jobs:
         env:
           TEST_POSTGRES_URL: postgresql+psycopg://postgres:postgres@localhost:5432/nalammesh_test
 
-      - name: Production build
-        run: npm run build
+      # From here on, the app with every screen: the default is referrals only
+      # (lib/config/scope.ts), which the UI sweep below builds and checks too.
+      - name: Production build (every screen)
+        run: |
+          echo "NEXT_PUBLIC_APP_SCOPE=FULL" >> "$GITHUB_ENV"
+          NEXT_PUBLIC_APP_SCOPE=FULL npm run build
 
       # GIGW 3.0 asks for WCAG 2.1 AA. axe-core's automated rules on every page
       # of the build, signed in per role — a floor, not a manual audit.
@@ -116,7 +120,8 @@ jobs:
   # Hindi and Marathi, and a 375px phone. Fails on any uncaught error, error
   # screen, missing file, wrong <html lang>, or a page wider than the phone.
   # Its own job, so it runs beside the checks above rather than after them, and
-  # in four parts, because all seven roles in one take most of an hour.
+  # in parts, because all seven roles in one take most of an hour. Twice: the
+  # app as it comes, for referrals only, and with every screen.
   ui-sweep:
     # Pinned for the same reason as the job above.
     runs-on: ubuntu-24.04
@@ -124,11 +129,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        scope: [REFERRALS, FULL]
         roles:
           - '"visitor" "ANM / Nurse"'
           - '"Medical Officer" "Hospital Admin"'
           - '"Specialist Doctor" "District Health Officer"'
           - '"Super Admin"'
+    env:
+      NEXT_PUBLIC_APP_SCOPE: ${{ matrix.scope }}
     steps:
       - uses: actions/checkout@v4
 
@@ -145,6 +153,13 @@ jobs:
       # The evaluation build: the sweep signs in with its demonstration accounts.
       - name: Build
         run: npm run build
+
+      # The job above has done this for the app with every screen.
+      - name: Accessibility and offline, referrals only
+        if: matrix.scope == 'REFERRALS' && matrix.roles == '"Super Admin"'
+        run: |
+          npm run check:a11y
+          npm run check:offline
 
       - name: Whole-app UI sweep
         run: npm run check:ui -- ${{ matrix.roles }}

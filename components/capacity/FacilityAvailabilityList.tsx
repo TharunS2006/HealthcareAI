@@ -34,8 +34,11 @@ export default function FacilityAvailabilityList({ options, availabilityOf, sele
         return <p className="border border-brand-line bg-page px-4 py-3 text-ink-2">{emptyText ?? say('No other facility available.', 'कोई अन्य केंद्र उपलब्ध नहीं।', 'अन्य संस्था उपलब्ध नाही.')}</p>;
     }
 
+    // A choice in a form is a group of radio buttons, which holds no list items.
+    const List = onSelect ? 'div' : 'ul';
+    const Row = onSelect ? 'div' : 'li';
     return (
-        <ul className="border border-brand-line bg-page" role={onSelect ? 'radiogroup' : undefined} aria-label={onSelect && say('Facility to refer to', 'रेफर करने के लिए केंद्र', 'संदर्भासाठी संस्था')}>
+        <List className="border border-brand-line bg-page" role={onSelect ? 'radiogroup' : undefined} aria-label={onSelect && say('Facility to refer to', 'रेफर करने के लिए केंद्र', 'संदर्भासाठी संस्था')}>
             {options.map(({ facility, check, distanceKm }) => {
                 const at = availabilityOf(facility.id);
                 const missing = check.items.filter(i => i.state === 'SHORT').map(i => {
@@ -63,7 +66,7 @@ export default function FacilityAvailabilityList({ options, availabilityOf, sele
                     </span>
                 );
                 return (
-                    <li key={facility.id} className="border-b last:border-b-0">
+                    <Row key={facility.id} className="border-b last:border-b-0">
                         {onSelect ? (
                             <label className={`flex cursor-pointer items-start gap-3 px-3 py-2.5 ${selectedId === facility.id ? 'bg-brand-tint' : 'hover:bg-wash'}`}>
                                 <input type="radio" name={name} checked={selectedId === facility.id} onChange={() => onSelect(facility.id)} className="mt-1 h-[1.125rem] w-[1.125rem] shrink-0" />
@@ -75,9 +78,9 @@ export default function FacilityAvailabilityList({ options, availabilityOf, sele
                                 {onAction && actionLabel && <button type="button" onClick={() => onAction(facility.id)} className="btn btn-sm shrink-0">{actionLabel}</button>}
                             </div>
                         )}
-                    </li>
+                    </Row>
                 );
             })}
-        </ul>
+        </List>
     );
 }

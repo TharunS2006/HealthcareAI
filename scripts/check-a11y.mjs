@@ -30,17 +30,23 @@ const require = createRequire(import.meta.url);
 const AXE = await readFile(require.resolve('axe-core/axe.min.js'), 'utf8');
 const ROOT = new URL('../out/', import.meta.url).pathname;
 
+// Which screens the build has (lib/config/scope.ts). A closed one is the same page everywhere: /opd stands for all.
+const { scope } = JSON.parse(await readFile(new URL('../config/district.json', import.meta.url), 'utf8'));
+const FULL = (process.env.NEXT_PUBLIC_APP_SCOPE || scope) === 'FULL';
+const full = (...entries) => (FULL ? entries : []);
+
 const PAGES = {
-    visitor: ['/', '/services-info', '/facilities', '/emergency', '/login', '/staff/login', '/privacy', '/terms',
-        '/accessibility', '/rti', '/feedback', '/copyright', '/hyperlinking'],
+    visitor: ['/', ...full('/services-info', '/login'), '/facilities', '/emergency', '/staff/login', '/privacy', '/terms',
+        '/accessibility', '/rti', '/feedback', '/copyright', '/hyperlinking', '/reply'],
     'District Health Officer': [
-        ['/dashboard', 'Figures', 'High-risk patients', 'Devices', 'State figures'],
+        ['/dashboard', 'Figures', ...full('High-risk patients'), 'Devices', ...full('State figures')],
         ['/audit', 'Record access log'],
         ['/data', 'Pilot study'],
+        '/registers',
     ],
-    'Medical Officer': ['/referrals', '/incoming', '/opd', '/queue', '/medicine', '/diagnostics', '/appointments',
-        '/followup', '/facility-resources'],
-    'ANM / Nurse': ['/my-dashboard', '/teleconsult', '/record?id=p-gad-1001'],
+    'Medical Officer': ['/referrals', '/incoming', '/registers', '/opd',
+        ...full('/queue', '/medicine', '/diagnostics', '/appointments', '/followup', '/facility-resources')],
+    'ANM / Nurse': ['/my-dashboard', '/referrals?new=1', '/registers', '/emergency', ...full('/teleconsult'), '/record?id=p-gad-1001'],
     'Super Admin': [['/admin', 'Role permissions', 'Facilities'], '/demo/simulation'],
 };
 

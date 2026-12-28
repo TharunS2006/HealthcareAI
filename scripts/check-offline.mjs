@@ -28,7 +28,7 @@ const ROOT = new URL('../out/', import.meta.url).pathname;
 // The ANM's screens, and the public ones a citizen opens. The ANM is the user
 // most often without signal; /my-dashboard is where they land after signing in.
 const ROUTES = ['/my-dashboard', '/opd', '/followup', '/record', '/referrals', '/teleconsult', '/',
-    '/emergency', '/facilities', '/services-info', '/privacy'];
+    '/emergency', '/facilities', '/services-info', '/privacy', '/registers', '/reply'];
 
 const TYPES = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',

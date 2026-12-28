@@ -352,8 +352,8 @@ async function signInAs(role) {
 }
 
 if (await signInAs('ANM / Nurse')) {
-    await open('/opd');
-    await shot('opd');
+    await open('/referrals?new=1');
+    await shot('new-referral');
     await open('/my-dashboard');
     await shot('my-dashboard');
 }
