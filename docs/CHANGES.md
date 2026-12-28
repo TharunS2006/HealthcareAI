@@ -37,7 +37,7 @@ The team asked whether anyone could use NalamMesh in real life. The honest answe
 
 **What code cannot fix, and this does not:** no health worker has used it, no clinician has reviewed its rules or its Hindi and Marathi, the health department has not approved it, and it cannot supply a doctor, a bed or an ambulance. The next step is to ask five health workers, before adding anything.
 
-**Tests.** `npm run verify` has 68 suites; `verify:referral-outcome`, `verify:registers` and `verify:scope` are new. The browser checks run on the small app and on the full one.
+**Tests.** `npm run verify` has 68 suites; `verify:referral-outcome`, `verify:registers` and `verify:scope` are new. `check:slip-reply` is new: a nurse refers a patient, a phone with no account answers from the slip's QR code, and the nurse sees the answer, in real browsers with a relay. The browser checks run on the small app and on the full one.
 
 ## Update, 24 December 2026 — released under the Apache License 2.0
 

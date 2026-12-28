@@ -18,6 +18,7 @@
     "check:offline": "node scripts/check-offline.mjs",
     "check:app-shell": "node scripts/check-app-shell.mjs",
     "check:production": "node scripts/check-production-flow.mjs",
+    "check:slip-reply": "node scripts/check-slip-reply.mjs",
     "server": "tsx server/mesh-server.ts",
     "auth:keygen": "node scripts/generate-auth-keys.mjs",
     "verify:triage": "tsx scripts/verify-triage.mts",

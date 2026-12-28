@@ -137,6 +137,8 @@ jobs:
           - '"Super Admin"'
     env:
       NEXT_PUBLIC_APP_SCOPE: ${{ matrix.scope }}
+      # What a slip's QR code opens. No page is served there: check:slip-reply reads the code.
+      NEXT_PUBLIC_REPLY_URL: https://reply.example.org
     steps:
       - uses: actions/checkout@v4
 
@@ -155,11 +157,12 @@ jobs:
         run: npm run build
 
       # The job above has done this for the app with every screen.
-      - name: Accessibility and offline, referrals only
+      - name: Accessibility, offline and a hospital without the app, referrals only
         if: matrix.scope == 'REFERRALS' && matrix.roles == '"Super Admin"'
         run: |
           npm run check:a11y
           npm run check:offline
+          npm run check:slip-reply
 
       - name: Whole-app UI sweep
         run: npm run check:ui -- ${{ matrix.roles }}

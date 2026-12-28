@@ -428,6 +428,7 @@ npm run check:a11y     # axe-core WCAG 2.1 A/AA on every page and the records lo
 npm run check:offline  # install, publish a new version under an open tab, stop the server, open the ANM's screens from cache and the records with the PIN (after a build)
 npm run check:app-shell # the Android and iOS apps' web view, emulated: deep addresses, system bars, plugins (after a build)
 npm run check:ui       # every page in every role: every control clicked, hi/mr, 375px phone (after an evaluation build)
+npm run check:slip-reply # one referral to a hospital without the app and back, read from the slip's QR code (after a build with NEXT_PUBLIC_REPLY_URL)
 npm run check:production # production build + relay + district service: the first day's flow in a browser
 ```
 
