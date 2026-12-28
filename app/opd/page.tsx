@@ -45,7 +45,7 @@ import { applyReview, type TriageReview } from '@/lib/pilot/triageReview';
 import { nextTokenNumber } from '@/lib/queue/token';
 import { dangerSignsFor } from '@/lib/triage/dangerSigns';
 import { EMPTY_INTAKE, readIntake, type Avpu, type IntakeDraft, type Unmeasurable } from '@/lib/triage/intake';
-import { classifyTriage, type TriageResult } from '@/lib/triage/model';
+import { classifyTriage, type TriageResult } from '@/lib/triage/rules';
 import { consciousnessSeverity, pressureSeverity, severityOf } from '@/lib/triage/readings';
 import { recordNumber } from '@/lib/utils/recordNumber';
 import { useLanguageStore } from '@/stores/languageStore';
@@ -220,9 +220,9 @@ export default function OPDPage() {
         setReview(null);
         setBusy(true);
 
-        // A moment for the button to say so: classifying can hold the page.
+        // A moment for the button to say so: saving can hold the page.
         setTimeout(async () => {
-            const result = await classifyTriage(vitals);
+            const result = classifyTriage(vitals);
             const prefix = result.status === 'RED' ? 'EMG' : result.status === 'YELLOW' ? 'URG' : 'GEN';
             const queue = useQueueStore.getState().queue;
             const token = nextTokenNumber(queue, facility.id, prefix);

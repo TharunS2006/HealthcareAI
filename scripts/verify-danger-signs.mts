@@ -9,7 +9,7 @@
 const { assessDangerSigns, dangerSignsFor, findDangerSignsInText, reportsRecentDelivery } = await import('../lib/triage/dangerSigns');
 const { unrecognisedComplaint } = await import('../lib/triage/complaint');
 const { triageReasons } = await import('../lib/triage/words');
-const { classifyByRules, classifyTriage } = await import('../lib/triage/model');
+const { classifyTriage } = await import('../lib/triage/rules');
 
 const PREG = { pregnant: true, child: false };
 const CHILD = { pregnant: false, child: true };
@@ -270,20 +270,19 @@ const triageCases: Array<[string, any, 'RED' | 'YELLOW' | 'GREEN']> = [
     ['delivered, ticked heavy bleeding', { ...normal, recentDelivery: true, injuryType: '', dangerSigns: ['POSTPARTUM_BLEEDING'] }, 'RED'],
 ];
 for (const [name, v, want] of triageCases) {
-    const rules = classifyByRules(v).status;
-    const app = (await classifyTriage(v)).status;
-    if (rules === want && app === want) pass++;
-    else failures.push(`${name}: expected ${want}, rules ${rules}, app ${app}`);
+    const got = classifyTriage(v).status;
+    if (got === want) pass++;
+    else failures.push(`${name}: expected ${want}, got ${got}`);
 }
 
 // The slip says which words it did not know, in each language, and never a flag's name.
 const unknown = { ...normal, injuryType: 'cough, डोळ्याने दिसत नाही' };
-const unknownFlags = classifyByRules(unknown).flagsDetected;
+const unknownFlags = classifyTriage(unknown).flagsDetected;
 for (const language of ['en', 'hi', 'mr'] as const) {
     const lines = triageReasons(unknown, unknownFlags, language).join(' ');
     check(`the slip quotes the unknown words (${language})`, lines.includes('डोळ्याने दिसत नाही') && !/[A-Z]+_[A-Z]+/.test(lines), lines);
     const fever = { ...normal, recentDelivery: true, temperature: 101, injuryType: '' };
-    const feverLines = triageReasons(fever, classifyByRules(fever).flagsDetected, language).join(' ');
+    const feverLines = triageReasons(fever, classifyTriage(fever).flagsDetected, language).join(' ');
     check(`a fever after delivery is explained (${language})`, feverLines.includes('101') && !/[A-Z]+_[A-Z]+/.test(feverLines), feverLines);
 }
 

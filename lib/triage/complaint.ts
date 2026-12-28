@@ -9,7 +9,7 @@
  * errand ("BP check"), or a danger sign that triage has already found or seen
  * denied. The first part that is none of these is given back as it was
  * written, and triage then rates the patient at least YELLOW
- * (COMPLAINT_NOT_RECOGNISED in ./model.ts).
+ * (COMPLAINT_NOT_RECOGNISED in ./rules.ts).
  *
  * Asking about a harmless complaint costs a minute, so the lists are short on
  * purpose and err that way. They need a clinician's and a native speaker's

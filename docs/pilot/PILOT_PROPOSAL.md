@@ -24,7 +24,7 @@ We are **not** asking for a district-wide rollout. Whether NalamMesh goes furthe
 An independent review of the earlier proposal (a district-wide rollout next year) found it premature, for reasons the team accepts:
 
 - The project's own readiness document says the software is *ready for a supervised pilot but not cleared for real patients* (`docs/PRODUCTION_READINESS.md`).
-- The triage model has only ever seen synthetic data. Its thresholds have not been reviewed by a clinical committee, and it has not been validated on real patients.
+- The triage rules' thresholds have not been reviewed by a clinical committee, and they have not been validated on real patients.
 - Nobody owned it: there was no sponsor, budget, operator or licence.
 
 A pilot on one chain answers the first two with real numbers and settles the third before anything grows.

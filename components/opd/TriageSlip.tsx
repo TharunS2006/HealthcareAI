@@ -21,7 +21,7 @@ import { levelWord } from '@/components/ui/Tag';
 import { downloadFHIRRecord } from '@/lib/fhir';
 import { useSay } from '@/lib/hooks/useSay';
 import type { TriageReview } from '@/lib/pilot/triageReview';
-import type { TriageResult } from '@/lib/triage/model';
+import type { TriageResult } from '@/lib/triage/rules';
 import { triageAction, triageReasons } from '@/lib/triage/words';
 import { centreLabel } from '@/lib/utils/facilityName';
 import { useLanguageStore } from '@/stores/languageStore';
@@ -78,23 +78,6 @@ export default function TriageSlip({ result, token, patient, facility, referral:
         </>
     );
 
-    const check = result.modelCheck;
-    const secondOpinion = !check.ran
-        ? check.reason === 'NOT_FOR_CHILDREN'
-            ? say('On-device model: not used for patients under 18.', 'डिवाइस मॉडल: 18 वर्ष से कम आयु के मरीज़ों के लिए लागू नहीं।', 'उपकरणावरील मॉडेल: 18 वर्षांखालील रुग्णांसाठी लागू नाही.')
-            : check.reason === 'INCOMPLETE_VITALS'
-              ? say('On-device model: not used, because a vital sign could not be measured.', 'डिवाइस मॉडल: एक माप नहीं लिया जा सका, इसलिए उपयोग नहीं हुआ।', 'उपकरणावरील मॉडेल: एक मोजमाप घेता आले नाही, म्हणून वापरले नाही.')
-              : say('On-device model: not available on this device.', 'डिवाइस मॉडल: इस डिवाइस पर उपलब्ध नहीं।', 'उपकरणावरील मॉडेल: या उपकरणावर उपलब्ध नाही.')
-        : check.agreement === 'AGREES'
-          ? say('On-device model: same level.', 'डिवाइस मॉडल: यही स्तर।', 'उपकरणावरील मॉडेल: हाच स्तर.')
-          : check.agreement === 'HIGHER'
-            ? say(
-                'On-device model: more urgent. Review by the Medical Officer advised. The level has not been changed.',
-                'डिवाइस मॉडल: अधिक गंभीर। चिकित्सा अधिकारी दोबारा जाँच करें। स्तर नहीं बदला गया है।',
-                'उपकरणावरील मॉडेल: अधिक गंभीर. वैद्यकीय अधिकाऱ्यांनी पुन्हा तपासावे. स्तर बदललेला नाही.'
-            )
-            : say('On-device model: less urgent. The rules prevail.', 'डिवाइस मॉडल: कम गंभीर। नियम मान्य होंगे।', 'उपकरणावरील मॉडेल: कमी गंभीर. नियम ग्राह्य धरले जातात.');
-
     const record = async (level: TriageStatus) => {
         setSaving(true);
         await onReview(level);
@@ -147,7 +130,6 @@ export default function TriageSlip({ result, token, patient, facility, referral:
                 </ul>
                 <p className="mt-4 max-w-text border-t border-line pt-3 text-sm text-ink-2">
                     {say('Basis: IPHS danger-sign rules.', 'आधार: IPHS ख़तरे के संकेत नियम।', 'आधार: IPHS धोक्याच्या लक्षणांचे नियम.')}{' '}
-                    <span className={check.ran && check.agreement === 'HIGHER' ? 'font-semibold text-ink' : ''}>{secondOpinion}</span>{' '}
                     {say(
                         'Decision support only, not a diagnosis. The clinician decides.',
                         'केवल निर्णय में सहायता, निदान नहीं। निर्णय चिकित्सक का है।',

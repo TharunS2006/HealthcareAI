@@ -1,6 +1,6 @@
 /**
  * The limits a reading is judged against, and what a missing one means. One
- * place, so that the triage rules (lib/triage/model.ts), the registration form,
+ * place, so that the triage rules (lib/triage/rules.ts), the registration form,
  * a patient's record and the pre-arrival board all mark the same numbers.
  */
 
@@ -10,7 +10,7 @@ import type { Vitals } from '@/types/patient';
  * Pulse, breathing and blood-pressure limits for the patient's age.
  *
  *   under five   WHO/IMNCI fast breathing and PALS limits (assessChildVitals
- *                in lib/triage/model.ts).
+ *                in lib/triage/rules.ts).
  *   5-12 years   pulse > 120 caution, > 140 or < 60 critical; breathing >= 30
  *                caution, >= 40 or <= 10 critical; systolic below 70 + 2 x age
  *                (below 90 from ten years) critical: PALS hypotension; blood

@@ -29,7 +29,7 @@ The district record service holds identified patient records, so it runs only on
 ## Stack
 
 - **Next.js 15** (App Router, static export) + React 19 + TypeScript
-- **Triage** — the IPHS danger-sign rules decide RED / YELLOW / GREEN (`lib/triage/model.ts`), from the vitals, danger signs ticked on the form, and danger signs reported in the complaint in English, Hindi or Marathi, with plain negations ("no bleeding", "रक्तस्त्राव नाही") ignored (`lib/triage/dangerSigns.ts`). Children are judged against limits for their age (IMNCI fast breathing, age pulse and blood-pressure ranges). A small **TensorFlow.js** network, trained on-device from rule-labelled synthetic data, gives an adult patient a second opinion that is shown beside the verdict and never changes it: measured against the rules it only ever over-triaged, so it can only ask the Medical Officer for a second look. No confidence percentage is shown — a rule is not a probability.
+- **Triage** — the IPHS danger-sign rules decide RED / YELLOW / GREEN (`lib/triage/rules.ts`), from the vitals, danger signs ticked on the form, and danger signs reported in the complaint in English, Hindi or Marathi, with plain negations ("no bleeding", "रक्तस्त्राव नाही") ignored (`lib/triage/dangerSigns.ts`). Children are judged against limits for their age (IMNCI fast breathing, age pulse and blood-pressure ranges). There is no AI in triage: a small neural network that used to run beside the rules was trained on made-up data and never changed a result, so it was removed. No confidence percentage is shown — a rule is not a probability.
 - **IndexedDB** (`idb`) — offline-first patient/queue/referral/inventory storage (`lib/db.ts`)
 - **Zustand** — app state (`stores/`)
 - **Socket.io** — optional real-time mesh relay between facilities (`server/mesh-server.ts`, `lib/socket.ts`); signs staff in and holds the staff directory; the app runs fully standalone without it
@@ -413,7 +413,7 @@ production mode, so run it after the others.
 ```bash
 npm run build          # production static export (output: 'export', writes to out/)
 npm run lint            # eslint
-npm run verify:triage   # scripts/verify-triage.mts — sanity-checks the triage model's decisions
+npm run verify:triage   # scripts/verify-triage.mts — checks the triage rules' decisions
 npm run verify:danger-signs # danger signs found when ticked or reported in English, Hindi or Marathi; plain negations ignored
 npm run verify:metrics  # facility scorecards and travel burden avoided, against hand-computed values
 npm run verify:services # patient entitlements and service information
@@ -489,7 +489,7 @@ npm run cap:open:ios    # open the iOS project in Xcode
 
 | Route | Module |
 |---|---|
-| `/opd` | OPD registration — registration and triage (voice intake in English/Hindi/Marathi, danger-sign checklist, rule-based acuity with an on-device model's second opinion, OPD token) |
+| `/opd` | OPD registration — registration and triage (voice intake in English/Hindi/Marathi, danger-sign checklist, rule-based acuity, OPD token) |
 | `/dashboard` | District command centre — referrals that need action, bed position, the district's figures, high-risk patients, devices, state figures |
 | `/referrals` | Referral register — sent and received, with 108/102 ambulance details |
 | `/queue` | OPD queue, with a screen to show in the waiting room |
@@ -511,7 +511,7 @@ npm run cap:open:ios    # open the iOS project in Xcode
 
 ## Notes for contributors
 
-- The triage model (`lib/triage/model.ts`) is heavily commented on its own invariants (seeded determinism, clinical-override-outranks-network, timeout/fallback behavior) — read the file header before changing it.
+- Triage is fixed rules (`lib/triage/rules.ts`) — read the file header before changing it.
 - `lib/socket.ts` reports real connection state (`CONNECTING` / `ONLINE` / `STANDALONE`); never hardcode a "connected" badge in a new page — use `lib/hooks/useMeshStatus.ts`.
 - Colours, type sizes and spacing come from `tailwind.config.ts` and `app/globals.css`, which replace Tailwind's own: a stock class such as `bg-slate-100` does nothing. Red, yellow and green mean triage priority (red also danger), and nothing else. Use the parts in `components/ui/` before drawing a new one.
 - Every sentence on screen is written in English, Hindi and Marathi, side by side: `say('Save', 'सहेजें', 'जतन करा')` from `lib/hooks/useSay.ts`. Times, dates and facility names come from `lib/utils/time.ts` and `lib/data/levels.ts`.

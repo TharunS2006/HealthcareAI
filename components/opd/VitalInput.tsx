@@ -1,7 +1,7 @@
 /**
  * One vital sign, typed exactly as read off the instrument. Empty means not
  * measured: it is never replaced by a normal value. The words under it repeat
- * what the triage rules will make of the number (lib/triage/model.ts). Under an
+ * what the triage rules will make of the number (lib/triage/rules.ts). Under an
  * empty one that needs equipment is a box for "could not be measured".
  */
 

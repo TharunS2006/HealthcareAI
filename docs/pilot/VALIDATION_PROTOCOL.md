@@ -38,7 +38,7 @@ A prospective observational study. NalamMesh is used as it would be in service. 
 | Escalations | Emergency referrals escalated to the DHO for being unacknowledged | `escalated` |
 | Consent completeness | Non-emergency registrations with consent recorded (not pending) | patient record `dataConsent` |
 
-Subgroups: pregnant women (`pregnant`), children (`age_band` 0-4 and 5-17), and how the tool decided (`tool_decision_source`: model, danger-sign override, or rules alone).
+Subgroups: pregnant women (`pregnant`), children (`age_band` 0-4 and 5-17).
 
 ## 5. Sample size
 
@@ -76,7 +76,7 @@ How many triages that takes depends on how many patients are RED, which nobody h
 
 ## Appendix — the danger-sign rules the committee reviews
 
-From `assessClinically()` in `lib/triage/model.ts`. Any RED-level flag makes the result RED whatever the model says. Any caution flag makes a GREEN result YELLOW (with the model, and with the rules alone); it never lowers a result. Units as recorded on the form.
+From `assessClinically()` in `lib/triage/rules.ts`. Any RED-level flag makes the result RED. Any caution flag makes a GREEN result YELLOW; it never lowers a result. Units as recorded on the form.
 
 | Flag | Rule | Level |
 |---|---|---|
@@ -101,7 +101,7 @@ From `assessClinically()` in `lib/triage/model.ts`. Any RED-level flag makes the
 | CONSCIOUSNESS_ALTERED | AVPU: responds to voice only | caution |
 
 **Also for the committee:**
-- The limits in the table are an adult's. Pulse, breathing rate and blood pressure are judged by age for children (`vitalLimits` in `lib/triage/readings.ts`, `assessChildVitals` in `lib/triage/model.ts`).
+- The limits in the table are an adult's. Pulse, breathing rate and blood pressure are judged by age for children (`vitalLimits` in `lib/triage/readings.ts`, `assessChildVitals` in `lib/triage/rules.ts`).
 - The danger signs, each with its box on the form and its phrases in English, Hindi and Marathi, are in `lib/triage/dangerSigns.ts`. All are RED except swelling of the face or hands in pregnancy, which is a caution. A clinician who speaks Hindi and Marathi should review the phrases.
 - A part of the complaint that is neither an everyday symptom nor a danger sign makes the result at least YELLOW (`lib/triage/complaint.ts`). The committee should review its list of everyday symptoms: it decides what may be GREEN.
 - A reading that is not taken raises no flag of its own, but SpO₂, pulse, breathing rate, or blood pressure from age five, not taken makes the result at least YELLOW. The OPD form requires some readings and lets others be marked not measured (`lib/triage/intake.ts`), so the committee should decide which readings must be mandatory.

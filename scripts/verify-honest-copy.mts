@@ -126,12 +126,12 @@ check('…and the list above names only links that are still there', gone.length
 console.log('\n3. TRIAGE ACTION');
 // ---------------------------------------------------------------------------
 {
-    const { classifyByRules } = await import('../lib/triage/model');
+    const { classifyTriage } = await import('../lib/triage/rules');
     const { requirementsFor } = await import('../lib/capacity/requirements');
     const healthy = { spo2: 98, heartRate: 76, bloodPressure: { systolic: 118, diastolic: 76 }, temperature: 98.4, respiratoryRate: 16, bloodGlucose: 95, consciousness: 'ALERT' as const, injuryType: 'routine check-up' };
-    const maternal = classifyByRules({ ...healthy, isPregnant: true, bloodPressure: { systolic: 168, diastolic: 112 }, injuryType: 'severe headache' });
-    const child = classifyByRules({ ...healthy, childAgeMonths: 18, spo2: 89 });
-    const adult = classifyByRules({ ...healthy, spo2: 84 });
+    const maternal = classifyTriage({ ...healthy, isPregnant: true, bloodPressure: { systolic: 168, diastolic: 112 }, injuryType: 'severe headache' });
+    const child = classifyTriage({ ...healthy, childAgeMonths: 18, spo2: 89 });
+    const adult = classifyTriage({ ...healthy, spo2: 84 });
     check('fixtures are RED maternal, child and adult cases', maternal.status === 'RED' && child.status === 'RED' && adult.status === 'RED', [maternal, child, adult].map(r => r.status).join(','));
     check('maternal RED: "Call 102 for an ambulance now", not a dispatch', maternal.recommendedAction.startsWith('Call 102 for an ambulance now.'), maternal.recommendedAction);
     check('child RED: "Call 108 for an ambulance now"', child.recommendedAction.startsWith('Call 108 for an ambulance now.'), child.recommendedAction);

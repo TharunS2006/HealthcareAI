@@ -14,7 +14,7 @@
  */
 
 import type { Patient, TriagePriority, TriageStatus } from '@/types/patient';
-import type { TriageDecisionSource } from '@/lib/triage/model';
+import type { TriageDecisionSource } from '@/lib/triage/rules';
 import type { StaffRole } from '@/lib/auth/permissions';
 
 export interface TriageReview {
