@@ -19,6 +19,7 @@
  *                 a schedule when no device is open
  *   7. FACILITY   the relay on a facility's server runs it from the start
  *   8. DEVICE     a device shares only the clock steps of its own facility's referrals
+ *   9. BAD RECORD one referral that cannot be read does not stop the alarms of the others
  */
 
 import 'fake-indexeddb/auto';
@@ -329,6 +330,7 @@ print('\n8. DEVICE');
     const { useAuthStore } = await import('../stores/authStore');
     // What the device sends to the relay, by referral.
     const offered: string[] = [];
+    const realFetch = globalThis.fetch;
     globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
         if (String(url).includes('/api/referrals/publish')) offered.push((JSON.parse(String(init?.body)) as { referral: ReferralRecord }).referral.id);
         return new Response('{"ok":true}', { status: 200 });
@@ -344,6 +346,37 @@ print('\n8. DEVICE');
     check('the device keeps its own clock on everything it holds', changed === 2 && useReferralStore.getState().referrals.every(r => escalations(r).length === 1), String(changed));
     check('it shares the step of its own facility\'s referral', offered.includes('REF-60'), offered.join());
     check('it does not offer one between two other facilities, which the relay refuses with an error on screen', !offered.includes('REF-61'), offered.join());
+    globalThis.fetch = realFetch;
+}
+
+print('\n9. BAD RECORD');
+{
+    const logged: string[] = [];
+    const s = await start({ clockOnRequests: true, log: (message, data) => logged.push(`${message} ${JSON.stringify(data ?? {})}`) });
+    const anm = await s.login(ANM);
+    const offer = (ref: object) => s.call('/api/referrals/publish', anm, { referral: ref, notifications: [] });
+    const numbered = await offer({ ...emergency('REF-70', 1), fromFacilityName: 7 });
+    check('a referral whose facility name is not text is refused, and the reason says which field', numbered.status === 400 && /fromFacilityName/.test(String(numbered.body.error)), JSON.stringify(numbered));
+    const undated = await offer({ ...emergency('REF-71', 1), referredAt: 'soon' });
+    check('…so is one whose date is not a date (it used to read as "no network")', undated.status === 400 && /referredAt/.test(String(undated.body.error)), JSON.stringify(undated));
+    check('a sound one is taken', (await offer(emergency('REF-72', 1))).status < 300);
+
+    // Two that an earlier relay took, and one real emergency behind them.
+    await s.hold({ ...emergency('REF-73', 12), fromFacilityName: 7 as never }, 12);
+    await s.hold({ ...emergency('REF-74', 12), referredAt: 'soon' }, 12);
+    await s.hold(emergency('REF-75', 12), 12);
+    await s.relay.runClock(NOW).catch(() => undefined);
+    check('with two bad referrals in the store, a real emergency is still escalated', escalations(await s.held('REF-75')).length === 1);
+    check('…and so is the one with only a bad name', escalations(await s.held('REF-73')).length === 1);
+    check('the one that cannot be read is named in the log', logged.some(l => l.includes('REF-74')), logged.slice(-3).join(' | '));
+    const news = await s.call('/api/referrals/since/0', await s.login(MO));
+    check('a hosted relay still answers the hospital\'s device', news.status === 200 && ((news.body.referrals ?? []) as { referral: ReferralRecord }[]).some(e => e.referral.id === 'REF-75'), `${news.status} ${String(news.body.error ?? '')}`);
+    await s.stop();
+
+    const { useReferralStore } = await import('../stores/referralStore');
+    useReferralStore.setState({ referrals: [{ ...emergency('REF-76', 12), timeline: undefined as never }, emergency('REF-77', 12)], notifications: [], loaded: true });
+    await useReferralStore.getState().sweep(NOW).catch(() => 0);
+    check('an open app also goes on to the next referral', escalations(useReferralStore.getState().referrals.find(r => r.id === 'REF-77')).length === 1);
 }
 
 print(failures ? `\n${failures} FAILED` : '\nAll escalation checks passed.');

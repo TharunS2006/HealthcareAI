@@ -98,6 +98,18 @@ function nextText({ referral: ref, alert }: CachedReferral, now: number): Referr
 export function createClock({ store, directory, phoneOf, changed, alerts, neverText, log }: ClockOptions) {
     const textFor = (entry: CachedReferral, now: number) => (alerts && !neverText(entry.referral.id) ? nextText(entry, now) : null);
 
+    const failed = (id: string, error: unknown) => log('The referral clock failed on one referral; it runs again', { id, error: error instanceof Error ? error.message : String(error) });
+
+    /** Whether anything is due. A referral that cannot be read is logged and left: the others must still be escalated. */
+    function isDue(entry: CachedReferral, now: number): boolean {
+        try {
+            return advance(entry, now, []).entry !== entry || Boolean(textFor(entry, now));
+        } catch (error) {
+            failed(entry.referral.id, error);
+            return false;
+        }
+    }
+
     /** Send a claimed text, then record what became of it. */
     async function text(entry: CachedReferral, claim: ReferralAlert, now: number): Promise<void> {
         const { referral: ref } = entry;
@@ -123,7 +135,7 @@ export function createClock({ store, directory, phoneOf, changed, alerts, neverT
     async function run(now = Date.now(), listed?: readonly CachedReferral[]): Promise<number> {
         let count = 0;
         const texts: Promise<void>[] = [];
-        for (const { referral: { id } } of (listed ?? await store.listReferrals()).filter(e => advance(e, now, []).entry !== e || textFor(e, now))) {
+        for (const { referral: { id } } of (listed ?? await store.listReferrals()).filter(e => isDue(e, now))) {
             try {
                 // Read again under the lock: an answer may have come meanwhile,
                 // or another server may be running the same clock.
@@ -142,7 +154,7 @@ export function createClock({ store, directory, phoneOf, changed, alerts, neverT
                     if (claim) texts.push(text(entry, claim, now));
                 });
             } catch (error) {
-                log('The referral clock failed on one referral; it runs again', { id, error: error instanceof Error ? error.message : String(error) });
+                failed(id, error);
             }
         }
         for (const result of await Promise.allSettled(texts)) {
