@@ -1,20 +1,35 @@
 /**
  * What the reader sees when a screen throws: that it stopped, that saved work
  * is safe, and the two ways on. The error itself goes to the console only.
+ *
+ * Each page has its own (PageBoundary), so that the menus, Help, the referral
+ * alerts and the uploads go on, and opening another page leaves the error behind.
  */
 
 'use client';
 
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { usePathname } from 'next/navigation';
 import { Page } from '@/components/ui/Page';
 import { sayNow } from '@/lib/hooks/useSay';
 import { logger } from '@/lib/logger';
 
-export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
-    state = { error: null as Error | null };
+type Props = { children: ReactNode; path?: string | null };
+type State = { error: Error | null; path?: string | null };
+
+export function PageBoundary({ children }: { children: ReactNode }) {
+    return <ErrorBoundary path={usePathname()}>{children}</ErrorBoundary>;
+}
+
+export class ErrorBoundary extends Component<Props, State> {
+    state: State = { error: null, path: this.props.path };
 
     static getDerivedStateFromError(error: Error) {
         return { error };
+    }
+
+    static getDerivedStateFromProps({ path }: Props, state: State): State | null {
+        return path === state.path ? null : { error: null, path };
     }
 
     componentDidCatch(error: Error, info: ErrorInfo): void {

@@ -28,7 +28,7 @@ import SessionLock from "@/components/auth/SessionLock";
 import ReferralRuntime from "@/components/referrals/ReferralRuntime";
 import NativeDeepLink from "@/components/shared/NativeDeepLink";
 import NativeApp from "@/components/shared/NativeApp";
-import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
+import { ErrorBoundary, PageBoundary } from "@/components/shared/ErrorBoundary";
 import { Toaster } from 'react-hot-toast';
 import { contentSecurityPolicy } from "@/lib/security/csp";
 import { OPEN_AT_SCRIPT } from "@/lib/native/openAt";
@@ -106,8 +106,10 @@ export default function RootLayout({
                         notification toasts: background only. */}
                     <ReferralRuntime />
                     <AppFrame>
-                        {/* Every page passes this gate; the rules are in lib/auth/permissions.ts. */}
-                        <RouteGuard>{children}</RouteGuard>
+                        <PageBoundary>
+                            {/* Every page passes this gate; the rules are in lib/auth/permissions.ts. */}
+                            <RouteGuard>{children}</RouteGuard>
+                        </PageBoundary>
                     </AppFrame>
                     {/* Registers the service worker (offline app shell) and offers to install. */}
                     <PWAInstall />
