@@ -532,7 +532,15 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
 
         sweep: async (now = Date.now(), options) => {
             const pool = options?.onlyIds ? get().referrals.filter(r => options.onlyIds!.includes(r.id)) : get().referrals;
-            const updates = wf.sweepReferrals(pool, now, directory(), options?.timing ?? REFERRAL_TIMING, options?.note);
+            // One at a time: a record that cannot be read must not keep the others from being escalated.
+            const updates = pool.flatMap(ref => {
+                try {
+                    return wf.sweepReferrals([ref], now, directory(), options?.timing ?? REFERRAL_TIMING, options?.note);
+                } catch (error) {
+                    console.error('The referral clock could not read one referral:', ref.id, error);
+                    return [];
+                }
+            });
             for (const u of updates) {
                 try {
                     await persist(u.referral, u.notifications);

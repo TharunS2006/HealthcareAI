@@ -41,6 +41,7 @@ import type { FacilityResources, MaintenanceTicket } from '../../types/resources
 import { ADDRESS_WINDOW_SECONDS, authKeyMaterial, bearer, DAILY_WINDOW_SECONDS, LOCKOUT_SECONDS, MAX_ADDRESS_FAILURES, MAX_DAILY_PIN_FAILURES, MAX_PIN_FAILURES, signToken, TOKEN_TTL_SECONDS, verifyToken, type AuthKey } from './auth';
 import { describeOrigins, originAllowed, type OriginPolicy } from './origins';
 import { CLOCK_TOLERANCE_MS, patientProblem } from './patientShape';
+import { referralProblem } from './referralShape';
 import type { CachedPatient, CachedReferral, RelayStore } from './store';
 import { AbdmError, normaliseAbhaNumber, type createAbdmClient } from './abha';
 import { BhashiniError, isBhashiniLanguage, type createBhashiniClient } from './bhashini';
@@ -538,6 +539,8 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, a
         if (!incoming || typeof incoming.id !== 'string' || !Array.isArray(incoming.timeline)) {
             return { ok: false, status: 400, reason: 'Body must carry a referral with an id and a timeline' };
         }
+        const shape = referralProblem(incoming);
+        if (shape) return { ok: false, status: 400, reason: shape };
         return store.withLock(`referral:${incoming.id}`, async () => {
             let known = await store.getReferral(incoming.id);
             let normalized = normalizeReferral(incoming);
