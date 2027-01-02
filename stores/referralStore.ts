@@ -562,7 +562,9 @@ export const useReferralStore = create<ReferralStore>((set, get) => {
             }
             const startedAt = Date.now();
             // Referrals with a retry of their own in flight are that retry's job.
-            const pending = get().referrals.filter(r => !deferred.has(r.id) && (r.status === 'CREATED' || Date.parse(r.updatedAt) > pushedAt));
+            const pending = get().referrals
+                .filter(r => !deferred.has(r.id) && (r.status === 'CREATED' || Date.parse(r.updatedAt) > pushedAt))
+                .sort((a, b) => Number(b.priority === 'EMERGENCY') - Number(a.priority === 'EMERGENCY'));
             let complete = true;
             for (const ref of pending) {
                 const outcome = await publishReferral(ref, [], null);
