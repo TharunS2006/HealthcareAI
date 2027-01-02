@@ -17,6 +17,7 @@
     "check:a11y": "node scripts/check-a11y.mjs",
     "check:offline": "node scripts/check-offline.mjs",
     "check:app-shell": "node scripts/check-app-shell.mjs",
+    "check:screens": "node scripts/check-screens.mjs",
     "check:production": "node scripts/check-production-flow.mjs",
     "server": "tsx server/mesh-server.ts",
     "auth:keygen": "node scripts/generate-auth-keys.mjs",
