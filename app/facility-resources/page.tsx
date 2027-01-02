@@ -37,6 +37,8 @@ import { useResourceStore } from '@/stores/resourceStore';
 import { EQUIPMENT_KINDS, SPECIALTIES, WARD_TYPES, type EquipmentKind, type FacilityResources, type MaintenanceTicket, type WardType } from '@/types/resources';
 
 const report = (e: unknown) => toast.error(e instanceof Error ? e.message : String(e));
+/** An empty box is no number, which the store refuses. Number('') would be 0: beds nobody is in. */
+const bedCount = (text: string) => (text.trim() ? Number(text) : NaN);
 
 type FaultDraft = { target: 'BEDS' | 'EQUIPMENT'; ward: WardType; equipment: EquipmentKind; units: string; severity: MaintenanceTicket['severity']; description: string; date: string };
 
@@ -97,7 +99,7 @@ export default function FacilityResourcesPage() {
     const saveWards = async () => {
         try {
             for (const [ward, draft] of Object.entries(wardDraft) as [WardType, { total: string; occupied: string }][]) {
-                await store.updateWard(facilityId, ward, { total: Number(draft.total), occupied: Number(draft.occupied) }, session);
+                await store.updateWard(facilityId, ward, { total: bedCount(draft.total), occupied: bedCount(draft.occupied) }, session);
                 setWardDraft(d => {
                     const next = { ...d };
                     delete next[ward];
