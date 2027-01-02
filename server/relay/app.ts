@@ -1241,7 +1241,8 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, a
 
     function attachSockets(server: SocketIO): void {
         server.on('connection', socket => {
-            // A failed store call inside a handler must not become an unhandled rejection.
+            // A failed store call inside a handler, or a reply that is not a function,
+            // must not become an unhandled rejection: that ends the whole relay.
             const safely = <A extends unknown[]>(fn: (...args: A) => Promise<unknown>) => (...args: A) => {
                 fn(...args).catch((error: unknown) => {
                     log('Socket handler failed', { error: error instanceof Error ? error.message : String(error) });
@@ -1257,11 +1258,19 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, a
             // an event sent right behind session:identify — the catch-up a device
             // asks for the moment someone signs in — is answered for the user who
             // just identified, not for the signed-out socket of a moment before.
-            let ready = authenticate((socket.handshake.auth as { token?: unknown } | undefined)?.token);
-            const who = async () => { await ready; return (socket.data.identity as Identity | null | undefined) ?? null; };
+            let token = (socket.handshake.auth as { token?: unknown } | undefined)?.token;
+            let ready = authenticate(token);
+            // Fails while the store is out of reach. Whoever waits for it is told, and the
+            // next event asks again. With nobody waiting it must not end the process.
+            ready.catch(() => undefined);
+            const who = async () => {
+                await ready.catch(() => (ready = authenticate(token)));
+                return (socket.data.identity as Identity | null | undefined) ?? null;
+            };
 
             socket.on('session:identify', (raw: { token?: unknown } | null) => {
-                ready = authenticate(raw?.token);
+                token = raw?.token;
+                ready = authenticate(token);
                 ready.catch(() => undefined);
             });
 
@@ -1291,7 +1300,7 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, a
             // `signIn`: refused because the session is not accepted (HTTP's 401), so
             // the device asks for the PIN rather than reporting a role refusal.
             const guarded = <T,>(event: string, run: (body: unknown, me: Identity | null) => Promise<Result<T>>, broadcast: string, shape: (v: T) => object) => {
-                socket.on(event, async (body: unknown, ack?: (reply: { ok: boolean; reason?: string; signIn?: boolean }) => void) => {
+                socket.on(event, safely(async (body: unknown, ack?: (reply: { ok: boolean; reason?: string; signIn?: boolean }) => void) => {
                     const result = await run(body, await who());
                     if (!result.ok) {
                         log(`${event} refused`, { reason: result.reason });
@@ -1299,11 +1308,11 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, a
                     }
                     emitSignedIn(broadcast, shape(result.value), socket.id);
                     ack?.({ ok: true });
-                });
+                }));
             };
             guarded('resources:publish', publishResources, 'resources:update', resources => ({ resources }));
             guarded('ticket:publish', publishTicket, 'ticket:update', ticket => ({ ticket }));
-            socket.on('user:publish', async (body: unknown, ack?: (reply: { ok: boolean; reason?: string; signIn?: boolean }) => void) => {
+            socket.on('user:publish', safely(async (body: unknown, ack?: (reply: { ok: boolean; reason?: string; signIn?: boolean }) => void) => {
                 const result = await publishUser(body, await who());
                 if (!result.ok) {
                     log('user:publish refused', { reason: result.reason });
@@ -1311,7 +1320,7 @@ export function createRelay({ store, secret, io, abdm = null, bhashini = null, a
                 }
                 emitUser(result.value, socket);
                 ack?.({ ok: true });
-            });
+            }));
             // Wrapped: a busy store lock throws, and the sender must hear "not taken".
             socket.on('facility:publish', safely(async (body: unknown, ack?: (reply: { ok: boolean; reason?: string; signIn?: boolean; facility?: Facility }) => void) => {
                 const result = await publishFacility(body, await who());
