@@ -16,7 +16,9 @@
  *      expecting. Only a record the server permanently refuses leaves the queue,
  *      and that is surfaced to the worker rather than logged and forgotten.
  *   3. It cannot reorder history. Items upload oldest-change-first, one at a
- *      time, because the server resolves conflicts last-write-wins.
+ *      time, because the server resolves conflicts last-write-wins. An emergency
+ *      referral and its patient go before all others: each record has only its
+ *      latest change queued, so no older copy can follow a newer one.
  *   4. It cannot drop a change made while an upload was on its way. A queued
  *      item is settled — removed once uploaded, or its retry count stored —
  *      only while it is still the change that was sent (db.settleSyncItem).
@@ -324,19 +326,27 @@ function upload(item: SyncQueueItem, changeTime: string): Promise<UploadOutcome>
     return uploadPatientRecord(item.data as Patient, changeTime);
 }
 
+/** Emergency referrals and their patients first; the rest in the order they came. */
+function emergenciesFirst(items: SyncQueueItem[]): SyncQueueItem[] {
+    const isEmergency = (i: SyncQueueItem) => i.entityType === 'REFERRAL' && (i.data as ReferralRecord).priority === 'EMERGENCY';
+    const patients = new Set(items.filter(isEmergency).map(i => i.patientId));
+    const first = (i: SyncQueueItem) => isEmergency(i) || (i.entityType === 'PATIENT' && patients.has(i.patientId));
+    return [...items.filter(first), ...items.filter(i => !first(i))];
+}
+
 let flushing = false;
 /**
  * Set when a flush is asked for while one is running. That pass listed what was
  * due when it began, so a record queued since — an emergency referral queued a
- * moment after its patient — is not in it, and would otherwise wait for the
- * minute sweep: a minute the receiving team would not have to prepare.
+ * moment after its patient — is not in it: the pass ends after the record on
+ * its way, and a new one starts with the emergency.
  */
 let flushAgain = false;
 
 /**
  * Push everything due up to the cloud. Safe to call at any time, from anywhere:
  * it returns immediately when offline or on any error; called while a pass is
- * running, it returns at once and that pass runs again when it ends.
+ * running, it returns at once and that pass starts again after the record on its way.
  *
  * Resolves to the number of records that reached the cloud in this pass.
  */
@@ -364,7 +374,8 @@ export async function flushOutbox(): Promise<number> {
                 (!item.nextAttemptAt || new Date(item.nextAttemptAt).getTime() <= now)
         );
 
-        for (const item of due) {
+        for (const item of emergenciesFirst(due)) {
+            if (flushAgain) break;
             const outcome = await upload(item, new Date(item.createdAt).toISOString());
 
             if (outcome.ok) {

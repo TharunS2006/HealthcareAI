@@ -13,6 +13,9 @@
  *   6. MID-PASS     a record queued while a pass runs goes up when that pass
  *                   ends — an emergency referral queued just after its patient
  *                   used to wait for the minute sweep
+ *   7. EMERGENCY    an emergency and its patient go before everything older,
+ *                   to the district service and to the relay, also while a
+ *                   long list is being sent
  */
 
 import 'fake-indexeddb/auto';
@@ -112,6 +115,52 @@ const sentInPass = await pass;
 check('the record queued mid-pass goes up as soon as the pass ends', !(await queued('q-6')) && !(await queued('q-5')), `${calls.length} request(s)`);
 check('…in that same call, not at the next sweep', sentInPass === 2, `sent ${sentInPass}`);
 check('…and a record waiting out a backoff is not tried early', Boolean(await queued('q-3')) && calls.length === 2, `${calls.length} request(s)`);
+
+print('\n7. EMERGENCY');
+for (const item of await getSyncQueue()) await removeFromSyncQueue(item.id);
+const SEED_REFERRAL = (await import('../lib/data/referralSeed')).seedReferrals()[0];
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+const person = (id: string, minutes: number) =>
+    addToSyncQueue({ id: `patient:${id}`, patientId: id, entityType: 'PATIENT', data: { ...patient, id }, retryCount: 0, createdAt: minutesAgo(minutes) });
+const referral = (id: string, patientId: string, priority: string, minutes: number) =>
+    addToSyncQueue({ id: `referral:${id}`, patientId, entityType: 'REFERRAL', data: { ...SEED_REFERRAL, id, patientId, priority }, retryCount: 0, createdAt: minutesAgo(minutes) });
+const order = () => calls.map(c => c.body.payload.id).join(' ');
+answer = () => new Response('{}', { status: 200 });
+
+calls.length = 0;
+await person('old-1', 50);
+await referral('routine', 'old-1', 'ROUTINE', 49);
+await person('old-2', 40);
+await person('mother', 5);
+await referral('emergency', 'mother', 'EMERGENCY', 4);
+await flushOutbox();
+check('when the signal returns, the emergency and its patient go first, the rest as before', order() === 'mother emergency old-1 routine old-2', order());
+
+calls.length = 0;
+await person('old-3', 30);
+await person('old-4', 20);
+await person('old-5', 10);
+let letGo!: () => void;
+const first = new Promise<void>(resolve => { letGo = resolve; });
+answer = async () => { await first; return new Response('{}', { status: 200 }); };
+const longPass = flushOutbox();
+await new Promise(resolve => setTimeout(resolve, 20));
+await person('child', 1);
+await referral('emergency-2', 'child', 'EMERGENCY', 0);
+void flushOutbox();
+letGo();
+check('one raised while a long list is being sent goes next, not last', (await longPass) === 5 && order() === 'old-3 child emergency-2 old-4 old-5', order());
+
+const { useReferralStore } = await import('../stores/referralStore');
+const { useAuthStore } = await import('../stores/authStore');
+useAuthStore.setState({ session: { userId: 'u-anm', name: 'Test Nurse', role: 'ANM', facilityId: SEED_REFERRAL.fromFacilityId, token: 'test-token', tokenExpiresAt: Date.now() + 3600_000 } as never });
+const unsent = (id: string, priority: string) => ({ ...SEED_REFERRAL, id, priority, status: 'CREATED' as const });
+useReferralStore.setState({ loaded: true, referrals: [unsent('R-1', 'ROUTINE'), unsent('R-2', 'URGENT'), unsent('R-3', 'EMERGENCY')] as never });
+calls.length = 0;
+answer = () => new Response('{"error":"not taken"}', { status: 403 });
+await useReferralStore.getState().pushPending();
+const toRelay = calls.filter(c => c.url.endsWith('/api/referrals/publish')).map(c => c.body.referral.id).join(' ');
+check('the relay, which raises the hospital\'s alarm, is sent the emergency first too', toRelay === 'R-3 R-1 R-2', toRelay);
 
 print(failures === 0 ? '\nAll outbox checks passed.\n' : `\n${failures} check(s) FAILED.\n`);
 process.exit(failures === 0 ? 0 : 1);
