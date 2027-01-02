@@ -13,15 +13,19 @@
  *   7. TLS         a production relay does not start on plain HTTP unasked
  *   8. KEY PAIR    tokens signed with an Ed25519 key; the district service
  *                  verifies with the public half and refuses HS256
+ *   9. STAYS UP    neither a malformed message nor a store that fails ends the
+ *                  relay, and a device waiting through it is answered afterwards
  */
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Server as SocketServer } from 'socket.io';
 import { io as connect, type Socket } from 'socket.io-client';
 
 const { createRelay } = await import('../server/relay/app');
@@ -389,6 +393,79 @@ print(json.dumps(out))
         const keygen = spawnSync('node', ['scripts/generate-auth-keys.mjs', keyFile], { encoding: 'utf8' });
         const again = spawnSync('node', ['scripts/generate-auth-keys.mjs', keyFile], { encoding: 'utf8' });
         check('npm run auth:keygen writes a usable key and never overwrites one', keygen.status === 0 && auth.resolveKeyPair({ NALAMMESH_AUTH_PRIVATE_KEY_FILE: keyFile } as unknown as NodeJS.ProcessEnv)?.algorithm === 'EdDSA' && again.status === 1, keygen.stderr + again.stderr);
+    }
+
+    // ── 9. STAYS UP ──────────────────────────────────────────────────────────
+    console.log('\n9. STAYS UP');
+    {
+        // Every change a device sends over its live connection, each one the Super Admin may make.
+        const edit = { user: { ...anm, name: 'Edited Name' } };
+        const publishes: Record<string, unknown> = {
+            'referral:publish': { referral: { id: 'REF-STAYS-UP', timeline: [] } },
+            'resources:publish': { resources: SEED_RESOURCES[0] },
+            'ticket:publish': { ticket: { id: 'T-STAYS-UP', facilityId: SEED_RESOURCES[0].facilityId, title: 'Oxygen concentrator', status: 'OPEN', createdAt: now() } },
+            'user:publish': edit,
+            'facility:publish': { facility: { id: SEED_RESOURCES[0].facilityId }, create: false },
+        };
+        const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+        // The real process: Node ends it on the first rejection nobody handles.
+        const r = startRelay({});
+        children.push(r);
+        const base = `http://127.0.0.1:${r.port}`;
+        await waitFor(async () => (await fetch(`${base}/health`)).ok);
+        const stranger = await new Promise<Socket>(resolve => {
+            const socket = connect(base, { transports: ['websocket'], forceNew: true });
+            sockets.push(socket);
+            socket.on('connect', () => resolve(socket));
+        });
+        for (const event of Object.keys(publishes)) stranger.emit(event, {}, 1); // a number where the reply function belongs
+        await pause(1000);
+        check('malformed messages from a signed-out device do not end the relay', r.child.exitCode === null && (await fetch(`${base}/health`).then(res => res.ok, () => false)), `exit ${r.child.exitCode}: ${r.output().trim().split('\n').slice(-3).join(' | ')}`);
+
+        // The same relay in this process, on a store that can go away: a full disk, or Redis out of reach.
+        const unhandled: string[] = [];
+        const note = (error: unknown) => { unhandled.push(String(error)); };
+        process.on('unhandledRejection', note);
+        let down = false;
+        const store = new Proxy(new MemoryStore(), {
+            get(target, name) {
+                const value = Reflect.get(target, name);
+                return typeof value !== 'function' ? value : (...args: unknown[]) => (down ? Promise.reject(new Error('the store is out of reach')) : value.apply(target, args));
+            },
+        });
+        const io = new SocketServer();
+        const relay = createRelay({ store, secret: SECRET, io });
+        const server = createServer(relay.app);
+        io.attach(server);
+        relay.attachSockets(io);
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const here = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        const token = auth.signToken({ sub: admin.id, role: admin.role, fac: null, name: admin.name }, SECRET).token;
+        const device = () => new Promise<Socket>(resolve => {
+            const socket = connect(here, { auth: { token }, transports: ['websocket'], forceNew: true });
+            sockets.push(socket);
+            socket.on('connect', () => resolve(socket));
+        });
+        const ask = (socket: Socket, event: string, body: unknown) => new Promise<{ ok: boolean; retry?: boolean; reason?: string } | null>(resolve => {
+            socket.timeout(1500).emit(event, body, (error: Error | null, reply: { ok: boolean }) => resolve(error ? null : reply));
+        });
+
+        const early = await device();
+        await pause(200);
+        down = true;
+        for (const [event, body] of Object.entries(publishes)) {
+            const reply = await ask(early, event, body);
+            check(`${event} while the store is out of reach is answered "try again"`, reply?.ok === false && reply.retry === true, JSON.stringify(reply));
+        }
+        const late = await device(); // its session cannot be looked up now
+        await pause(300);
+        check('a device that connects meanwhile does not end the relay', unhandled.length === 0, unhandled.join(' | '));
+        down = false;
+        const reply = await ask(late, 'user:publish', edit);
+        check('…and is answered once the store is back, without connecting again', reply?.ok === true && (await store.getUser(anm.id))?.name === 'Edited Name', JSON.stringify(reply));
+        process.off('unhandledRejection', note);
+        io.close();
     }
 } finally {
     sockets.forEach(s => s.close());
