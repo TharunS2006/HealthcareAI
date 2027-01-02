@@ -19,6 +19,7 @@ import { useSession } from '@/lib/auth/session';
 import { shortName } from '@/lib/data/levels';
 import { facilitiesInUse, firstFacilityId, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
+import { onePress } from '@/lib/utils/onePress';
 import { weekday } from '@/lib/utils/time';
 import { useAppointmentStore } from '@/stores/appointmentStore';
 import { useLanguageStore } from '@/stores/languageStore';
@@ -32,6 +33,8 @@ const inDays = (n: number) => {
     d.setDate(d.getDate() + n);
     return isoDay(d);
 };
+
+const press = onePress();
 
 /** How many can still be booked at a centre for one hour of one day. */
 function useFreePlaces(facilityId: string) {
@@ -136,12 +139,12 @@ export default function AppointmentsPage() {
                                             {(a.status === 'REQUESTED' || a.status === 'CONFIRMED') && (
                                                 <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
                                                     {a.status === 'REQUESTED' && (
-                                                        <button type="button" onClick={() => void changeStatus(a.id, 'CONFIRMED')} className="btn btn-sm">{say('Confirm', 'पुष्टि करें', 'निश्चित करा')}</button>
+                                                        <button type="button" onClick={() => press(() => changeStatus(a.id, 'CONFIRMED'))} className="btn btn-sm">{say('Confirm', 'पुष्टि करें', 'निश्चित करा')}</button>
                                                     )}
                                                     {a.status === 'CONFIRMED' && a.requestedDate <= today && (
-                                                        <button type="button" onClick={() => void checkIn(a)} className="btn btn-sm">{say('Check in', 'आगमन दर्ज करें', 'आगमन नोंदवा')}</button>
+                                                        <button type="button" onClick={() => press(() => checkIn(a))} className="btn btn-sm">{say('Check in', 'आगमन दर्ज करें', 'आगमन नोंदवा')}</button>
                                                     )}
-                                                    <button type="button" onClick={() => void changeStatus(a.id, 'CANCELLED')} aria-label={say(`Cancel appointment: ${a.patientName}`, `अपॉइंटमेंट रद्द करें: ${a.patientName}`, `भेट रद्द करा: ${a.patientName}`)} className="btn-text">
+                                                    <button type="button" onClick={() => press(() => changeStatus(a.id, 'CANCELLED'))} aria-label={say(`Cancel appointment: ${a.patientName}`, `अपॉइंटमेंट रद्द करें: ${a.patientName}`, `भेट रद्द करा: ${a.patientName}`)} className="btn-text">
                                                         {say('Cancel', 'रद्द करें', 'रद्द करा')}
                                                     </button>
                                                 </span>

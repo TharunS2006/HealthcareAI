@@ -18,6 +18,7 @@ import { shortName } from '@/lib/data/levels';
 import { facilityById, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { minutesWaiting, queueStats } from '@/lib/queue/stats';
+import { onePress } from '@/lib/utils/onePress';
 import { clockTime } from '@/lib/utils/time';
 import { useAppointmentStore } from '@/stores/appointmentStore';
 import { useLanguageStore } from '@/stores/languageStore';
@@ -31,6 +32,7 @@ const todayISO = () => {
 };
 
 const RANK = { EMERGENCY: 0, URGENT: 1, SEMI_URGENT: 2, ROUTINE: 3 } as const;
+const press = onePress();
 
 export default function QueuePage() {
     const say = useSay();
@@ -114,13 +116,13 @@ export default function QueuePage() {
                             <p>{say('No patient in consultation.', 'परामर्श में कोई मरीज़ नहीं।', 'तपासणीत रुग्ण नाही.')}</p>
                         )}
                         <div className="mt-4 grid gap-2 sm:flex sm:flex-wrap">
-                            <button type="button" disabled={waiting.length === 0} onClick={() => void callNext(callingDoctor)} className="btn btn-primary btn-lg">
+                            <button type="button" disabled={waiting.length === 0} onClick={() => press(() => callNext(callingDoctor))} className="btn btn-primary btn-lg">
                                 {waiting.length > 0
                                     ? say(`Call next token: ${waiting[0].tokenNumber}`, `अगला टोकन बुलाएँ: ${waiting[0].tokenNumber}`, `पुढील टोकन बोलवा: ${waiting[0].tokenNumber}`)
                                     : say('Call next token', 'अगला टोकन बुलाएँ', 'पुढील टोकन बोलवा')}
                             </button>
                             {currentServing && (
-                                <button type="button" onClick={() => void updateEntryStatus(currentServing.id, 'COMPLETED')} className="btn btn-lg">{say('Complete consultation', 'परामर्श पूर्ण', 'तपासणी पूर्ण')}</button>
+                                <button type="button" onClick={() => press(() => updateEntryStatus(currentServing.id, 'COMPLETED'))} className="btn btn-lg">{say('Complete consultation', 'परामर्श पूर्ण', 'तपासणी पूर्ण')}</button>
                             )}
                         </div>
                     </Section>
@@ -143,9 +145,9 @@ export default function QueuePage() {
                                     {waiting.map(entry => {
                                         const change = (
                                             <>
-                                                <button type="button" onClick={() => void updateEntryStatus(entry.id, 'NO_SHOW')} aria-label={say(`Absent: ${entry.patientName}`, `अनुपस्थित: ${entry.patientName}`, `अनुपस्थित: ${entry.patientName}`)} className="btn-text">{say('Absent', 'अनुपस्थित', 'अनुपस्थित')}</button>
+                                                <button type="button" onClick={() => press(() => updateEntryStatus(entry.id, 'NO_SHOW'))} aria-label={say(`Absent: ${entry.patientName}`, `अनुपस्थित: ${entry.patientName}`, `अनुपस्थित: ${entry.patientName}`)} className="btn-text">{say('Absent', 'अनुपस्थित', 'अनुपस्थित')}</button>
                                                 {entry.priority !== 'EMERGENCY' && (
-                                                    <button type="button" onClick={() => void prioritizeEntry(entry.id)} aria-label={say(`Mark emergency: ${entry.patientName}`, `आपातकालीन करें: ${entry.patientName}`, `आपत्कालीन करा: ${entry.patientName}`)} className="btn-text">{say('Mark emergency', 'आपातकालीन करें', 'आपत्कालीन करा')}</button>
+                                                    <button type="button" onClick={() => press(() => prioritizeEntry(entry.id))} aria-label={say(`Mark emergency: ${entry.patientName}`, `आपातकालीन करें: ${entry.patientName}`, `आपत्कालीन करा: ${entry.patientName}`)} className="btn-text">{say('Mark emergency', 'आपातकालीन करें', 'आपत्कालीन करा')}</button>
                                                 )}
                                             </>
                                         );
@@ -200,7 +202,7 @@ export default function QueuePage() {
                                             <span className="block font-semibold">{a.patientName}</span>
                                             <span className="text-ink-2">{slotWord(a.slot, language)}, {clinicWord(a.department, language)}</span>
                                         </span>
-                                        <button type="button" onClick={() => void checkIn(a)} className="btn btn-sm shrink-0 whitespace-nowrap">{say('Check in', 'उपस्थित', 'उपस्थित')}</button>
+                                        <button type="button" onClick={() => press(() => checkIn(a))} className="btn btn-sm shrink-0 whitespace-nowrap">{say('Check in', 'उपस्थित', 'उपस्थित')}</button>
                                     </li>
                                 ))}
                             </ul>

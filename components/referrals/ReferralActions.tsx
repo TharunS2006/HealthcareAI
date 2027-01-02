@@ -103,8 +103,8 @@ export default function ReferralActions({ referral: ref, session, now, requireme
         setBusy(true);
         setError(null);
         const result = await step();
-        setBusy(false);
         if (!result.ok) {
+            setBusy(false);
             setError(result.message);
             toast.error(result.message);
             return false;
@@ -112,6 +112,8 @@ export default function ReferralActions({ referral: ref, session, now, requireme
         if (result.warning) toast.error(result.warning, { duration: 8000 });
         else toast.success(done);
         setPanel(null);
+        // The next step's button now stands where this one was: a double tap must not press it too.
+        setTimeout(() => setBusy(false), 1000);
         return true;
     };
 
