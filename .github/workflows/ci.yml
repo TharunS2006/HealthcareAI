@@ -91,6 +91,11 @@ jobs:
       - name: App shell (the apps' web view, emulated)
         run: npm run check:app-shell
 
+      # Faults that once reached a screen, each repeated as the health worker met
+      # it: scripts/screens/, one file each.
+      - name: Screens (one check per past fault)
+        run: npm run check:screens
+
       # The whole system in production mode, as a district starts it: a
       # production build, the relay on its store file, the district service,
       # and the first day's flow in a browser — accounts, a RED referral, the

@@ -21,6 +21,7 @@ import { facilitiesInUse, facilityById, useFacilities } from '@/lib/facilities/d
 import { useSay } from '@/lib/hooks/useSay';
 import { LAB_TESTS, nearestLab, testName } from '@/lib/lab/tests';
 import { centreLabel } from '@/lib/utils/facilityName';
+import { onePress } from '@/lib/utils/onePress';
 import { timeAgo } from '@/lib/utils/time';
 import { useFacilityStore } from '@/stores/facilityStore';
 import { useLanguageStore } from '@/stores/languageStore';
@@ -30,6 +31,7 @@ import type { DiagnosticOrder } from '@/types/facility';
 type View = 'OPEN' | 'DONE' | 'ALL';
 
 const isOpen = (d: DiagnosticOrder) => d.status !== 'COMPLETED' && d.status !== 'CANCELLED';
+const press = onePress();
 
 export default function DiagnosticsPage() {
     const say = useSay();
@@ -147,7 +149,7 @@ export default function DiagnosticsPage() {
                                             {isOpen(order) && (
                                                 <div className="flex flex-wrap items-start gap-2">
                                                     {!order.resultSummary && order.status !== 'IN_PROGRESS' && (
-                                                        <button type="button" onClick={() => void advance(order)} className="btn btn-sm">
+                                                        <button type="button" onClick={() => press(() => advance(order))} className="btn btn-sm">
                                                             {order.status === 'ORDERED' ? say('Sample collected', 'सैंपल लिया गया', 'नमुना घेतला') : say('Received in laboratory', 'प्रयोगशाला में प्राप्त', 'प्रयोगशाळेत प्राप्त')}
                                                         </button>
                                                     )}

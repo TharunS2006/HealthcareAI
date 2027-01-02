@@ -22,10 +22,13 @@ import { facilityById, useFacilities } from '@/lib/facilities/directory';
 import { useSay } from '@/lib/hooks/useSay';
 import { openSmsComposer } from '@/lib/sms/fallback';
 import { centreLabel } from '@/lib/utils/facilityName';
+import { onePress } from '@/lib/utils/onePress';
 import { fullDate, shortDate } from '@/lib/utils/time';
 import { useLanguageStore, type Language } from '@/stores/languageStore';
 import { usePatientStore } from '@/stores/patientStore';
 import type { Facility } from '@/types/facility';
+
+const press = onePress();
 
 function reminder(task: RecallTask, language: Language, facilities: readonly Facility[]): string {
     const facility = facilityById(task.registeredAtFacilityId, facilities);
@@ -192,7 +195,7 @@ export default function FollowUpPage() {
                                                 : <p className="text-ink-2">{say('No phone number', 'फ़ोन नंबर नहीं', 'फोन क्रमांक नाही')}</p>}
                                             {task.fieldWorker && <p className="text-ink-2">{task.fieldWorker}</p>}
                                             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-                                                {!task.visited && <button type="button" onClick={() => void recordVisit(task)} className="btn btn-sm">{say('Record visit', 'मुलाक़ात दर्ज करें', 'भेट नोंदवा')}</button>}
+                                                {!task.visited && <button type="button" onClick={() => press(() => recordVisit(task))} className="btn btn-sm">{say('Record visit', 'मुलाक़ात दर्ज करें', 'भेट नोंदवा')}</button>}
                                                 {task.phone && (
                                                     <button type="button" onClick={() => setMessage({ task, language: 'mr', text: reminder(task, 'mr', facilities) })} className="btn-text">
                                                         {opened.has(task.id) ? say('SMS opened', 'SMS खोला गया', 'SMS उघडला') : say('SMS', 'SMS', 'SMS')}
