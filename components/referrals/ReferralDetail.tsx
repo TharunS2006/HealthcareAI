@@ -44,14 +44,21 @@ function Fact({ label, children }: { label: ReactNode; children: ReactNode }) {
     );
 }
 
-export default function ReferralDetail({ referralId, session, onClose, onOpenReferral, heading: Heading = 'h2' }: {
+interface Props {
     referralId: string;
     session: StaffSession;
     onClose?: () => void;
     onOpenReferral?: (referralId: string) => void;
     /** 'h1' where the referral is the whole page, as on a phone; 'h3' inside a pane of the two-user demo. */
     heading?: 'h1' | 'h2' | 'h3';
-}) {
+}
+
+/** Each patient starts with empty forms: without the key, text typed for one stayed in the next one's form and could be saved there. */
+export default function ReferralDetail(props: Props) {
+    return <Detail key={props.referralId} {...props} />;
+}
+
+function Detail({ referralId, session, onClose, onOpenReferral, heading: Heading = 'h2' }: Props) {
     const say = useSay();
     const language = useLanguageStore(s => s.language);
     const ref = useReferralStore(s => s.referrals.find(r => r.id === referralId));

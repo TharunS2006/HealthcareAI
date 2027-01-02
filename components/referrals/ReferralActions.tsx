@@ -7,7 +7,7 @@
 
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import toast from 'react-hot-toast';
 import FacilityAvailabilityList from '@/components/capacity/FacilityAvailabilityList';
 import { Segmented } from '@/components/ui/Choice';
@@ -78,11 +78,6 @@ export default function ReferralActions({ referral: ref, session, now, requireme
     const [onwardTarget, setOnwardTarget] = useState('');
     const [onwardReason, setOnwardReason] = useState('');
     const [onwardPriority, setOnwardPriority] = useState<TriagePriority>('URGENT');
-
-    useEffect(() => {
-        setPanel(null);
-        setError(null);
-    }, [ref.id]);
 
     const actions = wf.availableActions(actorOf(session), ref, now);
     if (actions.length === 0) return null;
